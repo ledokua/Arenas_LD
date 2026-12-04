@@ -160,6 +160,8 @@ public class DungeonControllerAdminScreen extends FitCanvasHandledScreen<Dungeon
     private final Map<DifficultyTier, String> healthInputs = new EnumMap<>(DifficultyTier.class);
     private final Map<DifficultyTier, String> damageInputs = new EnumMap<>(DifficultyTier.class);
     private final Map<DifficultyTier, String> xpInputs = new EnumMap<>(DifficultyTier.class);
+    /** The tier's explicit run level as typed; -1 = read it from the loot table id. */
+    private final Map<DifficultyTier, String> levelInputs = new EnumMap<>(DifficultyTier.class);
     private final Map<DifficultyTier, String> lootInputs = new EnumMap<>(DifficultyTier.class);
     private final Map<DifficultyTier, String> timeInputs = new EnumMap<>(DifficultyTier.class);
     private final Map<DifficultyTier, String> rewardInputs = new EnumMap<>(DifficultyTier.class);
@@ -549,6 +551,14 @@ public class DungeonControllerAdminScreen extends FitCanvasHandledScreen<Dungeon
         down.enabled(index < instances.size() - 1);
         row.item(down);
 
+        // The Instance Overview of this instance (4.48.0); the server finds its dimension from this controller.
+        Button rooms = ArenasUi.button(Component.translatable("screen.arenas_ld.overview.open"), 52, 18, () -> {
+            onClose();
+            InstanceOverviewScreen.request(java.util.Optional.empty(), pos, java.util.Optional.empty());
+        });
+        rooms.tooltip(Component.translatable("screen.arenas_ld.overview.open.hint"));
+        row.item(rooms);
+
         boolean pending = pendingRemovals.contains(pos);
         Button action;
         if (pending) {
@@ -631,6 +641,20 @@ public class DungeonControllerAdminScreen extends FitCanvasHandledScreen<Dungeon
         contentArea.item(ArenasUi.spacer(10));
         contentArea.item(net.ledok.arenas_ld.screen.RunSettingsEditor.build(menu.getBlockPos(), menu.getRunSettings(),
             runSettingsDraft, v -> runSettingsDraft = v));
+    }
+
+    /**
+     * What the saved tier's run level is and where it comes from, next to the run level field: an admin sees the
+     * level the rental cap and run records use before renaming a loot table.
+     */
+    private Flex runLevelInfo(int explicit, int effective) {
+        Flex col = Flex.column().gap(4);
+        col.sizing(Sizing.fill(), Sizing.content());
+        String source = explicit >= 0 ? "explicit" : effective >= 0 ? "table" : "none";
+        col.item(fieldHead(tr("gui.arenas_ld.dungeon_controller_admin.ui.tier.run_level_now"),
+            tr("gui.arenas_ld.dungeon_controller_admin.ui.tier.run_level_source." + source)));
+        col.item(labelLiteral(effective >= 0 ? Integer.toString(effective) : "-", effective >= 0 ? INK : INK_DIM));
+        return col;
     }
 
     private Flex twoColumnRow(Flex left, Flex right) {
@@ -818,6 +842,13 @@ public class DungeonControllerAdminScreen extends FitCanvasHandledScreen<Dungeon
                 xpInputs.getOrDefault(tier, Integer.toString(config.skillExperiencePerWin())), v -> xpInputs.put(tier, v))
         ));
 
+        contentArea.item(ArenasUi.spacer(6));
+        contentArea.item(twoColumnRow(
+            stepperField(tr("gui.arenas_ld.dungeon_controller_admin.ui.tier.run_level"),
+                tr("gui.arenas_ld.dungeon_controller_admin.ui.tier.run_level_hint"), "LV", 1, -1, TierConfig.MAX_RUN_LEVEL,
+                levelInputs.getOrDefault(tier, Integer.toString(config.runLevel())), v -> levelInputs.put(tier, v)),
+            runLevelInfo(config.runLevel(), config.effectiveRunLevel())
+        ));
         contentArea.item(ArenasUi.spacer(6));
         contentArea.item(net.ledok.arenas_ld.screen.RewardCommandsEditor.build(
             commandInputs.computeIfAbsent(tier, t -> new ArrayList<>(config.rewardCommands())),
@@ -1164,8 +1195,10 @@ public class DungeonControllerAdminScreen extends FitCanvasHandledScreen<Dungeon
         String loot = lootInputs.getOrDefault(tier, current.perPlayerLootTable());
         Long reward = parseLong(rewardInputs.getOrDefault(tier, Long.toString(current.rewardCurrency())));
         Integer xp = parseInt(xpInputs.getOrDefault(tier, Integer.toString(current.skillExperiencePerWin())));
+        Integer level = parseInt(levelInputs.getOrDefault(tier, Integer.toString(current.runLevel())));
 
-        if (health == null || damage == null || time == null || reward == null || xp == null) {
+        if (health == null || damage == null || time == null || reward == null || xp == null || level == null
+            || level < -1 || level > TierConfig.MAX_RUN_LEVEL) {
             footerError = Component.translatable("message.arenas_ld.dungeon_controller_admin.invalid_value").getString();
             rebuildUi();
             return;
@@ -1175,6 +1208,8 @@ public class DungeonControllerAdminScreen extends FitCanvasHandledScreen<Dungeon
         TierConfig updated = new TierConfig(health, damage, loot, time, enabled, Math.max(0L, reward), Math.max(0, xp),
             commandInputs.getOrDefault(tier, current.rewardCommands()));
         updated = updated.withAllowBlockBreaking(breakingInputs.getOrDefault(tier, current.allowBlockBreaking()));
+        // The record is rebuilt from the inputs above: carry the run level, or saving any field would reset it.
+        updated = updated.withRunLevel(level);
         footerError = null;
         ArenasNetwork.sendToServer(new SetTierConfigPayload(menu.getBlockPos(), tier, updated));
         drafts.setAll(inputTexts());
@@ -1255,6 +1290,7 @@ public class DungeonControllerAdminScreen extends FitCanvasHandledScreen<Dungeon
             texts.put(p + "xp", Integer.toString(config.skillExperiencePerWin()));
             texts.put(p + "enabled", Boolean.toString(config.enabled()));
             texts.put(p + "breaking", Boolean.toString(config.allowBlockBreaking()));
+            texts.put(p + "level", Integer.toString(config.runLevel()));
             texts.put(p + "commands", AdminDrafts.joinLines(config.rewardCommands()));
         }
         return texts;
@@ -1282,6 +1318,7 @@ public class DungeonControllerAdminScreen extends FitCanvasHandledScreen<Dungeon
             texts.put(p + "xp", xpInputs.get(tier));
             texts.put(p + "enabled", String.valueOf(enabledInputs.get(tier)));
             texts.put(p + "breaking", String.valueOf(breakingInputs.get(tier)));
+            texts.put(p + "level", levelInputs.get(tier));
             texts.put(p + "commands", AdminDrafts.joinLines(commandInputs.getOrDefault(tier, List.of())));
         }
         texts.values().removeIf(java.util.Objects::isNull);
@@ -1309,6 +1346,7 @@ public class DungeonControllerAdminScreen extends FitCanvasHandledScreen<Dungeon
             xpInputs.put(tier, drafts.get(p + "xp"));
             enabledInputs.put(tier, Boolean.parseBoolean(drafts.get(p + "enabled")));
             breakingInputs.put(tier, Boolean.parseBoolean(drafts.get(p + "breaking")));
+            levelInputs.put(tier, drafts.get(p + "level"));
             List<String> commands = commandInputs.computeIfAbsent(tier, t -> new ArrayList<>());
             commands.clear();
             commands.addAll(AdminDrafts.splitLines(drafts.get(p + "commands")));

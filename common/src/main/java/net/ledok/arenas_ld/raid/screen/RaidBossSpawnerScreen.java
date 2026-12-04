@@ -120,7 +120,7 @@ public class RaidBossSpawnerScreen extends FitCanvasHandledScreen<RaidBossSpawne
 
         Flex meta = Flex.row().gap(10).alignItems(Align.CENTER);
         meta.sizing(Sizing.content(), Sizing.content());
-        meta.item(ArenasUi.text(Component.translatable("gui.arenas_ld.admin.position", menu.blockEntity.getBlockPos().toShortString()), INK_DIM));
+        meta.item(ArenasUi.text(Component.translatable("gui.arenas_ld.admin.position", menu.data().blockPos().toShortString()), INK_DIM));
         info.item(meta);
         header.item(info);
 
@@ -156,7 +156,7 @@ public class RaidBossSpawnerScreen extends FitCanvasHandledScreen<RaidBossSpawne
         contentArea.item(searchableMobIdField(tr("gui.arenas_ld.mob_id"), mobIdValue, v -> mobIdValue = v));
 
         contentArea.item(ArenasUi.spacer(8));
-        int linkedRespawns = menu.blockEntity.getRespawnPointOffsets().size();
+        int linkedRespawns = menu.data().respawnPoints();
         contentArea.item(ArenasUi.text(
             Component.translatable("gui.arenas_ld.respawn_points_linked_readonly", linkedRespawns),
             INK_MID));
@@ -176,8 +176,8 @@ public class RaidBossSpawnerScreen extends FitCanvasHandledScreen<RaidBossSpawne
         actions.spacer();
         contentArea.item(actions);
         contentArea.item(ArenasUi.spacer(4));
-        contentArea.item(ArenasUi.minionScalingButton(menu.blockEntity.getBlockPos()));
-        contentArea.item(net.ledok.arenas_ld.screen.SummonDataEditor.button(() -> canvas, menu.blockEntity.getBlockPos(), 150));
+        contentArea.item(ArenasUi.minionScalingButton(menu.data().blockPos()));
+        contentArea.item(net.ledok.arenas_ld.screen.SummonDataEditor.button(() -> canvas, menu.data().blockPos(), 150));
 
         footerActions.item(ArenasUi.button(
             Component.translatable("gui.arenas_ld.save"), 110, 18,
@@ -192,14 +192,13 @@ public class RaidBossSpawnerScreen extends FitCanvasHandledScreen<RaidBossSpawne
 
     private void loadFromBlockEntity() {
         if (loaded) return;
-        if (menu.blockEntity == null) return;
         loaded = true;
-        mobIdValue = menu.blockEntity.getMobId();
+        mobIdValue = menu.data().mobId(); // the server's, so it works when the client has no block entity
     }
 
     private void onSave() {
         ArenasNetwork.sendToServer(new ModPackets.UpdateBossSpawnerPayload(
-            menu.blockEntity.getBlockPos(),
+            menu.data().blockPos(),
             mobIdValue
         ));
         this.onClose();
@@ -207,18 +206,17 @@ public class RaidBossSpawnerScreen extends FitCanvasHandledScreen<RaidBossSpawne
 
     private void openAttributesScreen() {
         if (this.minecraft == null || this.minecraft.player == null) return;
+        // Built from the server's list in the menu data: the client's block entity may be stale or not loaded.
         this.minecraft.setScreen(new net.ledok.arenas_ld.screen.MobAttributesScreen(
             new net.ledok.arenas_ld.screen.MobAttributesScreenHandler(
-                menu.containerId,
-                minecraft.player.getInventory(),
-                new net.ledok.arenas_ld.screen.MobAttributesData(menu.blockEntity.getBlockPos())),
+                menu.containerId, menu.data().blockPos(), menu.data().attributes()),
             minecraft.player.getInventory(),
-            Component.translatable("gui.arenas_ld.boss_attributes")).returnTo(this));
+            Component.translatable("gui.arenas_ld.boss_attributes")).returnTo(this).onSaved(menu::setAttributes));
     }
 
     private void openEquipmentScreen() {
         ArenasNetwork.sendToServer(
-            new ModPackets.OpenEquipmentEditorPayload(menu.blockEntity.getBlockPos()));
+            new ModPackets.OpenEquipmentEditorPayload(menu.data().blockPos()));
     }
 
     // ── UI Helpers ──────────────────────────────────────────────────────────────

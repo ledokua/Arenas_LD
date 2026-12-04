@@ -85,6 +85,11 @@ public final class PlayerCounters {
     /** Failed re-begins of the rental after a restart, and the server tick of the next try (not saved). */
     public int rentalRejoinTries;
     public int rentalRetryTick;
+    /**
+     * Every re-begin failed in an optional-rental run, so they play on in their own gear with full rewards. Saved
+     * (unlike the tries): after another restart they may be offline at the payout, and the cut must still not apply.
+     */
+    public boolean rentalAbandoned;
     /** Level and gear when they joined the run (null until taken). */
     public RunRecord.Gear gear;
     /** Their biggest hits, biggest first (at most {@link RunStats#TOP_HITS}). */
@@ -121,8 +126,8 @@ public final class PlayerCounters {
     int eventsDropped;
     /** The last swap event per slot (merged with a swap of the same slot right after it). */
     final java.util.Map<String, List<Object>> lastSwap = new java.util.HashMap<>();
-    /** The last landed hit's attacker / damage type: the cause a "downed" event names. */
-    String lastCause = "";
+    /** The last landed hit's attacker and damage type (set when the hit closes; see {@code RunEvents.currentCause}). */
+    String lastAttacker = "", lastDamageType = "";
     // the open hit (ServerPlayer.hurt HEAD → RETURN)
     int hitDepth;
     long hitGameTime;
@@ -138,6 +143,11 @@ public final class PlayerCounters {
     final List<net.minecraft.network.chat.Component> rewards = new ArrayList<>();
 
     public RunRecord.Player toRecord(int deaths, String state) {
+        return toRecord(deaths, state, true);
+    }
+
+    /** {@link #toRecord(int, String)}; {@code withEvents} false leaves the event list empty (the run's save adds it). */
+    RunRecord.Player toRecord(int deaths, String state, boolean withEvents) {
         RunRecord.Player p = new RunRecord.Player();
         p.uuid = player.toString();
         p.name = name;
@@ -172,7 +182,9 @@ public final class PlayerCounters {
         p.forfeited = forfeited;
         p.weapons = FightStats.save(weapons);
         p.timeline = new ArrayList<>(timeline);
-        p.events = new ArrayList<>(events);
+        if (withEvents) {
+            p.events = new ArrayList<>(events);
+        }
         p.eventCounts = new java.util.TreeMap<>(eventCounts);
         p.eventsDropped = eventsDropped;
         p.loadoutId = loadoutId == null ? "" : loadoutId;
@@ -180,6 +192,7 @@ public final class PlayerCounters {
         p.rentalBand = rentalBand;
         p.rentalSpells = new java.util.ArrayList<>(rentalSpells);
         p.rentalPool = rentalPool;
+        p.rentalAbandoned = rentalAbandoned;
         p.bossActiveSeconds = bossActiveSeconds;
         p.statsStart = statsStart;
         boolean nowBest = minuteStats != null && minuteDealt > bestMinuteDealt;
@@ -196,6 +209,107 @@ public final class PlayerCounters {
         p.healOthersBySource = sorted(healOthersBySource);
         p.topHeals = new ArrayList<>(topHeals);
         return p;
+    }
+
+    // ── the event log in the run's save (4.47.0) ──
+    // The run's save (RunStats.saveTotals) is written at every autosave of the controller's chunk, and the event log
+    // is most of it (up to RunEvents.CAP events per player). Events don't change once they are settled, so the
+    // settled ones are serialized once and kept as JSON text; each save only adds the new ones.
+    // RAM cost: about 100 chars of JSON per settled event, so a capped log (RunEvents.CAP) holds roughly 0.5M chars
+    // per player while the run goes. It is kept as fixed-size chunks of Strings rather than one growing StringBuilder:
+    // no doubling slack, and a non-Latin-1 name only widens its own chunk to UTF-16, not the whole log. The cache is
+    // dropped when the run ends (releaseSavedEvents), so a finished run that viewers still hold doesn't keep it.
+    private static final int SAVED_CHUNK_EVENTS = 500;
+    /** Full chunks of SAVED_CHUNK_EVENTS settled events each, as comma-separated JSON array items. */
+    private final List<String> savedChunks = new ArrayList<>();
+    /** The settled events after the full chunks (fewer than SAVED_CHUNK_EVENTS), comma-separated. */
+    private final StringBuilder savedTail = new StringBuilder();
+    private int savedTailCount;
+    /** events[0, savedEventCount) are in savedChunks + savedTail. */
+    private int savedEventCount;
+    /** False once the run ended: later saves serialize the log directly instead of rebuilding the cache. */
+    private boolean cacheSavedEvents = true;
+
+    /** The event log as a JSON array, the same text {@code gson.toJson(events)} gives. */
+    String eventsJson(com.google.gson.Gson gson) {
+        int size = events.size();
+        if (savedEventCount > size) { // the log was replaced (not done today): start over
+            clearSavedEvents();
+        }
+        int settled = cacheSavedEvents ? size : savedEventCount;
+        if (cacheSavedEvents && !lastSwap.isEmpty() && size > savedEventCount) {
+            // A swap can still merge with the next swap of its slot (RunEvents.swap changes it in place) while the
+            // run is within SWAP_MERGE_TICKS of it. The newest event's tick stands in for "now": it is never later,
+            // so this only keeps a swap open longer than needed, never shorter.
+            long newest = tick(events.get(size - 1));
+            for (List<Object> swap : lastSwap.values()) {
+                if (newest - tick(swap) > RunEvents.SWAP_MERGE_TICKS) {
+                    continue; // can't merge any more
+                }
+                // Still open, so not settled at the last save either: it is after savedEventCount.
+                for (int i = settled - 1; i >= savedEventCount; i--) {
+                    if (events.get(i) == swap) {
+                        settled = i;
+                        break;
+                    }
+                }
+            }
+        }
+        for (int i = savedEventCount; i < settled; i++) {
+            if (savedTailCount > 0) {
+                savedTail.append(',');
+            }
+            savedTail.append(gson.toJson(events.get(i)));
+            if (++savedTailCount == SAVED_CHUNK_EVENTS) {
+                savedChunks.add(savedTail.toString());
+                savedTail.setLength(0);
+                savedTailCount = 0;
+            }
+        }
+        savedEventCount = settled;
+        int cached = savedTail.length() + savedChunks.size();
+        for (String chunk : savedChunks) {
+            cached += chunk.length();
+        }
+        StringBuilder out = new StringBuilder(cached + 2 + (size - settled) * 96);
+        out.append('[');
+        for (String chunk : savedChunks) {
+            if (out.length() > 1) {
+                out.append(',');
+            }
+            out.append(chunk);
+        }
+        if (savedTailCount > 0) {
+            if (out.length() > 1) {
+                out.append(',');
+            }
+            out.append(savedTail);
+        }
+        for (int i = settled; i < size; i++) {
+            if (out.length() > 1) {
+                out.append(',');
+            }
+            out.append(gson.toJson(events.get(i)));
+        }
+        return out.append(']').toString();
+    }
+
+    /** The run ended ({@link RunStats#finish}): free the save cache; a later save serializes the log directly. */
+    void releaseSavedEvents() {
+        cacheSavedEvents = false;
+        clearSavedEvents();
+    }
+
+    private void clearSavedEvents() {
+        savedChunks.clear();
+        savedTail.setLength(0);
+        savedTail.trimToSize();
+        savedTailCount = 0;
+        savedEventCount = 0;
+    }
+
+    private static long tick(List<Object> event) {
+        return event.isEmpty() || !(event.get(0) instanceof Number n) ? 0 : n.longValue();
     }
 
     /** Back from a save (a restart mid-run). */
@@ -259,6 +373,7 @@ public final class PlayerCounters {
         rentalBand = p.rentalBand;
         rentalSpells = p.rentalSpells == null ? java.util.List.of() : java.util.List.copyOf(p.rentalSpells);
         rentalPool = p.rentalPool == null ? "" : p.rentalPool;
+        rentalAbandoned = p.rentalAbandoned;
         bossActiveSeconds = p.bossActiveSeconds;
         statsStart = p.statsStart;
         statsStartOnBoss = p.statsStart != null; // don't retake it after a restart

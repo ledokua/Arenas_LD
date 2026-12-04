@@ -119,6 +119,11 @@ public final class OpenLobbies {
         if (BusyStateCompat.isBusy(player.getUUID())) {
             return Component.translatable("message.arenas_ld.already_in_party");
         }
+        if (lobby.visibility() == LobbyVisibility.FRIENDS
+            && !net.ledok.arenas_ld.util.InviteCandidates.friendsLobbyAdmits(player, lobby, host.pendingInvites())) {
+            return Component.translatableWithFallback("message.arenas_ld.open_lobbies.friends_only",
+                "Only the lobby owner's friends can ask to join.");
+        }
         Component gate = EntryGates.check(player, host, lobby.selectedTier());
         if (gate != null) {
             return gate;

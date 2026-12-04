@@ -40,6 +40,16 @@ public final class AdminScreens {
     }
 
     /**
+     * Tells the admin that the controller refused (or would have clamped) a value from its admin screen,
+     * so dungeon, raid and arena screens answer a bad value the same way instead of some silently keeping
+     * the old one. The screen still gets a fresh snapshot afterwards and shows what the server kept.
+     */
+    public static void invalidValue(ServerPlayer player) {
+        player.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon_controller_admin.invalid_value")
+            .withStyle(net.minecraft.ChatFormatting.YELLOW));
+    }
+
+    /**
      * Opens a controller's admin screen.
      *
      * @param remote true when not opened at the block: the screen then stays open at any distance
@@ -113,6 +123,7 @@ public final class AdminScreens {
         }
         if (player.hasPermissions(2)) {
             LAST_EDITOR.put(be, player.getGameProfile().getName()); // every admin packet is an edit
+            AdminLog.touch(player, be); // snapshot before the handler changes it; diffed when the burst ends
         }
         return type.cast(be);
     }

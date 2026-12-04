@@ -72,7 +72,21 @@ public final class ActivityRegistry {
         };
     }
 
-    private static boolean heldByOtherDungeon(MinecraftServer server, ActivityHost host, InstanceKey instance) {
+    /**
+     * Whether any loaded controller of the type holds the instance (a run on it, restored or preparing). The Dungeon
+     * Tool's copy-settings mode refuses to paste into such an instance (4.47.0).
+     */
+    public static boolean instanceHeld(MinecraftServer server, ArenasApi.ActivityType type, InstanceKey instance) {
+        return switch (type) {
+            case ARENA -> net.ledok.arenas_ld.arena.blockentity.ArenaControllerBlockEntity.getControllers().stream()
+                .anyMatch(key -> heldAt(server.getLevel(key.dimension()), key.pos(), null, instance));
+            case RAID -> net.ledok.arenas_ld.raid.blockentity.RaidControllerBlockEntity.getControllers().stream()
+                .anyMatch(key -> heldAt(server.getLevel(key.dimension()), key.pos(), null, instance));
+            case DUNGEON -> heldByOtherDungeon(server, null, instance);
+        };
+    }
+
+    private static boolean heldByOtherDungeon(MinecraftServer server, @Nullable ActivityHost host, InstanceKey instance) {
         for (ServerLevel level : server.getAllLevels()) {
             for (BlockPos pos : ArenasLdMod.DUNGEON_MANAGER.getControllersIn(level.dimension())) {
                 if (heldAt(level, pos, host, instance)) return true;
@@ -81,9 +95,10 @@ public final class ActivityRegistry {
         return false;
     }
 
-    private static boolean heldAt(@Nullable ServerLevel level, BlockPos pos, ActivityHost host, InstanceKey instance) {
+    /** {@code host} (null for none) is skipped: it asks about everyone else. */
+    private static boolean heldAt(@Nullable ServerLevel level, BlockPos pos, @Nullable ActivityHost host, InstanceKey instance) {
         if (level == null || !level.isLoaded(pos)
-            || (host.asBlockEntity().getLevel() == level && host.asBlockEntity().getBlockPos().equals(pos))) return false;
+            || (host != null && host.asBlockEntity().getLevel() == level && host.asBlockEntity().getBlockPos().equals(pos))) return false;
         return level.getBlockEntity(pos) instanceof ActivityHost other && !other.asBlockEntity().isRemoved()
             && other.holdsInstance(instance);
     }
@@ -195,6 +210,24 @@ public final class ActivityRegistry {
         if (changed) {
             fireChanged();
         }
+        // Once per session: the first snapshot of a controller that never had one (unchanged ones write nothing).
+        SettingsSnapshots.changed(be);
+    }
+
+    /**
+     * Whether {@code host} is a pasted copy that {@link #attach} has not dealt with yet: it carries an id the index
+     * places at another controller that is still live. Such a copy holds the original's saved runs until its first
+     * tick clears them, so nothing may route players to it meanwhile (RunIndex asks this). Never loads a chunk.
+     */
+    public static boolean isUnclaimedCopy(ActivityHost host) {
+        BlockEntity be = host.asBlockEntity();
+        ResourceLocation id = host.activityId();
+        if (id == null || !(be.getLevel() instanceof ServerLevel level) || level.getServer().overworld() == null) {
+            return false;
+        }
+        MinecraftServer server = level.getServer();
+        ActivityIndex.Entry existing = ActivityIndex.get(server).get(id);
+        return existing != null && !existing.isAt(level.dimension(), be.getBlockPos()) && isLive(server, existing);
     }
 
     /** Copies the controller's current name and enabled difficulties into the index. */

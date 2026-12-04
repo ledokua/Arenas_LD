@@ -46,7 +46,7 @@ public class MobSpawnerBlock extends BaseEntityBlock {
             return InteractionResult.PASS;
         }
         if (!world.isClientSide) {
-            if (!player.isCreative() && !player.hasPermissions(2)) {
+            if (!net.ledok.arenas_ld.dungeon.build.BuilderAccess.canBuild(player)) { // ops only, like every save (4.48.0)
                 player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission").withStyle(ChatFormatting.RED));
                 return InteractionResult.FAIL;
             }

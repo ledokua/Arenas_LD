@@ -25,7 +25,8 @@
       "net.ledok.arenas_ld.fabric.ArenasLdModFabric"
     ],
     "fabric-gametest": [
-      "net.ledok.arenas_ld.gametest.ArenasLdGametests"
+      "net.ledok.arenas_ld.gametest.ArenasLdGametests",
+      "net.ledok.arenas_ld.gametest.DungeonBlueprintGameTests"
     ]
   },
 

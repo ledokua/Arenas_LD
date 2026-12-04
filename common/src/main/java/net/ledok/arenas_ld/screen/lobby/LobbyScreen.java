@@ -123,6 +123,25 @@ public abstract class LobbyScreen<T extends AbstractContainerMenu> extends FitCa
         Minecraft.getInstance().gui.setOverlayMessage(message, false);
     }
 
+    /**
+     * A server refusal or queue notice for a lobby (4.47.0): the footer of the view showing that lobby says it, the
+     * hub-hosted one first, as {@link #onRemoved} routes. The chat line came too, so nothing happens elsewhere.
+     */
+    public static void onNotice(net.ledok.arenas_ld.packet.LobbyNoticePayload payload) {
+        LobbyScreen<?> hosted = hostedScreen;
+        if (hosted != null && !hosted.hostedGone() && hosted.showsLobby(payload.lobbyId())) {
+            hosted.activeView().serverNotice(payload.message(), payload.severity());
+            return;
+        }
+        if (Minecraft.getInstance().screen instanceof LobbyScreen<?> own && own.showsLobby(payload.lobbyId())) {
+            own.activeView().serverNotice(payload.message(), payload.severity());
+        }
+    }
+
+    private boolean showsLobby(java.util.UUID lobbyId) {
+        return ownLobby().map(lobby -> lobby.lobbyId().equals(lobbyId)).orElse(false);
+    }
+
     private boolean matchesRemovedLobby(net.ledok.arenas_ld.packet.LobbyRemovedPayload payload) {
         return payload.activity().equals(activity)
             && ownLobby().map(lobby -> lobby.lobbyId().equals(payload.lobbyId())).orElse(false);

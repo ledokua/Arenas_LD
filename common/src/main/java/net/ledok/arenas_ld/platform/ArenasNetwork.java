@@ -26,9 +26,19 @@ public final class ArenasNetwork {
             CustomPacketPayload.Type<T> type, StreamCodec<? super RegistryFriendlyByteBuf, T> codec) {}
 
     /** What a server-bound receiver sees — shaped like Fabric's context so handler bodies read the same. */
-    public record ServerContext(ServerPlayer player) {
+    public record ServerContext(ServerPlayer player, CustomPacketPayload.Type<?> payload) {
         public MinecraftServer server() {
             return player.server;
+        }
+
+        /**
+         * Runs {@code task} on the server thread with this packet marked as the one being handled.
+         * On Fabric the receiver itself already runs as a queued server task, so a plain
+         * {@code server().execute} queues the body again and it would run after the mark is gone;
+         * handlers use this instead so the admin change log can tell which packet asked.
+         */
+        public void execute(Runnable task) {
+            server().execute(() -> withPayload(payload, task));
         }
     }
 
@@ -88,8 +98,32 @@ public final class ArenasNetwork {
     public static <T extends CustomPacketPayload> void dispatchServer(T payload, ServerPlayer player) {
         ServerReceiver<T> receiver = (ServerReceiver<T>) SERVER_RECEIVERS.get(payload.type());
         if (receiver != null) {
-            receiver.receive(payload, new ServerContext(player));
+            // Marked here for receivers that act right away; bodies handed to ServerContext.execute
+            // carry the mark with them, wherever the loader runs them (see ServerContext.execute).
+            withPayload(payload.type(), () -> receiver.receive(payload, new ServerContext(player, payload.type())));
         }
+    }
+
+    private static void withPayload(CustomPacketPayload.Type<?> type, Runnable task) {
+        CustomPacketPayload.Type<?> previous = CURRENT_C2S.get();
+        CURRENT_C2S.set(type);
+        try {
+            task.run();
+        } finally {
+            if (previous == null) {
+                CURRENT_C2S.remove();
+            } else {
+                CURRENT_C2S.set(previous);
+            }
+        }
+    }
+
+    private static final ThreadLocal<CustomPacketPayload.Type<?>> CURRENT_C2S = new ThreadLocal<>();
+
+    /** The id of the client packet being handled on this thread right now, or null. */
+    public static @org.jetbrains.annotations.Nullable String currentServerPayloadId() {
+        CustomPacketPayload.Type<?> type = CURRENT_C2S.get();
+        return type == null ? null : type.id().toString();
     }
 
     public static void dispatchClient(CustomPacketPayload payload) {

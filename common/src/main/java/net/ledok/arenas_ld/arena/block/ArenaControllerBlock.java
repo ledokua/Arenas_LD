@@ -66,6 +66,14 @@ public class ArenaControllerBlock extends BaseEntityBlock {
         return createTickerHelper(type, BlockEntitiesRegistry.ARENA_CONTROLLER_BLOCK_ENTITY, ArenaControllerBlockEntity::tick);
     }
 
+    /** A controller placed from an item (a Ctrl+picked copy) starts blank; see ControllerSyncTag.dropPickedCopy. */
+    @Override
+    public void setPlacedBy(Level level, BlockPos pos, BlockState state, @Nullable net.minecraft.world.entity.LivingEntity placer,
+                            net.minecraft.world.item.ItemStack stack) {
+        super.setPlacedBy(level, pos, state, placer, stack);
+        net.ledok.arenas_ld.util.ControllerSyncTag.dropPickedCopy(level, pos, state, stack, placer);
+    }
+
     /** Breaking (or replacing) the controller removes its activity from the API. */
     @Override
     protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {

@@ -17,6 +17,13 @@ public class MouseHandlerMixin {
     @Inject(method = "onScroll", at = @At("HEAD"), cancellable = true)
     private void onScroll(long window, double horizontal, double vertical, CallbackInfo ci) {
         Player player = Minecraft.getInstance().player;
+        // Alt+scroll (4.48.0): the selected room's next/previous spawner becomes the tool's acting spawner.
+        if (player != null && Minecraft.getInstance().screen == null && net.minecraft.client.gui.screens.Screen.hasAltDown()
+                && vertical != 0 && player.getMainHandItem().getItem() instanceof DungeonToolItem) {
+            ArenasNetwork.sendToServer(new net.ledok.arenas_ld.packet.InstanceOverviewPayloads.CycleToolSpawner(vertical > 0, true));
+            ci.cancel();
+            return;
+        }
         if (player != null && player.isShiftKeyDown()
                 && player.getMainHandItem().getItem() instanceof DungeonToolItem) {
             ArenasNetwork.sendToServer(new ModPackets.CycleDungeonToolModePayload(vertical > 0));

@@ -103,6 +103,11 @@ public final class RunRecord {
         /** The spells picked for the rental spell book (empty: the kit's own) and its pool. 4.40.0+. */
         public List<String> rentalSpells = new ArrayList<>();
         public String rentalPool = "";
+        /**
+         * The optional rental couldn't be restored after a restart, so they went on in their own gear with full
+         * rewards (4.46.0+). Saved so that a second restart before the payout keeps it.
+         */
+        public boolean rentalAbandoned;
         /** Level and gear when they joined the run (null: not taken, e.g. a file from before 4.24.0). */
         public Gear gear;
         /** Their three biggest single hits, biggest first. */

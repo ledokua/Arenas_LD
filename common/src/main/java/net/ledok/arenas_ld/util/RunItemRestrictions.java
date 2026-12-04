@@ -1,13 +1,7 @@
 package net.ledok.arenas_ld.util;
 
-import net.ledok.arenas_ld.ArenasLdMod;
-import net.ledok.arenas_ld.arena.blockentity.ArenaControllerBlockEntity;
-import net.ledok.arenas_ld.arena.run.ArenaRun;
-import net.ledok.arenas_ld.dungeon.run.RunParticipant;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
@@ -72,35 +66,6 @@ public final class RunItemRestrictions {
 
     /** True while the player is a live participant in any raid, dungeon, or arena run. */
     public static boolean isPlayerInRun(ServerPlayer player) {
-        if (ArenasLdMod.DUNGEON_MANAGER.getRunForPlayer(player.getUUID()) != null) {
-            return true;
-        }
-        if (ArenasLdMod.RAID_BOSS_MANAGER.getSpawnerForPlayer(player) != null) {
-            return true;
-        }
-        return isInArenaRun(player);
-    }
-
-    private static boolean isInArenaRun(ServerPlayer player) {
-        if (!(player.level() instanceof ServerLevel level)) {
-            return false;
-        }
-        MinecraftServer server = level.getServer();
-        for (ArenaControllerBlockEntity.ControllerKey key : ArenaControllerBlockEntity.getControllers()) {
-            ServerLevel controllerLevel = server.getLevel(key.dimension());
-            if (controllerLevel == null) {
-                continue;
-            }
-            if (!(controllerLevel.getBlockEntity(key.pos()) instanceof ArenaControllerBlockEntity controller)) {
-                continue;
-            }
-            for (ArenaRun run : controller.getActiveRuns().values()) {
-                RunParticipant participant = run.participants().get(player.getUUID());
-                if (participant != null && participant.status() != RunParticipant.ParticipantStatus.REMOVED) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return RunIndex.active(player.server, player.getUUID()) != null;
     }
 }

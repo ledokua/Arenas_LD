@@ -66,4 +66,37 @@ class EntityDefinitionTest {
         assertEquals(1, EntityDefinition.DEFAULT.withWave(-5).wave());
         assertEquals(3, EntityDefinition.DEFAULT.withWave(3).wave());
     }
+
+    @Test
+    void sanitizedClampsScreenValues() {
+        EntityDefinition wild = new EntityDefinition(" " + "m".repeat(300) + " ", List.of(), new EquipmentData())
+            .withSpawnCount(999).withWave(500).withSpawnOffsets(java.util.Collections.nCopies(2000,
+                net.minecraft.core.BlockPos.ZERO)).withSummonData(null, 1);
+        EntityDefinition clean = wild.sanitized();
+        assertEquals(256, clean.mobId().length());
+        assertEquals(EntityDefinition.MAX_SPAWN_COUNT, clean.spawnCount());
+        assertEquals(EntityDefinition.MAX_WAVE, clean.wave());
+        assertEquals(EntityDefinition.MAX_SPAWN_POSITIONS, clean.spawnOffsets().size());
+        assertEquals("", clean.nbt());
+        assertEquals(0, wild.withSpawnCount(-3).sanitized().spawnCount());
+    }
+
+    @Test
+    void sanitizedKeepsValidValues() {
+        EntityDefinition ok = new EntityDefinition("minecraft:zombie", List.of(), new EquipmentData())
+            .withSpawnCount(5).withWave(3).withSpawnOffsets(List.of(new net.minecraft.core.BlockPos(1, 0, 2)));
+        assertEquals(ok, ok.sanitized());
+    }
+
+    @Test
+    void oldSaveOutOfRangeValuesLoadUnchanged() {
+        // No save-format change in 4.48.0: old data above the screen limits still loads as saved; only the next
+        // Apply clamps it.
+        EntityDefinition old = new EntityDefinition("minecraft:zombie", List.of(), new EquipmentData())
+            .withSpawnCount(80).withWave(150);
+        Tag encoded = EntityDefinition.CODEC.encodeStart(NbtOps.INSTANCE, old).getOrThrow();
+        EntityDefinition decoded = EntityDefinition.CODEC.parse(NbtOps.INSTANCE, encoded).getOrThrow();
+        assertEquals(80, decoded.spawnCount());
+        assertEquals(150, decoded.wave());
+    }
 }

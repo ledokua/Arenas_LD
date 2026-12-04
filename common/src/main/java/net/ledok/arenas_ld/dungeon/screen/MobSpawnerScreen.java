@@ -1,10 +1,9 @@
 package net.ledok.arenas_ld.dungeon.screen;
 
+import net.ledok.arenas_ld.dungeon.packet.SetupPayloads;
 import net.ledok.arenas_ld.dungeon.packet.MobSpawnerSetNamePayload;
-import net.ledok.arenas_ld.dungeon.packet.UpdateMobSpawnerEntityDefPayload;
 import net.ledok.arenas_ld.screen.ArenasUi;
 import net.ledok.arenas_ld.screen.IdSuggestionDropdown;
-import net.ledok.arenas_ld.screen.MobAttributesData;
 import net.ledok.arenas_ld.screen.MobAttributesScreen;
 import net.ledok.arenas_ld.screen.MobAttributesScreenHandler;
 import net.ledok.vectorlib.client.canvas.VectorCanvas;
@@ -72,6 +71,8 @@ public class MobSpawnerScreen extends FitCanvasHandledScreen<MobSpawnerScreenHan
     private int spawnCount;
     private int wave;
     private final List<BlockPos> spawnOffsets = new ArrayList<>();
+    /** Whether the builder added or removed a position here; only then does Apply send the list (4.48.0). */
+    private boolean positionsEdited;
 
     public MobSpawnerScreen(MobSpawnerScreenHandler handler, Inventory inventory, Component title) {
         super(handler, inventory, title, VectorCanvas.create(600, 340), Placement.Screen.center());
@@ -103,6 +104,7 @@ public class MobSpawnerScreen extends FitCanvasHandledScreen<MobSpawnerScreenHan
         wave = menu.getWave();
         spawnOffsets.clear();
         spawnOffsets.addAll(menu.getSpawnOffsets());
+        positionsEdited = false;
 
         float shellWidth = Math.min(340, Math.max(260, canvas.width() - 40));
 
@@ -145,6 +147,14 @@ public class MobSpawnerScreen extends FitCanvasHandledScreen<MobSpawnerScreenHan
 
         header.item(info);
         header.spacer();
+        // Copy / paste with undo (4.48.0): the clipboard is on the server; Paste… shows a preview first.
+        if (net.minecraft.client.Minecraft.getInstance().player != null) {
+            header.item(SetupClipboard.copyButton(Component.translatable("screen.arenas_ld.setup.copy_mob"),
+                net.minecraft.client.Minecraft.getInstance().player.level().dimension(), menu.getBlockPos()));
+        }
+        header.item(SetupClipboard.pasteButton(Component.translatable("screen.arenas_ld.setup.paste_mob"), menu.getBlockPos(),
+            SetupPayloads.State.SPAWNER));
+        header.item(SetupClipboard.undoButton());
         header.item(ArenasUi.closeButton(this::onClose));
         return header;
     }
@@ -343,6 +353,7 @@ public class MobSpawnerScreen extends FitCanvasHandledScreen<MobSpawnerScreenHan
         Component removeLabel = Component.literal(tr("gui.arenas_ld.mob_spawner.ui.remove"));
         row.item(ArenasUi.button(removeLabel, Minecraft.getInstance().font.width(removeLabel) + 12, 16, () -> {
             spawnOffsets.remove(capturedIndex);
+            positionsEdited = true;
             rebuildPositionsList();
         }));
         return row;
@@ -366,6 +377,7 @@ public class MobSpawnerScreen extends FitCanvasHandledScreen<MobSpawnerScreenHan
                 int y = Integer.parseInt(addYField.text().trim());
                 int z = Integer.parseInt(addZField.text().trim());
                 spawnOffsets.add(new BlockPos(x, y, z));
+                positionsEdited = true;
                 rebuildPositionsList();
                 addXField.text("0");
                 addYField.text("0");
@@ -411,23 +423,35 @@ public class MobSpawnerScreen extends FitCanvasHandledScreen<MobSpawnerScreenHan
         return container;
     }
 
+    @Override
+    public void onClose() {
+        super.onClose();
+        InstanceOverviewScreen.editorClosed(menu.getBlockPos()); // opened from the Instance Overview (4.48.0)
+    }
+
     private void sendApply() {
-        ArenasNetwork.sendToServer(new UpdateMobSpawnerEntityDefPayload(
+        // Positions go along only when edited here, so ones placed with the Dungeon Tool meanwhile survive.
+        String mobId = mobIdField.text();
+        ArenasNetwork.sendToServer(new net.ledok.arenas_ld.dungeon.packet.SpawnerSetBasicsPayload(
             menu.getBlockPos(),
-            mobIdField.text(),
+            mobId.length() > 256 ? mobId.substring(0, 256) : mobId,
             spawnCount,
             wave,
-            List.copyOf(spawnOffsets)
+            // Clamped like the server's sanitized(): the decoder rejects longer lists (only forged packets get there).
+            positionsEdited ? java.util.Optional.of(List.copyOf(spawnOffsets.subList(0, Math.min(spawnOffsets.size(),
+                net.ledok.arenas_ld.dungeon.blockentity.EntityDefinition.MAX_SPAWN_POSITIONS))))
+                : java.util.Optional.empty()
         ));
     }
 
     private void openAttributesScreen() {
         if (minecraft != null && minecraft.player != null) {
+            // Built from the server's list in the menu data: the client's block entity may be stale or not loaded.
             minecraft.setScreen(new MobAttributesScreen(
-                new MobAttributesScreenHandler(menu.containerId, minecraft.player.getInventory(), new MobAttributesData(menu.getBlockPos())),
+                new MobAttributesScreenHandler(menu.containerId, menu.getBlockPos(), menu.getAttributes()),
                 minecraft.player.getInventory(),
                 Component.translatable("gui.arenas_ld.mob_attributes")
-            ).returnTo(this));
+            ).returnTo(this).onSaved(menu::setAttributes));
         }
     }
 
@@ -459,6 +483,7 @@ public class MobSpawnerScreen extends FitCanvasHandledScreen<MobSpawnerScreenHan
         }
         spawnOffsets.clear();
         spawnOffsets.addAll(menu.getSpawnOffsets());
+        positionsEdited = false;
         if (positionsList != null) {
             rebuildPositionsList();
         }

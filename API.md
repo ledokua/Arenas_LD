@@ -134,8 +134,9 @@ boolean last  = ArenasApi.openLastRunDetails(player);                 // the pla
 
 `RunHistoryEntry(runId, activity, type, name, difficulty, hardcore, modifiers, start, durationSeconds, result,
 party, partyUuids, runLevel, playerLevels, gearPower)`, newest first (4.24.0: `runLevel` is the difficulty's loot
-table `level_N`, `playerLevels` the `loot_stage` level and `gearPower` the average gear power level of each player at
-run start, in party order; -1 when unknown; 4.24.1: `classes` the equipped spell book's item id, or
+table `level_N`; 4.47.0: the tier's explicit run level when an admin set one, see `TierConfig.effectiveRunLevel()`,
+`RaidTierConfig.effectiveRunLevel()` and `RunGear.levelFor(explicit, lootTable)`; `playerLevels` the `loot_stage`
+level and `gearPower` the average gear power level of each player at run start, in party order; -1 when unknown; 4.24.1: `classes` the equipped spell book's item id, or
 `skills:<branch>`, or ""); `result` is `HistoryResult.WIN`, `FAIL`, `ABANDONED` or `FORCED`. The history
 covers the last 30 days (files under `<world>/arenas_ld/runs/`). `runHistory` reads the in-memory index, cheap to
 call; `openRunDetails(staff, runId)` reads the run's file off the server thread and opens the screen when it is in
@@ -225,6 +226,7 @@ record Choice(String value, Component label)
 
 - **What's there:** Arenas' player-facing client settings, in display order:
   - `run_hud_style`: `new` / `classic`;
+  - `run_timer_tick`: `off` / `on` (4.47.0+; a soft tick each second while the run timer is nearly out);
   - `loot_reveal_style`: `new` / `classic`;
   - `ally_sidebar`: `left` / `right` / `hidden`;
   - `lobby_badge`: `top_left` / `top_right` / `hidden`.
@@ -301,8 +303,13 @@ void ArenasApi.addOpenLobbiesListener(Runnable listener);
   controller, sorted by activity id then age. Private lobbies are never listed. It reads memory only.
   - `OpenLobby(activity, type, name, lobbyId, owner, ownerName, members, maxMembers, ready, difficulty, hardcore,
     modifiers, access, createdAtTick, minLevel)` has a `full()` helper. `minLevel` arrived in 4.33.0.
-  - `access` is `JOIN` (public) or `REQUEST` (friends-only: anyone may ask and the owner accepts). Arenas doesn't know
-    friends, so a hub that shows REQUEST lobbies only to the owner's friends filters them itself.
+  - `access` is `JOIN` (public) or `REQUEST` (friends-only: the owner's friends may ask and the owner accepts). The
+    list itself is server-wide, so a hub that shows REQUEST lobbies only to the owner's friends filters them itself.
+  - Since 4.46.0 the server enforces friends-only: a FRIENDS lobby shows on a controller's screen, and takes a join
+    request (from the screen, a `RequestJoinPayload` or `joinOpenLobby`), only for its members, players with a live
+    invite to it, and players the [`setPlayerRelations`](#player-relations-4403) provider reports as `FRIEND` of the
+    owner (asked as `relation(owner, player)` while the owner is online, else `relation(player, owner)`). With no
+    provider nobody is a friend, so the lobby works like PRIVATE: members and invites only. Invites work as before.
 - **`openLobbiesRevision` / `addOpenLobbiesListener`**: the list is checked once a second while at least one listener
   is registered. When it changes, the revision goes up and the listeners run on the server thread. The first check
   only records a baseline.
@@ -467,6 +474,63 @@ the lobby's run modifiers (hardcore's `hardcore_run`: loot and currency more ×2
 `final = base × (1 + Σ increased) × Π more`. `difficulty` is null for arenas. `name` is literal text or a
 translation key; players see it in their reward breakdown. Keep it cheap; one that throws is logged and skipped.
 
+A source's loot multipliers also scale reward-table pools marked `scaled` (see below); unscaled pools ignore them.
+
+A source that needs more than the activity, difficulty and mode registers as a context source (4.47.0+); it gets a
+`RunRewardContext` with the hardcore flag, the picked run modifiers, `partySize()` (players who started the run, 0
+when unknown, e.g. the reward dry run) and `finishPartySize()` (those still in at payout, never more than
+`partySize()`; a bonus for small groups should read the larger one, a bonus for big groups the smaller one, so leavers
+gain nothing):
+
+```java
+ArenasApi.registerRewardModifierContextSource(ctx ->
+    ctx.partySize() == 2
+        ? List.of(RewardModifier.increased(RewardModifier.Stat.XP, 0.1, "myhub:duo", "Duo bonus"))
+        : List.of());
+```
+
+Context sources are asked after the plain ones, only when the activity is known. The config's own
+`party_size_rewards` factors (README) are applied the same way, before any source.
+
+## Reward tables (4.47.0+)
+
+Another mod or a data pack adds completion items to a dungeon or raid with a data file, no code:
+`data/<namespace>/arenas_ld/reward_tables/<path>.json`, bound to the activity with the file's id or to the ids in
+`activities` (format in README, "Reward tables"). Ship it in your mod's `data/` folder like any data-pack file; it
+loads with the world and on `/reload`. Pool items are delivered, shown in the loot popup and recorded in the
+Rewards tab like the tier's loot. `ArenasApi.possibleDrops` and `possibleDropsCount` include the pools. Arena runs don't read them.
+A pool may also set `requires_contribution` (a per-pool contribution floor) or `"distribution": "top_damage"`
+(README). Both read the run's stats at payout through `rewards.Contribution`, and both pay everyone in full when
+there are no stats.
+
+## Completion reward sources (4.47.0+)
+
+Give winners extra items in code (a season token, an event drop) and let Arenas deliver them:
+
+```java
+ArenasApi.registerCompletionRewardSource("myhub.reward.season_token", ctx ->
+    season.active() && ctx.run().mode() == RewardModifiers.Mode.DUNGEON
+        ? List.of(new ItemStack(MyItems.SEASON_TOKEN, 1))
+        : List.of());
+```
+
+It is asked once per loot-eligible winner of a won dungeon or raid, right before delivery. `ctx` has the level, the
+winner's UUID, `online()` (null when offline), the won `tier()` and `run()` (the same `RunRewardContext` context
+modifier sources get). The stacks (copied, empty ones dropped) join that winner's loot: delivered to the inventory or
+the economy inbox, shown in the loot popup, kept in the run's loot list and counted as bonus items, with a
+"<name>: N items" line in the Rewards tab. Reward modifiers never scale them (a loot conversion doesn't remove them
+either); the source decides the amount. Practice runs, arena runs and the reward dry run don't ask it. It runs on the
+server thread at payout: keep it cheap; one that throws is logged and skipped.
+
+## Run loot condition (4.47.0+)
+
+`arenas_ld:run` (format in README, "The `arenas_ld:run` loot condition") checks the run whose reward is being rolled.
+The run reaches it through a thread-local, so it only sees runs Arenas rolls for: `RewardDelivery.rollLoot(...,
+RunRewardContext run)` sets it around the roll, and `RunLootCondition.with(run, () -> ...)` sets it for your own code
+(restoring the outer run afterwards). A completion reward source that rolls a table through `RewardDelivery` sees the
+winner's run already. Roll synchronously on the calling thread: a roll deferred or moved to another thread sees no
+run (the condition is false). `RunLootCondition.current()` reads it; `matches(run)` tests a condition directly.
+
 ## Run events
 
 ```java
@@ -478,8 +542,15 @@ ArenasApi.addRunListener(result -> {
     result.durationTicks();  // game ticks from run start to the win/loss
     result.wave();           // arenas: last wave reached; 0 otherwise
     result.players();        // every participant, including those who left or died out on hardcore
+    result.finishers();      // 4.46.0+: the players still in the run at its end (credit wins to these)
 });
 ```
+
+`finishers` (4.46.0+) is `players` minus everyone who left, forfeited (disconnect grace ran out) or was
+removed. A player who died out on a hardcore dungeon or raid still counts: they watch the party and are
+revived and paid at a win. An arena hardcore death takes the player out of the run at once (back to
+their return point), so they are not a finisher. Give wins, quests and streaks to `finishers`, not
+`players`. The old seven-argument `RunResult` constructor still exists; it sets `finishers` to `players`.
 
 Called once per finished run, at the win or loss, after the rewards are paid and the win is counted in
 the player stats. Dungeon leaderboards are already updated by then; raid and arena leaderboards (and an
@@ -505,7 +576,14 @@ ArenasApi.openAdmin(player, id);                 // @Nullable Component
 ArenasApi.rename(server, id, "Sunken Crypt");    // @Nullable Component
 ArenasApi.forceEnd(server, id, instance);        // @Nullable Component; instance null = every run
 ArenasApi.forget(server, id);                    // @Nullable Component
+ArenasApi.settingKeys(server, id);               // List<String>: every settings key (4.47.0+)
+ArenasApi.setting(server, id, "hard.reward_currency");            // Optional<String>, the value as text
+ArenasApi.setSetting(server, id, "cooldown_seconds", "600", actor); // @Nullable Component
 ```
+
+The settings keys are the `/arenasld activity settings <id> keys` table (README, "One key per setting"): general
+fields, `rental` / `loot_rolls` / `tier_health`, and `<tier>.<field>` with `<tier>.reward_commands` as a JSON list.
+`setSetting` checks and logs a value exactly as the command does. Keys are stable.
 
 **Who may use them is your call.** Arenas_LD checks a permission only in `openAdmin`: the admin screen
 is for operators (level 2), the same as `/arenasld admin`, and it refuses anyone else ("You need
@@ -579,8 +657,31 @@ timer. The run listener hears `FORCED`. A run already on its exit timer is close
 returning its players and keeping its result. It is refused when nothing is running (at that
 instance).
 
+Both `forceEnd` and `resetCooldowns` go into the persistent admin change log (README, "Admin change
+log"): `resetCooldowns` with its `actor`, `forceEnd` with the actor `api` (the `activity stop` command
+logs the op's name).
+
 `forget(server, id)` drops an activity whose controller is gone without its block being broken, and
 lets go of its chunk. It is refused while the controller is still there: break the block instead.
+
+### Builder tools are not API (4.48.0)
+
+The Instance Overview (README, "The Instance Overview"), its packets (`InstanceOverviewPayloads`), the edit
+chunk tickets (`EditChunkTickets`) and the checker's per-room problems (`InstanceCheck.Problem` now carries the
+room, the block it names and a `Kind`; the two-argument constructor still works) live outside
+`net.ledok.arenas_ld.api` and may change in any release. A hub that wants to open the overview for an operator
+can run `/arenasld instance rooms <activity> [number]` as that player.
+
+Room and spawner copy/paste with undo (README, "Copy, paste and undo") is not API either: its packets
+(`SetupPayloads`), the snapshots and the clipboard (`net.ledok.arenas_ld.dungeon.setup`) may change in any release.
+It adds one public method to a block entity, `RoomControllerBlockEntity.setRespawnPointOffsets(List<BlockPos>)`,
+which replaces all respawn points (offsets from the controller) in one sync. Pastes and undos are logged in the
+admin change log with `via` `setup_paste` / `setup_paste_undo`.
+
+Bulk edits across rooms (README, "Bulk edits across rooms") are not API either: `BulkOp` (one sealed op per
+operation, a pure `RoomSnapshot` → `RoomSnapshot` function), `BulkEdit` and the `SetupPayloads.BulkPreview` /
+`BulkPlan` / `BulkApply` packets may change in any release. They are logged with `via` `setup_bulk` /
+`setup_bulk_undo`.
 
 ## Minions
 
@@ -624,9 +725,23 @@ players by the answer:
 - `PARTY` and `GUILD` come next;
 - `NONE` comes last.
 
+Since 4.46.0 the provider also decides who may see and ask to join a friends-only lobby: `FRIEND` of the owner does,
+anything else doesn't (see `joinOpenLobby` above). `other` may then be the offline owner, so answer from stored data.
+
 Return the closest relation when several apply. A provider that throws is logged once and dropped. Without a provider,
 everyone is `NONE`. The picker also asks the invite filter (`setInviteFilter`) for each player, without telling anyone,
 so blocked players show as "Doesn't accept invites from you".
+
+## Player visibility (4.45.2+)
+
+`ArenasApi.setPlayerVisibility(BiPredicate<ServerPlayer viewer, ServerPlayer candidate>)` hides players from the
+online-player lists Arenas sends to a client, e.g. vanished staff. It's asked for each viewer and candidate when the
+lobby invite picker or a dungeon/raid controller's busy-player marks are built. `false` hides the candidate from that
+viewer. A party member always shows in their own lobby's picker. One filter; the last call wins; null removes it. A
+filter that throws is logged once and dropped (everyone visible).
+
+Inviting a player by typed name doesn't go through this filter: refuse such invites with `setInviteFilter` (for example
+with the same "player not found" line your mod uses elsewhere).
 
 
 ## Loot rolls (4.40.4+)

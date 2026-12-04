@@ -119,10 +119,27 @@ public class ArenasLdClient {
         ClientEvents.DISCONNECTED.add(() -> net.ledok.arenas_ld.util.RunEffectsClientState.frozenGround = false);
         ClientEvents.DISCONNECTED.add(net.ledok.arenas_ld.util.RunBlockBreaking::clearClient);
         ClientEvents.DISCONNECTED.add(net.ledok.arenas_ld.screen.RentalPick::clear);
+        ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.InstanceOverviewPayloads.Data.TYPE, (payload, context) ->
+            context.client().execute(() -> net.ledok.arenas_ld.dungeon.screen.InstanceOverviewScreen.onPayload(payload)));
+        ClientEvents.DISCONNECTED.add(net.ledok.arenas_ld.dungeon.screen.InstanceOverviewScreen::clear);
+        // Room/spawner copy, paste preview and undo state (4.48.0).
+        ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.dungeon.packet.SetupPayloads.Plan.TYPE, (payload, context) ->
+            context.client().execute(() -> net.ledok.arenas_ld.dungeon.screen.SetupClipboard.onPlan(payload)));
+        ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.dungeon.packet.SetupPayloads.State.TYPE, (payload, context) ->
+            context.client().execute(() -> net.ledok.arenas_ld.dungeon.screen.SetupClipboard.onState(payload)));
+        ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.dungeon.packet.SetupPayloads.BulkPlan.TYPE, (payload, context) ->
+            context.client().execute(() -> net.ledok.arenas_ld.dungeon.screen.BulkEditPanel.onPlan(payload)));
+        ClientEvents.DISCONNECTED.add(net.ledok.arenas_ld.dungeon.screen.SetupClipboard::clear);
+        ClientEvents.DISCONNECTED.add(net.ledok.arenas_ld.dungeon.screen.BulkEditPanel::clear);
         ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.ToolSourceSyncPayload.TYPE, (payload, context) ->
             context.client().execute(() -> net.ledok.arenas_ld.client.SelectionOverlayRenderer.onToolSourceSync(payload)));
         ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.LobbyRemovedPayload.TYPE, (payload, context) ->
             context.client().execute(() -> net.ledok.arenas_ld.screen.lobby.LobbyScreen.onRemoved(payload)));
+        ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.LobbyNoticePayload.TYPE, (payload, context) ->
+            context.client().execute(() -> net.ledok.arenas_ld.screen.lobby.LobbyScreen.onNotice(payload)));
+        ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.XpWindowPayload.TYPE, (payload, context) ->
+            context.client().execute(() -> XpWindowClient.onPayload(payload)));
+        ClientEvents.DISCONNECTED.add(XpWindowClient::clear);
         ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.RentalLobbyPayload.TYPE, (payload, context) ->
             context.client().execute(() -> net.ledok.arenas_ld.screen.RentalPick.onPayload(payload)));
         ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.RentalPreviewPayload.TYPE, (payload, context) ->

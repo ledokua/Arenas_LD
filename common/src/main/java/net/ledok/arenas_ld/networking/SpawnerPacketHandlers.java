@@ -51,6 +51,7 @@ import net.ledok.arenas_ld.dungeon.packet.ToggleReadyPayload;
 import net.ledok.arenas_ld.dungeon.packet.UpdateDbsEntityDefPayload;
 import net.ledok.arenas_ld.dungeon.packet.UpdateMobSpawnerEntityDefPayload;
 import net.ledok.arenas_ld.dungeon.run.DungeonRunLifecycle;
+import net.ledok.arenas_ld.dungeon.build.BuilderAccess;
 import net.ledok.arenas_ld.item.DungeonToolItem;
 import net.ledok.arenas_ld.registry.DataComponentRegistry;
 import net.ledok.arenas_ld.util.AttributeProvider;
@@ -68,6 +69,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.jetbrains.annotations.Nullable;
 
 import static net.ledok.arenas_ld.networking.ModPackets.*;
 import net.ledok.arenas_ld.platform.ArenasNetwork;
@@ -79,9 +81,9 @@ public final class SpawnerPacketHandlers {
 
     static void register() {
         ArenasNetwork.registerServerReceiver(UpdateBossSpawnerPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 Level world = context.player().level();
-                BlockEntity be = editableSpawner(context.player(), payload.pos());
+                BlockEntity be = BuilderAccess.editable(context.player(), payload.pos());
                 if (be instanceof RaidBossSpawnerBlockEntity blockEntity) {
                     blockEntity.setMobId(payload.mobId());
                     markDirtyAndSync(world, blockEntity);
@@ -90,9 +92,9 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(UpdateAttributesPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 Level world = context.player().level();
-                BlockEntity be = editableSpawner(context.player(), payload.pos());
+                BlockEntity be = BuilderAccess.editable(context.player(), payload.pos());
                 if (be instanceof AttributeProvider provider) {
                     provider.setAttributes(payload.attributes());
                     markDirtyAndSync(world, be);
@@ -101,9 +103,9 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(UpdateEquipmentPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 Level world = context.player().level();
-                BlockEntity be = editableSpawner(context.player(), payload.pos());
+                BlockEntity be = BuilderAccess.editable(context.player(), payload.pos());
                 if (be instanceof EquipmentProvider provider) {
                     provider.setEquipment(payload.equipment());
                     markDirtyAndSync(world, be);
@@ -112,9 +114,9 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.networking.ModPackets.OpenEquipmentEditorPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                BlockEntity be = editableSpawner(player, payload.pos());
+                BlockEntity be = BuilderAccess.editable(player, payload.pos());
                 if (be instanceof EquipmentProvider) {
                     ArenasMenus.open(player, new net.ledok.arenas_ld.screen.EquipmentMenuProvider(be));
                 }
@@ -122,22 +124,23 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(CycleDungeonToolModePayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ItemStack stack = context.player().getMainHandItem();
                 if (stack.getItem() instanceof DungeonToolItem) {
                     DungeonToolDataComponent data = stack.getOrDefault(DataComponentRegistry.DUNGEON_TOOL_DATA, DungeonToolDataComponent.DEFAULT);
                     int modeCount = DungeonToolItem.Mode.values().length;
                     int newMode = (data.mode() + (payload.forward() ? 1 : -1) + modeCount) % modeCount;
-                    stack.set(DataComponentRegistry.DUNGEON_TOOL_DATA, data.withMode(newMode));
+                    stack.set(DataComponentRegistry.DUNGEON_TOOL_DATA,
+                        data.switchMode(newMode, DungeonToolItem.Mode.COPY_SETTINGS.ordinal()));
 
                     DungeonToolItem.Mode mode = DungeonToolItem.Mode.values()[newMode];
-                    context.player().sendSystemMessage(net.minecraft.network.chat.Component.translatable("message.arenas_ld.linker.mode_changed", mode.getName()));
+                    DungeonToolItem.tell(context.player(), Component.translatable("message.arenas_ld.linker.mode_changed", mode.getName()));
                 }
             });
         });
 
         ArenasNetwork.registerServerReceiver(SetDungeonToolModePayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ItemStack stack = payload.mainHand()
                     ? context.player().getMainHandItem()
                     : context.player().getOffhandItem();
@@ -145,16 +148,17 @@ public final class SpawnerPacketHandlers {
                     int modeCount = DungeonToolItem.Mode.values().length;
                     int newMode = Math.floorMod(payload.mode(), modeCount);
                     DungeonToolDataComponent data = stack.getOrDefault(DataComponentRegistry.DUNGEON_TOOL_DATA, DungeonToolDataComponent.DEFAULT);
-                    stack.set(DataComponentRegistry.DUNGEON_TOOL_DATA, data.withMode(newMode));
+                    stack.set(DataComponentRegistry.DUNGEON_TOOL_DATA,
+                        data.switchMode(newMode, DungeonToolItem.Mode.COPY_SETTINGS.ordinal()));
 
                     DungeonToolItem.Mode mode = DungeonToolItem.Mode.values()[newMode];
-                    context.player().sendSystemMessage(net.minecraft.network.chat.Component.translatable("message.arenas_ld.linker.mode_changed", mode.getName()));
+                    DungeonToolItem.tell(context.player(), Component.translatable("message.arenas_ld.linker.mode_changed", mode.getName()));
                 }
             });
         });
 
         ArenasNetwork.registerServerReceiver(ModPackets.SetDungeonToolSpawnerPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 ItemStack stack = payload.mainHand() ? player.getMainHandItem() : player.getOffhandItem();
                 if (!(stack.getItem() instanceof DungeonToolItem)) {
@@ -163,49 +167,72 @@ public final class SpawnerPacketHandlers {
                 DungeonToolDataComponent data = stack.getOrDefault(DataComponentRegistry.DUNGEON_TOOL_DATA, DungeonToolDataComponent.DEFAULT);
                 RoomControllerBlockEntity room = DungeonToolItem.sourceRoom(player.level(), data);
                 if (room == null || !room.getSpawnerPositions().contains(payload.spawnerPos())
-                        || !DungeonToolItem.Mode.MOB_SPAWN_POSITION.isValidSource(player.level().getBlockEntity(payload.spawnerPos()))) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon_tool.pick_spawner"));
+                        || !DungeonToolItem.Mode.MOB_SPAWN_POSITION.isValidSource(
+                            BuilderAccess.ifLoaded(player.level(), payload.spawnerPos()))) {
+                    DungeonToolItem.tell(player, Component.translatable("message.arenas_ld.dungeon_tool.pick_spawner"), room);
                     return;
                 }
                 stack.set(DataComponentRegistry.DUNGEON_TOOL_DATA, data
                     .withSpawner(payload.spawnerPos())
                     .withMode(DungeonToolItem.Mode.MOB_SPAWN_POSITION.ordinal()));
-                player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.spawner_selected", payload.spawnerPos().toShortString()));
+                DungeonToolItem.tell(player, Component.translatable("message.arenas_ld.configurator.spawner_selected",
+                    payload.spawnerPos().toShortString()), room);
             });
         });
 
         ArenasNetwork.registerServerReceiver(ModPackets.OpenBlockMenuPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    // The equipment editor relies on this reply to leave its screen — never leave it hanging.
-                    player.closeContainer();
-                    return;
-                }
-                BlockEntity be = player.level().getBlockEntity(payload.pos());
-                // Only the spawner screens: the tool screen's gear buttons and the equipment
-                // editor's way back both land on a spawner's own menu.
+                // A permission or not-loaded refusal is told on its own (chat / action bar); the screen that asked
+                // stays open then (the boss spawner's room list must survive a far room), except the equipment
+                // editor, which waits for this reply to leave.
+                boolean refused = !BuilderAccess.canBuild(player) || !player.level().isLoaded(payload.pos());
+                // BuilderAccess: ops only, any distance, never loads a chunk.
+                BlockEntity be = BuilderAccess.loaded(player, payload.pos());
+                // The editor screens only: the tool screen's gear buttons, the boss spawner's room list and the
+                // equipment editor's way back all land on one of these menus (rooms and boss spawners since 4.48.0).
                 if (be instanceof net.ledok.arenas_ld.dungeon.blockentity.MobSpawnerBlockEntity
                         || be instanceof net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity
+                        || be instanceof RoomControllerBlockEntity
                         || be instanceof RaidBossSpawnerBlockEntity) {
                     ArenasMenus.open(player, (net.minecraft.world.MenuProvider) be);
-                } else {
-                    // The block is gone (or never was a spawner): close whatever screen asked.
+                } else if (!refused || player.containerMenu instanceof net.ledok.arenas_ld.screen.EquipmentScreenHandler) {
+                    // The block is gone (or never was an editor block): close whatever screen asked. The equipment
+                    // editor relies on this reply to leave its screen, so never leave it hanging.
                     player.closeContainer();
                 }
             });
         });
 
-        ArenasNetwork.registerServerReceiver(MobSpawnerSetNamePayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+        // The mob spawner screen's Apply (4.48.0): mob id, count and wave. Spawn positions are sent only when the
+        // builder changed them on the screen, so positions placed with the Dungeon Tool while the screen was open
+        // are no longer overwritten by the screen's stale copy.
+        ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.dungeon.packet.SpawnerSetBasicsPayload.TYPE, (payload, context) -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
+                var spawner = BuilderAccess.editable(player, payload.blockPos(),
+                    net.ledok.arenas_ld.dungeon.blockentity.MobSpawnerBlockEntity.class);
+                if (spawner == null) {
                     return;
                 }
+                net.ledok.arenas_ld.dungeon.blockentity.EntityDefinition def = spawner.getEntityDefinition()
+                    .withMobId(payload.mobId())
+                    .withSpawnCount(payload.spawnCount())
+                    .withWave(payload.wave());
+                if (payload.spawnOffsets().isPresent()) {
+                    def = def.withSpawnOffsets(payload.spawnOffsets().get());
+                }
+                spawner.setEntityDefinition(def.sanitized());
+                markDirtyAndSync(player.level(), spawner);
+                broadcastMobSpawnerSnapshot(player, spawner);
+            });
+        });
+
+        ArenasNetwork.registerServerReceiver(MobSpawnerSetNamePayload.TYPE, (payload, context) -> {
+            context.execute(() -> {
+                ServerPlayer player = context.player();
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof net.ledok.arenas_ld.dungeon.blockentity.MobSpawnerBlockEntity spawner) {
                     spawner.setSpawnerName(payload.name());
                     markDirtyAndSync(world, spawner);
@@ -215,14 +242,10 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(RoomRemoveSpawnerPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof RoomControllerBlockEntity room) {
                     room.removeSpawner(payload.spawnerPos());
                     markDirtyAndSync(world, room);
@@ -232,14 +255,10 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(RoomClearSpawnersPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof RoomControllerBlockEntity room) {
                     room.clearSpawners();
                     markDirtyAndSync(world, room);
@@ -249,14 +268,10 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(RoomClearDoorPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof RoomControllerBlockEntity room) {
                     room.clearDoors();
                     markDirtyAndSync(world, room);
@@ -266,14 +281,10 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.dungeon.packet.RoomSetNamePayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof RoomControllerBlockEntity room) {
                     room.setRoomName(payload.name());
                     markDirtyAndSync(world, room);
@@ -283,14 +294,10 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(RoomResetPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof RoomControllerBlockEntity room && world instanceof ServerLevel serverLevel) {
                     room.reset(serverLevel);
                     markDirtyAndSync(world, room);
@@ -300,14 +307,10 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(RoomClearRespawnPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof RoomControllerBlockEntity room) {
                     room.clearRespawnPoints();
                     markDirtyAndSync(world, room);
@@ -317,16 +320,12 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.dungeon.packet.RoomSetRewardPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof RoomControllerBlockEntity room) {
-                    room.setRoomReward(sanitizeRoomReward(payload.reward()));
+                    room.setRoomReward(net.ledok.arenas_ld.dungeon.room.RoomRewardConfig.sanitized(payload.reward()));
                     markDirtyAndSync(world, room);
                     broadcastRoomControllerSnapshot(player, room);
                 }
@@ -334,42 +333,14 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.dungeon.packet.RoomSetObjectivePayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof RoomControllerBlockEntity room) {
-                    net.ledok.arenas_ld.dungeon.room.RoomObjectiveConfig objective = payload.objective();
-                    String protectMobId = objective.protectMobId() == null ? "" : objective.protectMobId().trim();
-                    if (protectMobId.length() > 256) {
-                        protectMobId = protectMobId.substring(0, 256);
-                    }
-                    java.util.List<net.ledok.arenas_ld.util.AttributeData> protectAttributes = new java.util.ArrayList<>();
-                    for (net.ledok.arenas_ld.util.AttributeData attr : objective.protectAttributes()) {
-                        if (protectAttributes.size() >= 16) break;
-                        if (attr.id() == null || attr.id().isBlank() || !Double.isFinite(attr.value())) continue;
-                        String attrId = attr.id().trim();
-                        if (attrId.length() > 256) {
-                            attrId = attrId.substring(0, 256);
-                        }
-                        protectAttributes.add(new net.ledok.arenas_ld.util.AttributeData(attrId, attr.value()));
-                    }
-                    // The protect position is set in-world with the Configurator; the screen
-                    // payload never carries it, so keep whatever the server already has.
-                    room.setObjective(new net.ledok.arenas_ld.dungeon.room.RoomObjectiveConfig(
-                        objective.type(), Math.clamp(objective.surviveSeconds(), 1, 3600),
-                        Math.clamp(objective.surviveWaveIntervalSeconds(), 5, 600),
-                        protectMobId, objective.protectStationary(),
-                        room.getObjective().protectOffset(), List.copyOf(protectAttributes),
-                        Math.clamp(objective.entryPercent(), 1, 100),
-                        // The goal zone is set in-world with the Dungeon Tool too: keep the server's.
-                        room.getObjective().zoneCornerA(), room.getObjective().zoneCornerB(),
-                        Math.clamp(objective.maxAliveMobs(), 0,
-                            net.ledok.arenas_ld.dungeon.room.RoomObjectiveConfig.MAX_MOB_CAP)));
+                    // The protect position and the goal zone are set in-world with the Dungeon Tool; the screen
+                    // payload never carries them, so sanitized() keeps whatever the server already has.
+                    room.setObjective(payload.objective().sanitized(room.getObjective()));
                     markDirtyAndSync(world, room);
                     broadcastRoomControllerSnapshot(player, room);
                 }
@@ -377,14 +348,10 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.dungeon.packet.RoomClearProtectPosPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof RoomControllerBlockEntity room) {
                     room.setProtectPos(null);
                     markDirtyAndSync(world, room);
@@ -394,14 +361,10 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.dungeon.packet.RoomClearZonePayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof RoomControllerBlockEntity room) {
                     room.setZone(null, null);
                     markDirtyAndSync(world, room);
@@ -411,20 +374,16 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(UpdateMobSpawnerEntityDefPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof net.ledok.arenas_ld.dungeon.blockentity.MobSpawnerBlockEntity spawner) {
                     spawner.setEntityDefinition(spawner.getEntityDefinition()
                         .withMobId(payload.mobId())
                         .withSpawnCount(payload.spawnCount())
                         .withWave(payload.wave())
-                        .withSpawnOffsets(payload.spawnOffsets()));
+                        .withSpawnOffsets(payload.spawnOffsets()).sanitized());
                     markDirtyAndSync(world, spawner);
                     broadcastMobSpawnerSnapshot(player, spawner);
                 }
@@ -432,16 +391,12 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(UpdateDbsEntityDefPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity spawner) {
-                    spawner.setEntityDefinition(spawner.getEntityDefinition().withMobId(payload.mobId()).withWave(payload.wave()));
+                    spawner.setEntityDefinition(spawner.getEntityDefinition().withMobId(payload.mobId()).withWave(payload.wave()).sanitized());
                     markDirtyAndSync(world, spawner);
                     broadcastDungeonBossSpawnerSnapshot(player, spawner);
                 }
@@ -449,14 +404,10 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(DbsRemoveRoomPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity spawner) {
                     spawner.removeRoom(payload.roomPos());
                     markDirtyAndSync(world, spawner);
@@ -466,14 +417,10 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(DbsMoveRoomPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity spawner) {
                     spawner.moveRoom(payload.fromIndex(), payload.toIndex());
                     markDirtyAndSync(world, spawner);
@@ -483,14 +430,10 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.dungeon.packet.DbsSetRoomMarkerPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity spawner) {
                     spawner.setRoomMarker(payload.roomPos(), payload.isFinal());
                     markDirtyAndSync(world, spawner);
@@ -500,14 +443,10 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(DbsClearRoomsPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-                    return;
-                }
                 Level world = player.level();
-                BlockEntity be = world.getBlockEntity(payload.blockPos());
+                BlockEntity be = BuilderAccess.editable(player, payload.blockPos());
                 if (be instanceof net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity spawner) {
                     spawner.clearRooms();
                     markDirtyAndSync(world, spawner);
@@ -517,7 +456,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(CreateLobbyPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -531,7 +470,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(JoinLobbyPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -545,7 +484,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(InvitePlayerPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -567,7 +506,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(AcceptInvitePayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -581,7 +520,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(DeclineInvitePayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -595,7 +534,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(RequestJoinPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -609,7 +548,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(AcceptJoinRequestPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -623,7 +562,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(DeclineJoinRequestPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -637,7 +576,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(LeaveLobbyPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -651,7 +590,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(KickFromLobbyPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -665,7 +604,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(SetLobbyTierPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -679,7 +618,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(SetLobbyHardcorePayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -693,7 +632,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(SetLobbyVisibilityPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -707,7 +646,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(ToggleReadyPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -719,7 +658,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(StartRunPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
@@ -733,7 +672,7 @@ public final class SpawnerPacketHandlers {
         // Dungeon admin screen. AdminScreens.controller finds the controller the open admin screen
         // is bound to, which may be in another dimension than the player.
         ArenasNetwork.registerServerReceiver(AddDungeonInstancePayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) {
                     return;
@@ -751,7 +690,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(RemoveDungeonInstancePayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) {
                     return;
@@ -772,7 +711,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(MoveDungeonInstancePayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) {
                     return;
@@ -788,7 +727,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(SetCooldownTicksPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) {
                     return;
@@ -808,7 +747,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(SetCloseTimerSecondsPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) {
                     return;
@@ -828,7 +767,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(SetMaxPartySizePayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) {
                     return;
@@ -848,7 +787,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(SetRespawnTimeTicksPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) {
                     return;
@@ -868,7 +807,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(SetDeathTimePenaltyPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) {
                     return;
@@ -888,7 +827,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(SetHpScalePerPlayerPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) {
                     return;
@@ -908,7 +847,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(SetInviteExpiryTicksPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) {
                     return;
@@ -928,7 +867,7 @@ public final class SpawnerPacketHandlers {
         });
 
         ArenasNetwork.registerServerReceiver(SetTierConfigPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) {
                     return;
@@ -947,7 +886,7 @@ public final class SpawnerPacketHandlers {
         });
         // A lobby member's rental build pick.
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.packet.SetRentalChoicePayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 Component refusal = net.ledok.arenas_ld.util.RunRentals.choose(context.player(), payload.controller(),
                     payload.kitId(), payload.spells());
                 if (refusal != null) {
@@ -956,7 +895,7 @@ public final class SpawnerPacketHandlers {
             }));
         // A lobby member opens the rental kit preview.
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.packet.RequestRentalPreviewPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 var preview = net.ledok.arenas_ld.util.RunRentals.preview(context.player(), payload.controller());
                 if (preview != null) {
                     ArenasNetwork.sendToPlayer(context.player(), preview);
@@ -964,7 +903,7 @@ public final class SpawnerPacketHandlers {
             }));
         // A lobby owner opens the invite picker (4.40.3).
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.packet.RequestInviteCandidatesPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 var list = net.ledok.arenas_ld.util.InviteCandidates.build(context.player(), payload.controller());
                 // Always an answer (4.40.8): an empty list instead of a picker left on "Loading…".
                 ArenasNetwork.sendToPlayer(context.player(), list != null ? list
@@ -972,7 +911,7 @@ public final class SpawnerPacketHandlers {
             }));
         // A dungeon or raid admin screen's breakable blocks list.
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.packet.SetBreakableBlocksPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) {
                     return;
@@ -989,7 +928,7 @@ public final class SpawnerPacketHandlers {
         });
         // A dungeon or raid admin screen's run settings (rental mode, base loot rolls).
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.packet.SetRunSettingsPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) {
                     return;
@@ -1005,15 +944,15 @@ public final class SpawnerPacketHandlers {
             });
         });
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.packet.SetActivityInfoPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> applyActivityInfo(context.player(), payload));
+            context.execute(() -> applyActivityInfo(context.player(), payload));
         });
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.packet.RunDetailsClosedPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> net.ledok.arenas_ld.stats.RunDetails.closed(context.player())));
+            context.execute(() -> net.ledok.arenas_ld.stats.RunDetails.closed(context.player())));
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.packet.RunTimelinePayload.Request.TYPE, (payload, context) ->
-            context.server().execute(() -> net.ledok.arenas_ld.stats.RunDetails.timeline(context.player(), payload.player(), payload.from())));
+            context.execute(() -> net.ledok.arenas_ld.stats.RunDetails.timeline(context.player(), payload.player(), payload.from())));
         // A lobby owner's run modifier toggle, for any controller type (the lobby screen it came from).
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.packet.SetLobbyModifierPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 BlockEntity be = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.controllerPos(), BlockEntity.class);
                 boolean changed = switch (be) {
@@ -1032,12 +971,9 @@ public final class SpawnerPacketHandlers {
         });
         // Any spawner's "Scale minions" switch (op only, like every spawner edit).
         ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.packet.SetMinionScalingPayload.TYPE, (payload, context) -> {
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!player.hasPermissions(2) || !player.level().isLoaded(payload.spawnerPos())) {
-                    return;
-                }
-                if (player.level().getBlockEntity(payload.spawnerPos())
+                if (BuilderAccess.editable(player, payload.spawnerPos())
                     instanceof net.ledok.arenas_ld.util.MinionScalingHost spawner) {
                     spawner.setScalesMinions(payload.scale());
                 }
@@ -1066,22 +1002,6 @@ public final class SpawnerPacketHandlers {
             player.sendSystemMessage(refusal.copy().withStyle(ChatFormatting.YELLOW));
         }
         host.syncViewers();
-    }
-
-    /**
-     * The block entity a spawner-editor packet (boss mob id, attributes, equipment) targets, or null
-     * when the sender may not edit it. Same gate as opening those editors on the block — creative or
-     * permission level 2 — so a modified survival client can't rewrite spawners. Never loads a chunk:
-     * {@code getBlockEntity} on an unloaded position would load (or generate) it on the server thread.
-     * No reach check, as the Dungeon Tool opens these editors for spawners anywhere in the level.
-     */
-    private static BlockEntity editableSpawner(ServerPlayer player, net.minecraft.core.BlockPos pos) {
-        if (!canOpenSpawnerEditor(player)) {
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-            return null;
-        }
-        Level world = player.level();
-        return world.isLoaded(pos) ? world.getBlockEntity(pos) : null;
     }
 
     private static void markDirtyAndSync(Level world, BlockEntity blockEntity) {
@@ -1282,78 +1202,70 @@ public final class SpawnerPacketHandlers {
         invitee.sendSystemMessage(Component.empty().append(accept).append(" ").append(decline).append(" ").append(open));
     }
 
-    /** Clamps a client-sent room reward to sane bounds before it reaches the block entity. */
-    private static net.ledok.arenas_ld.dungeon.room.RoomRewardConfig sanitizeRoomReward(
-        net.ledok.arenas_ld.dungeon.room.RoomRewardConfig reward
-    ) {
-        if (reward == null) {
-            return net.ledok.arenas_ld.dungeon.room.RoomRewardConfig.EMPTY;
-        }
-        String lootTableId = reward.lootTableId() == null ? "" : reward.lootTableId().trim();
-        if (lootTableId.length() > 256) {
-            lootTableId = lootTableId.substring(0, 256);
-        }
-        java.util.List<net.ledok.arenas_ld.dungeon.room.RoomEffectData> effects = reward.effects().stream()
-            .filter(e -> e.effectId() != null && !e.effectId().isBlank())
-            .limit(16)
-            .map(e -> new net.ledok.arenas_ld.dungeon.room.RoomEffectData(
-                e.effectId().trim(),
-                Math.max(1, Math.min(3600, e.durationSeconds())),
-                Math.max(0, Math.min(9, e.amplifier()))))
-            .toList();
-        java.util.List<String> commands = net.ledok.arenas_ld.util.RewardCommands.sanitize(reward.commands());
-        return new net.ledok.arenas_ld.dungeon.room.RoomRewardConfig(
-            lootTableId, effects, Math.max(0L, reward.currency()), Math.max(0, reward.skillXp()), commands);
-    }
-
     /**
-     * Who may receive a room/spawner editor snapshot: only players who could have that editor open
-     * (creative or permission level 2, the block's own gate). The snapshot carries reward commands,
-     * loot tables and mob setups, which other players have no business seeing.
+     * Who gets a room/spawner editor snapshot (4.48.0): ops who have that block's menu open, in the block's level.
+     * The snapshot carries reward commands, loot tables and mob setups, which other players have no business seeing,
+     * and nobody else needs it. The editor's sub-screens (rewards, attributes) keep the block's menu open, so they
+     * are covered.
      */
-    private static boolean canOpenSpawnerEditor(ServerPlayer player) {
-        return player.isCreative() || player.hasPermissions(2);
+    private static boolean watches(ServerPlayer target, BlockEntity be,
+                                   Class<? extends net.minecraft.world.inventory.AbstractContainerMenu> menuType,
+                                   java.util.function.Function<net.minecraft.world.inventory.AbstractContainerMenu, net.minecraft.core.BlockPos> menuPos) {
+        return target.level() == be.getLevel()
+            && menuType.isInstance(target.containerMenu)
+            && be.getBlockPos().equals(menuPos.apply(target.containerMenu))
+            && BuilderAccess.canBuild(target);
     }
 
-    private static void broadcastRoomControllerSnapshot(ServerPlayer actor, RoomControllerBlockEntity room) {
-        if (actor.server == null) {
+    /** Fresh room data to the ops whose room screen shows it. The loot table list was sent when the screen opened. */
+    public static void broadcastRoomControllerSnapshot(@Nullable ServerPlayer actor, RoomControllerBlockEntity room) {
+        net.minecraft.server.MinecraftServer server = room.getLevel() == null ? null : room.getLevel().getServer();
+        if (server == null) {
             return;
         }
-        for (ServerPlayer target : actor.server.getPlayerList().getPlayers()) {
-            if (!canOpenSpawnerEditor(target)) {
-                continue;
+        RoomControllerSnapshotPayload payload = null;
+        for (ServerPlayer target : server.getPlayerList().getPlayers()) {
+            if (watches(target, room, net.ledok.arenas_ld.dungeon.screen.RoomControllerScreenHandler.class,
+                    m -> ((net.ledok.arenas_ld.dungeon.screen.RoomControllerScreenHandler) m).getBlockPos())) {
+                if (payload == null) {
+                    payload = new RoomControllerSnapshotPayload(room.getSnapshotData());
+                }
+                ArenasNetwork.sendToPlayer(target, payload);
             }
-            ArenasNetwork.sendToPlayer(target, new RoomControllerSnapshotPayload(room.getScreenOpeningData(target)));
         }
     }
 
-    private static void broadcastMobSpawnerSnapshot(
-        ServerPlayer actor,
+    /** Fresh spawner data to the ops whose mob spawner screen shows it. */
+    public static void broadcastMobSpawnerSnapshot(
+        @Nullable ServerPlayer actor,
         net.ledok.arenas_ld.dungeon.blockentity.MobSpawnerBlockEntity spawner
     ) {
-        if (actor.server == null) {
+        net.minecraft.server.MinecraftServer server = spawner.getLevel() == null ? null : spawner.getLevel().getServer();
+        if (server == null) {
             return;
         }
-        for (ServerPlayer target : actor.server.getPlayerList().getPlayers()) {
-            if (!canOpenSpawnerEditor(target)) {
-                continue;
+        for (ServerPlayer target : server.getPlayerList().getPlayers()) {
+            if (watches(target, spawner, net.ledok.arenas_ld.dungeon.screen.MobSpawnerScreenHandler.class,
+                    m -> ((net.ledok.arenas_ld.dungeon.screen.MobSpawnerScreenHandler) m).getBlockPos())) {
+                ArenasNetwork.sendToPlayer(target, new MobSpawnerSnapshotPayload(spawner.getScreenOpeningData(target)));
             }
-            ArenasNetwork.sendToPlayer(target, new MobSpawnerSnapshotPayload(spawner.getScreenOpeningData(target)));
         }
     }
 
-    private static void broadcastDungeonBossSpawnerSnapshot(
-        ServerPlayer actor,
+    /** Fresh boss spawner data to the ops whose boss spawner screen shows it. */
+    public static void broadcastDungeonBossSpawnerSnapshot(
+        @Nullable ServerPlayer actor,
         net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity spawner
     ) {
-        if (actor.server == null) {
+        net.minecraft.server.MinecraftServer server = spawner.getLevel() == null ? null : spawner.getLevel().getServer();
+        if (server == null) {
             return;
         }
-        for (ServerPlayer target : actor.server.getPlayerList().getPlayers()) {
-            if (!canOpenSpawnerEditor(target)) {
-                continue;
+        for (ServerPlayer target : server.getPlayerList().getPlayers()) {
+            if (watches(target, spawner, net.ledok.arenas_ld.dungeon.screen.DungeonBossSpawnerScreenHandler.class,
+                    m -> ((net.ledok.arenas_ld.dungeon.screen.DungeonBossSpawnerScreenHandler) m).getBlockPos())) {
+                ArenasNetwork.sendToPlayer(target, new DungeonBossSpawnerSnapshotPayload(spawner.getScreenOpeningData(target)));
             }
-            ArenasNetwork.sendToPlayer(target, new DungeonBossSpawnerSnapshotPayload(spawner.getScreenOpeningData(target)));
         }
     }
 

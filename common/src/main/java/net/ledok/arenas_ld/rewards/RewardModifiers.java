@@ -30,12 +30,16 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *   <li><b>Run modifiers</b> the lobby picked, hardcore ({@code hardcore_run}) among them.</li>
  *   <li><b>Run modifiers</b> the config attaches to an activity ({@code activity_modifiers}), and
  *       <b>reward events</b> active now ({@code reward_events}).</li>
- *   <li>Other mods: {@link #registerSource}.</li>
+ *   <li>The <b>party-size factor</b> ({@code party_size_rewards}, 4.47.0): a more modifier per stat for the
+ *       number of players who started the run; empty (the default) = off.</li>
+ *   <li>Other mods: {@link #registerSource}, or {@link #registerContextSource} for run-aware ones.</li>
  * </ul>
  */
 public final class RewardModifiers {
     public static final String HARDCORE_NAME = "message.arenas_ld.reward.source.hardcore";
     public static final String RANK_NAME = "message.arenas_ld.reward.source.rank";
+    public static final String PARTY_SIZE_NAME = "message.arenas_ld.reward.source.party_size";
+    public static final String PARTY_SIZE_SOURCE = "party_size";
 
     /** Which run type a payout is for (LuckPerms per-mode keys, old-key conversion). */
     public enum Mode { RAID, DUNGEON, ARENA }
@@ -46,7 +50,17 @@ public final class RewardModifiers {
         List<RewardModifier> modifiers(ResourceLocation activity, @Nullable String difficulty, Mode mode);
     }
 
+    /**
+     * Run-wide modifiers that need to know more about the run than {@link Source} gets (4.47.0): the party size at
+     * start, the picked run modifiers, hardcore. Asked at every payout, after the plain sources.
+     */
+    @FunctionalInterface
+    public interface ContextSource {
+        List<RewardModifier> modifiers(RunRewardContext context);
+    }
+
     private static final List<Source> SOURCES = new CopyOnWriteArrayList<>();
+    private static final List<ContextSource> CONTEXT_SOURCES = new CopyOnWriteArrayList<>();
     private static boolean warnedOldKeys;
     /** An event time that didn't parse: the event never applies. */
     private static final Instant INVALID = Instant.MIN;
@@ -56,6 +70,10 @@ public final class RewardModifiers {
 
     public static void registerSource(Source source) {
         SOURCES.add(source);
+    }
+
+    public static void registerContextSource(ContextSource source) {
+        CONTEXT_SOURCES.add(source);
     }
 
     // ── per player: LuckPerms ────────────────────────────────────────────────
@@ -124,32 +142,124 @@ public final class RewardModifiers {
 
     // ── per run: hardcore, run modifiers, events, other mods ─────────────────
 
-    /** Every run-wide modifier for a payout of {@code activity} (and difficulty) now. */
+    /** Every run-wide modifier for a payout of {@code activity} (and difficulty) now; no party-size factor. */
     public static List<RewardModifier> forRun(@Nullable ResourceLocation activity, @Nullable String difficulty,
                                               boolean hardcore, Mode mode) {
         return forRun(activity, difficulty, hardcore, mode, List.of());
     }
 
-    /** As above, plus the run modifiers the lobby picked ({@code picked}). */
+    /** As above, plus the run modifiers the lobby picked ({@code picked}); no party-size factor (size unknown). */
     public static List<RewardModifier> forRun(@Nullable ResourceLocation activity, @Nullable String difficulty,
                                               boolean hardcore, Mode mode, java.util.Collection<String> picked) {
+        return forRun(RunRewardContext.of(activity, difficulty, mode, hardcore, picked, 0));
+    }
+
+    /**
+     * Every run-wide modifier for a payout of the run {@code context} describes: the activity's run modifiers and
+     * events, the picked ones (hardcore among them), the party-size factor, then other mods' sources (plain ones,
+     * then context-aware ones). Sources are only asked when the activity is known.
+     */
+    public static List<RewardModifier> forRun(RunRewardContext context) {
+        ResourceLocation activity = context.activity();
+        String difficulty = context.difficulty();
         List<RewardModifier> out = new ArrayList<>();
         for (String id : activeRunModifierIds(activity, difficulty)) {
             out.addAll(definition(id));
         }
         // Hardcore is the hardcore_run modifier; a run saved before that (only its flag set) gets it here.
-        for (String id : RunModifierCatalog.withLegacyHardcore(picked, hardcore)) {
+        for (String id : RunModifierCatalog.withLegacyHardcore(context.runModifiers(), context.hardcore())) {
             out.addAll(definition(id));
         }
+        out.addAll(partySize(context.partySize(), context.finishPartySize()));
         if (activity != null) {
             for (Source source : SOURCES) {
                 try {
-                    out.addAll(source.modifiers(activity, difficulty, mode));
+                    out.addAll(source.modifiers(activity, difficulty, context.mode()));
                 } catch (Throwable t) {
                     ArenasLdMod.LOGGER.error("Reward modifier source {} failed", source, t);
                 }
             }
+            for (ContextSource source : CONTEXT_SOURCES) {
+                try {
+                    out.addAll(source.modifiers(context));
+                } catch (Throwable t) {
+                    ArenasLdMod.LOGGER.error("Reward modifier context source {} failed", source, t);
+                }
+            }
         }
+        out.removeIf(RewardModifier::isNeutral);
+        return out;
+    }
+
+    /**
+     * The config's {@code party_size_rewards} factors for a party of {@code size} (as more modifiers, one per stat
+     * that isn't ×1); empty when the size is unknown (0) or nothing matches. An exact key ("2") wins; else the
+     * "N+" key with the largest N not above the size ("4+" covers 4, 5, 6 …).
+     */
+    /**
+     * The party-size factors for a run that {@code start} players began and {@code finish} are still in: per stat,
+     * the lower of the two sizes' factors. Leaving the run then never helps the players who stay, whichever way the
+     * config leans (a solo bonus or a big-party bonus).
+     */
+    public static List<RewardModifier> partySize(int start, int finish) {
+        if (finish == start) {
+            return partySize(start);
+        }
+        java.util.Map<Stat, Double> lowest = new java.util.EnumMap<>(Stat.class);
+        for (Stat stat : Stat.values()) {
+            lowest.put(stat, Math.min(factor(partySize(start), stat), factor(partySize(finish), stat)));
+        }
+        List<RewardModifier> out = new ArrayList<>(3);
+        lowest.forEach((stat, value) -> out.add(RewardModifier.more(stat, value, PARTY_SIZE_SOURCE, PARTY_SIZE_NAME)));
+        out.removeIf(RewardModifier::isNeutral);
+        return out;
+    }
+
+    /** The more factor {@link #partySize(int)} gives {@code stat} (1 when it gives none). */
+    private static double factor(List<RewardModifier> modifiers, Stat stat) {
+        for (RewardModifier modifier : modifiers) {
+            if (modifier.stat() == stat) {
+                return modifier.value();
+            }
+        }
+        return 1;
+    }
+
+    public static List<RewardModifier> partySize(int size) {
+        if (size <= 0) {
+            return List.of();
+        }
+        java.util.Map<String, ArenasLdConfig.PartySizeReward> table = ArenasLdConfig.getInstance().party_size_rewards;
+        if (table == null || table.isEmpty()) {
+            return List.of();
+        }
+        ArenasLdConfig.PartySizeReward match = table.get(Integer.toString(size));
+        if (match == null) {
+            int best = -1;
+            for (var entry : table.entrySet()) {
+                String key = entry.getKey() == null || entry.getValue() == null ? "" : entry.getKey();
+                if (!key.endsWith("+")) {
+                    continue;
+                }
+                try {
+                    int from = Integer.parseInt(key.substring(0, key.length() - 1).trim());
+                    if (from <= size && from > best) {
+                        best = from;
+                        match = entry.getValue();
+                    }
+                } catch (NumberFormatException ignored) {
+                    // A key that isn't "N" or "N+" never matches; the config load warns about it.
+                }
+            }
+        }
+        if (match == null) {
+            return List.of();
+        }
+        List<RewardModifier> out = new ArrayList<>(3);
+        // Negative factors make no sense (a reward can't go below nothing): clamp to 0.
+        out.add(RewardModifier.more(Stat.LOOT, Math.max(0, match.loot), PARTY_SIZE_SOURCE, PARTY_SIZE_NAME));
+        out.add(RewardModifier.more(Stat.XP, Math.max(0, match.xp), PARTY_SIZE_SOURCE, PARTY_SIZE_NAME));
+        out.add(RewardModifier.more(Stat.CURRENCY, Math.max(0, match.currency), PARTY_SIZE_SOURCE, PARTY_SIZE_NAME));
         out.removeIf(RewardModifier::isNeutral);
         return out;
     }

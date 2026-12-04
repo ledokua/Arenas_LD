@@ -16,6 +16,8 @@ public class MobSpawnerScreenHandler extends AbstractContainerMenu {
     private int wave;
     private List<BlockPos> spawnOffsets;
     private String name;
+    /** The server's attribute list (menu data and snapshots), updated locally when the editor saves. */
+    private List<net.ledok.arenas_ld.util.AttributeData> attributes;
 
     public MobSpawnerScreenHandler(int syncId, Inventory playerInventory, MobSpawnerData data) {
         super(ModScreenHandlers.MOB_SPAWNER_SCREEN_HANDLER, syncId);
@@ -25,6 +27,7 @@ public class MobSpawnerScreenHandler extends AbstractContainerMenu {
         this.wave = data.wave();
         this.spawnOffsets = data.spawnOffsets();
         this.name = data.name();
+        this.attributes = data.attributes();
     }
 
     public MobSpawnerScreenHandler(int syncId, Inventory playerInventory, net.ledok.arenas_ld.dungeon.blockentity.MobSpawnerBlockEntity blockEntity) {
@@ -34,7 +37,8 @@ public class MobSpawnerScreenHandler extends AbstractContainerMenu {
             blockEntity.getEntityDefinition().spawnCount(),
             blockEntity.getEntityDefinition().wave(),
             blockEntity.getEntityDefinition().spawnOffsets(),
-            blockEntity.getSpawnerName()
+            blockEntity.getSpawnerName(),
+            List.copyOf(blockEntity.getAttributes())
         ));
     }
 
@@ -62,12 +66,22 @@ public class MobSpawnerScreenHandler extends AbstractContainerMenu {
         return name;
     }
 
+    public List<net.ledok.arenas_ld.util.AttributeData> getAttributes() {
+        return attributes;
+    }
+
+    /** What the attribute editor just saved, until the next snapshot. */
+    public void setAttributes(List<net.ledok.arenas_ld.util.AttributeData> attributes) {
+        this.attributes = List.copyOf(attributes);
+    }
+
     public void applyData(MobSpawnerData data) {
         this.mobId = data.mobId();
         this.spawnCount = data.spawnCount();
         this.wave = data.wave();
         this.spawnOffsets = data.spawnOffsets();
         this.name = data.name();
+        this.attributes = data.attributes();
     }
 
     @Override
@@ -79,7 +93,8 @@ public class MobSpawnerScreenHandler extends AbstractContainerMenu {
     public boolean stillValid(Player player) {
         // No distance clause: the Dungeon Tool's gear button opens this screen from anywhere in
         // the room. The screen is op-gated and every mutation re-checks permission server-side;
-        // only the block ceasing to exist closes it.
-        return player.level().getBlockEntity(blockPos) instanceof net.ledok.arenas_ld.dungeon.blockentity.MobSpawnerBlockEntity;
+        // only the block ceasing to exist (or its chunk unloading) closes it.
+        return net.ledok.arenas_ld.dungeon.build.BuilderAccess.stillThere(player, blockPos,
+            net.ledok.arenas_ld.dungeon.blockentity.MobSpawnerBlockEntity.class);
     }
 }

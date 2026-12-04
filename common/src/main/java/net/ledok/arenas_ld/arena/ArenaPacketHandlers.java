@@ -44,7 +44,7 @@ public final class ArenaPacketHandlers {
 
     public static void register() {
         ArenasNetwork.registerServerReceiver(ArenaLobbyActionPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 ArenaControllerBlockEntity c = findController(player, payload.controllerPos());
                 if (c == null) return;
@@ -61,7 +61,7 @@ public final class ArenaPacketHandlers {
             }));
 
         ArenasNetwork.registerServerReceiver(ArenaLobbyTargetPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 ArenaControllerBlockEntity c = findController(player, payload.controllerPos());
                 if (c == null) return;
@@ -79,7 +79,7 @@ public final class ArenaPacketHandlers {
             }));
 
         ArenasNetwork.registerServerReceiver(ArenaSetVisibilityPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 ArenaControllerBlockEntity c = findController(player, payload.controllerPos());
                 if (c == null) return;
@@ -89,7 +89,7 @@ public final class ArenaPacketHandlers {
             }));
 
         ArenasNetwork.registerServerReceiver(ArenaSetHardcorePayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 ArenaControllerBlockEntity c = findController(player, payload.controllerPos());
                 if (c != null) c.setHardcore(player, payload.hardcore());
@@ -97,37 +97,42 @@ public final class ArenaPacketHandlers {
 
         // ── Admin ──────────────────────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(ArenaAdminSetIntPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ArenaControllerBlockEntity c = adminController(context.player(), payload.controllerPos());
                 if (c == null) return;
                 int v = payload.value();
-                switch (payload.key()) {
-                    case "maxPartySize" -> c.setMaxPartySize(v);
-                    case "respawnTime" -> c.setRespawnTimeTicks(v);
+                // Whether the value was taken as sent; the clamping setters count a clamped value as refused,
+                // so a bad value gets the same chat line as on the dungeon and raid screens.
+                boolean accepted = switch (payload.key()) {
+                    case "maxPartySize" -> { c.setMaxPartySize(v); yield v >= 1 && v <= 20; }
+                    case "respawnTime" -> { c.setRespawnTimeTicks(v); yield v >= 0; }
                     case "cooldown" -> c.setCooldownTicks(v);
                     case "closeTimer" -> c.setCloseTimerSeconds(v);
                     case "inviteExpiry" -> c.setInviteExpiryTicks(v);
                     case "deathPenalty" -> c.setDeathTimePenaltyTicks(v);
                     case "disconnectGrace" -> c.setDisconnectGraceTicks(v);
                     case "lobbyOfflineTimeout" -> c.setLobbyOfflineTimeoutTicks(v);
-                    case "maxWave" -> c.setMaxWave(v);
-                    case "hpScalePct" -> c.setHpScalePerPlayer(Math.max(0, v) / 100.0);
-                    case "hpWavePct" -> c.setHpScalePerWave(Math.max(0, v) / 100.0);
-                    default -> {}
+                    case "maxWave" -> { c.setMaxWave(v); yield v >= -1; }
+                    case "hpScalePct" -> v >= 0 && c.setHpScalePerPlayer(v / 100.0);
+                    case "hpWavePct" -> v >= 0 && c.setHpScalePerWave(v / 100.0);
+                    default -> true;
+                };
+                if (!accepted) {
+                    net.ledok.arenas_ld.activity.AdminScreens.invalidValue(context.player());
                 }
                 // Also when the value was refused: the screen then shows what the server kept.
                 c.sendAdminSnapshot();
             }));
 
         ArenasNetwork.registerServerReceiver(ArenaAdminSetBoolPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ArenaControllerBlockEntity c = adminController(context.player(), payload.controllerPos());
                 if (c == null) return;
                 // No bool keys currently handled.
             }));
 
         ArenasNetwork.registerServerReceiver(ArenaSetRewardCurvePayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ArenaControllerBlockEntity c = adminController(context.player(), payload.controllerPos());
                 if (c == null) return;
                 c.setRewardCurve(payload.currencyBase(), payload.currencyExp(), payload.xpBase(), payload.xpExp());
@@ -135,7 +140,7 @@ public final class ArenaPacketHandlers {
             }));
 
         ArenasNetwork.registerServerReceiver(ArenaMoveInstancePayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ArenaControllerBlockEntity c = adminController(context.player(), payload.controllerPos());
                 if (c == null) return;
                 c.moveInstance(payload.spawnerPos(), parseDimension(payload.dimension()), payload.direction());
@@ -143,7 +148,7 @@ public final class ArenaPacketHandlers {
             }));
 
         ArenasNetwork.registerServerReceiver(ArenaRemoveInstancePayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ArenaControllerBlockEntity c = adminController(context.player(), payload.controllerPos());
                 if (c == null) return;
                 ResourceKey<Level> dim = parseDimension(payload.dimension());
@@ -153,7 +158,7 @@ public final class ArenaPacketHandlers {
 
         // ── Spawner config ──────────────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(ArenaSpawnerSettingsPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!isAdmin(player)) return;
                 ArenaSpawnerBlockEntity s = findSpawner(player, payload.spawnerPos());
@@ -179,7 +184,7 @@ public final class ArenaPacketHandlers {
             }));
 
         ArenasNetwork.registerServerReceiver(ArenaSpawnerMobsPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!isAdmin(player)) return;
                 ArenaSpawnerBlockEntity s = findSpawner(player, payload.spawnerPos());
@@ -187,7 +192,7 @@ public final class ArenaPacketHandlers {
             }));
 
         ArenasNetwork.registerServerReceiver(ArenaSpawnerRewardsPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!isAdmin(player)) return;
                 ArenaSpawnerBlockEntity s = findSpawner(player, payload.spawnerPos());
@@ -199,6 +204,9 @@ public final class ArenaPacketHandlers {
     private static ArenaSpawnerBlockEntity findSpawner(ServerPlayer player, BlockPos pos) {
         if (player == null || pos == null || !player.level().isLoaded(pos)) return null;
         BlockEntity be = player.level().getBlockEntity(pos);
+        if (be instanceof ArenaSpawnerBlockEntity && isAdmin(player)) {
+            net.ledok.arenas_ld.activity.AdminLog.touch(player, be); // every caller edits the spawner: record it for the admin log
+        }
         return be instanceof ArenaSpawnerBlockEntity s ? s : null;
     }
 

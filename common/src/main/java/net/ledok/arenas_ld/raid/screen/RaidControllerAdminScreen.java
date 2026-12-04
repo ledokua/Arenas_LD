@@ -149,6 +149,8 @@ public class RaidControllerAdminScreen extends FitCanvasHandledScreen<RaidContro
     private final Map<DifficultyTier, String> timeInputs = new EnumMap<>(DifficultyTier.class);
     private final Map<DifficultyTier, String> rewardInputs = new EnumMap<>(DifficultyTier.class);
     private final Map<DifficultyTier, String> xpInputs = new EnumMap<>(DifficultyTier.class);
+    /** The tier's explicit run level as typed; -1 = read it from the loot table id. */
+    private final Map<DifficultyTier, String> levelInputs = new EnumMap<>(DifficultyTier.class);
     private final Map<DifficultyTier, String> regenInputs = new EnumMap<>(DifficultyTier.class);
     private final Map<DifficultyTier, String> hpScaleInputs = new EnumMap<>(DifficultyTier.class);
     private final Map<DifficultyTier, Boolean> enabledInputs = new EnumMap<>(DifficultyTier.class);
@@ -626,6 +628,20 @@ public class RaidControllerAdminScreen extends FitCanvasHandledScreen<RaidContro
             runSettingsDraft, v -> runSettingsDraft = v));
     }
 
+    /**
+     * What the saved tier's run level is and where it comes from, next to the run level field: an admin sees the
+     * level the rental cap and run records use before renaming a loot table.
+     */
+    private Flex runLevelInfo(int explicit, int effective) {
+        Flex col = Flex.column().gap(4);
+        col.sizing(Sizing.fill(), Sizing.content());
+        String source = explicit >= 0 ? "explicit" : effective >= 0 ? "table" : "none";
+        col.item(fieldHead(tr("gui.arenas_ld.dungeon_controller_admin.ui.tier.run_level_now"),
+            tr("gui.arenas_ld.dungeon_controller_admin.ui.tier.run_level_source." + source)));
+        col.item(labelLiteral(effective >= 0 ? Integer.toString(effective) : "-", effective >= 0 ? INK : INK_DIM));
+        return col;
+    }
+
     private Flex twoColumnRow(Flex left, Flex right) {
         Flex row = Flex.row();
         row.sizing(Sizing.fill(), Sizing.content());
@@ -818,6 +834,13 @@ public class RaidControllerAdminScreen extends FitCanvasHandledScreen<RaidContro
             rewardCurrencyField(tier, config)
         ));
 
+        contentArea.item(ArenasUi.spacer(6));
+        contentArea.item(twoColumnRow(
+            stepperField(tr("gui.arenas_ld.dungeon_controller_admin.ui.tier.run_level"),
+                tr("gui.arenas_ld.dungeon_controller_admin.ui.tier.run_level_hint"), "LV", 1, -1, net.ledok.arenas_ld.dungeon.run.TierConfig.MAX_RUN_LEVEL,
+                levelInputs.getOrDefault(tier, Integer.toString(config.runLevel())), v -> levelInputs.put(tier, v)),
+            runLevelInfo(config.runLevel(), config.effectiveRunLevel())
+        ));
         contentArea.item(ArenasUi.spacer(6));
         contentArea.item(net.ledok.arenas_ld.screen.RewardCommandsEditor.build(
             commandInputs.computeIfAbsent(tier, t -> new ArrayList<>(config.rewardCommands())),
@@ -1154,11 +1177,13 @@ public class RaidControllerAdminScreen extends FitCanvasHandledScreen<RaidContro
         String loot = lootInputs.getOrDefault(tier, current.perPlayerLootTable());
         Long reward = parseLong(rewardInputs.getOrDefault(tier, Long.toString(current.rewardCurrency())));
         Integer xp = parseInt(xpInputs.getOrDefault(tier, Integer.toString(current.skillExperiencePerWin())));
+        Integer level = parseInt(levelInputs.getOrDefault(tier, Integer.toString(current.runLevel())));
         Double regen = parseDouble(regenInputs.getOrDefault(tier, trimDouble(current.regenerationPerPlayer())));
         Double hpScale = parseDouble(hpScaleInputs.getOrDefault(tier, Double.toString(current.hpScalePerPlayer())));
 
         if (health == null || damage == null || time == null || reward == null
-            || xp == null || regen == null || hpScale == null) {
+            || xp == null || regen == null || hpScale == null || level == null || level < -1
+            || level > net.ledok.arenas_ld.dungeon.run.TierConfig.MAX_RUN_LEVEL) {
             footerError = Component.translatable("message.arenas_ld.dungeon_controller_admin.invalid_value").getString();
             rebuildUi();
             return;
@@ -1170,6 +1195,8 @@ public class RaidControllerAdminScreen extends FitCanvasHandledScreen<RaidContro
             Math.max(0, xp), Math.max(0.0, regen), hpScale,
             commandInputs.getOrDefault(tier, current.rewardCommands()));
         updated = updated.withAllowBlockBreaking(breakingInputs.getOrDefault(tier, current.allowBlockBreaking()));
+        // The record is rebuilt from the inputs above: carry the run level, or saving any field would reset it.
+        updated = updated.withRunLevel(level);
         footerError = null;
         ArenasNetwork.sendToServer(new RaidSetTierConfigPayload(menu.getBlockPos(), tier, updated));
         drafts.setAll(inputTexts());
@@ -1247,6 +1274,7 @@ public class RaidControllerAdminScreen extends FitCanvasHandledScreen<RaidContro
             texts.put(p + "hp_scale", trimDouble(config.hpScalePerPlayer()));
             texts.put(p + "enabled", Boolean.toString(config.enabled()));
             texts.put(p + "breaking", Boolean.toString(config.allowBlockBreaking()));
+            texts.put(p + "level", Integer.toString(config.runLevel()));
             texts.put(p + "commands", AdminDrafts.joinLines(config.rewardCommands()));
         }
         return texts;
@@ -1275,6 +1303,7 @@ public class RaidControllerAdminScreen extends FitCanvasHandledScreen<RaidContro
             texts.put(p + "hp_scale", hpScaleInputs.get(tier));
             texts.put(p + "enabled", String.valueOf(enabledInputs.get(tier)));
             texts.put(p + "breaking", String.valueOf(breakingInputs.get(tier)));
+            texts.put(p + "level", levelInputs.get(tier));
             texts.put(p + "commands", AdminDrafts.joinLines(commandInputs.getOrDefault(tier, List.of())));
         }
         texts.values().removeIf(java.util.Objects::isNull);
@@ -1303,6 +1332,7 @@ public class RaidControllerAdminScreen extends FitCanvasHandledScreen<RaidContro
             hpScaleInputs.put(tier, drafts.get(p + "hp_scale"));
             enabledInputs.put(tier, Boolean.parseBoolean(drafts.get(p + "enabled")));
             breakingInputs.put(tier, Boolean.parseBoolean(drafts.get(p + "breaking")));
+            levelInputs.put(tier, drafts.get(p + "level"));
             List<String> commands = commandInputs.computeIfAbsent(tier, t -> new ArrayList<>());
             commands.clear();
             commands.addAll(AdminDrafts.splitLines(drafts.get(p + "commands")));

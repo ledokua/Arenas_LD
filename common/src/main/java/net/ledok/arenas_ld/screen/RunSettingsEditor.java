@@ -21,7 +21,7 @@ import static net.ledok.arenas_ld.screen.ArenasUi.PANEL_2;
 
 /**
  * The "Run settings" part of the dungeon and raid admin screens' General tab ({@link RunSettings}): "Rental kits only"
- * on/off and the base loot rolls (empty = the global {@code completion_loot_rolls}). Every change is saved at once,
+ * on/off, the difficulty card's mob-health line on/off and the base loot rolls (empty = the global {@code completion_loot_rolls}). Every change is saved at once,
  * like the breakable blocks list; the server's snapshot redraws the tab.
  */
 public final class RunSettingsEditor {
@@ -49,6 +49,18 @@ public final class RunSettingsEditor {
             send(controllerPos, current.withRentalMode(current.rentalRequired() ? RunSettings.OPTIONAL : RunSettings.REQUIRED))));
         col.item(rentalRow);
         col.item(ArenasUi.text(Component.translatable("gui.arenas_ld.admin.run_settings.rental_hint"), INK_DIM).maxWidth(470));
+        col.item(ArenasUi.spacer(4));
+
+        // 4.47.0: the lobby's difficulty card shows the tiers' mob-health multiplier unless this is off.
+        Flex healthRow = Flex.row().gap(6).alignItems(Align.CENTER);
+        healthRow.sizing(Sizing.fill(), Sizing.content());
+        healthRow.item(ArenasUi.text(Component.translatable(current.showTierHealth()
+            ? "gui.arenas_ld.admin.run_settings.tier_health_shown" : "gui.arenas_ld.admin.run_settings.tier_health_hidden"), INK));
+        healthRow.item(ArenasUi.button(Component.translatable(current.showTierHealth()
+            ? "gui.arenas_ld.admin.run_settings.tier_health_hide" : "gui.arenas_ld.admin.run_settings.tier_health_show"), () ->
+            send(controllerPos, current.withShowTierHealth(!current.showTierHealth()))));
+        col.item(healthRow);
+        col.item(ArenasUi.text(Component.translatable("gui.arenas_ld.admin.run_settings.tier_health_hint"), INK_DIM).maxWidth(470));
         col.item(ArenasUi.spacer(4));
 
         col.item(ArenasUi.text(Component.translatable("gui.arenas_ld.admin.run_settings.rolls"), INK));

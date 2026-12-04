@@ -39,11 +39,13 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.UUID;
 import net.ledok.arenas_ld.platform.ExtendedMenuProvider;
 
 public class RaidBossSpawnerBlockEntity extends BlockEntity implements ExtendedMenuProvider<RaidBossSpawnerData>, AttributeProvider, EquipmentProvider,
-    net.ledok.arenas_ld.util.MinionScalingHost {
+    net.ledok.arenas_ld.util.MinionScalingHost,
+    net.ledok.arenas_ld.util.BrokenSave.Holder {
+    /** The State tag that failed to parse at the last load, written back unchanged until dealt with (see BrokenSave). */
+    private final transient net.ledok.arenas_ld.util.BrokenSave brokenSave = new net.ledok.arenas_ld.util.BrokenSave();
     /** Whether this spawner's mobs pass their scaling on to their minions (see MinionScalingHost). */
     private boolean scaleMinions = true;
 
@@ -153,6 +155,22 @@ public class RaidBossSpawnerBlockEntity extends BlockEntity implements ExtendedM
         markDirtyAndSync();
     }
 
+    /**
+     * Takes another raid spawner's boss setup (Dungeon Tool copy-settings mode): mob, attributes, equipment,
+     * summon data and minion scaling. The boss spawn position, entrance, respawn points and phase-block group id
+     * stay this spawner's own (the group id ties it to its own arena's phase blocks).
+     */
+    public net.ledok.arenas_ld.util.ConfigCopy copyConfigFrom(RaidBossSpawnerBlockEntity source) {
+        net.ledok.arenas_ld.util.ConfigCopy copy = new net.ledok.arenas_ld.util.ConfigCopy();
+        this.entityDefinition = copy.entity(entityDefinition, source.entityDefinition, false);
+        copy.compare("scale_minions", scaleMinions, source.scaleMinions);
+        this.scaleMinions = source.scaleMinions;
+        if (copy.any()) {
+            markDirtyAndSync();
+        }
+        return copy;
+    }
+
     public String getMobId() {
         return entityDefinition.mobId();
     }
@@ -184,87 +202,14 @@ public class RaidBossSpawnerBlockEntity extends BlockEntity implements ExtendedM
         markDirtyAndSync();
     }
 
-    @Override
-    public void setRemoved() {
-        ArenasLdMod.RAID_BOSS_MANAGER.unregisterSpawner(this);
-        super.setRemoved();
-    }
-
     // ─────────────────────────────────────────────────────────────────────────
-    //  Run-logic delegation shims.
-    //  All run logic now lives in RaidRunLifecycle, driven by the controller's
-    //  tick loop. This block entity is a passive arena/config holder; the methods
-    //  below exist only so external callers (LivingEntityMixin, RaidBossManager,
-    //  PhaseBlockEntity) keep working by forwarding to the live run.
+    //  All run logic lives in RaidRunLifecycle, driven by the controller's tick loop, and
+    //  per-player run lookups go through RunIndex. This block entity is a passive
+    //  arena/config holder; PhaseBlockEntity only asks whether a raid is running here.
     // ─────────────────────────────────────────────────────────────────────────
-
-    @Nullable
-    private RaidControllerBlockEntity owningController() {
-        if (!(level instanceof ServerLevel sl) || sl.getServer() == null) return null;
-        return RaidRunLifecycle.findOwningController(sl.getServer(), new net.ledok.arenas_ld.activity.InstanceKey(sl.dimension(), worldPosition));
-    }
-
-    public boolean isHardcoreEnabled() {
-        RaidRun run = findRun();
-        return run != null && run.hardcoreEnabled();
-    }
-
-    public double getEffectiveDamageMultiplier() {
-        RaidRun run = findRun();
-        return run != null ? run.resolvedTierConfig().damageMultiplier() : 1.0;
-    }
-
-    public boolean isTracked(UUID playerId) {
-        if (playerId == null) return false;
-        RaidRun run = findRun();
-        return run != null && run.participants().containsKey(playerId);
-    }
-
-    /** Whether the player is in the running raid and has not left it (exit, hardcore death, grace expiry). */
-    public boolean isActiveParticipant(UUID playerId) {
-        if (playerId == null) return false;
-        RaidRun run = findRun();
-        if (run == null) return false;
-        net.ledok.arenas_ld.dungeon.run.RunParticipant participant = run.participants().get(playerId);
-        return participant != null
-            && participant.status() != net.ledok.arenas_ld.dungeon.run.RunParticipant.ParticipantStatus.REMOVED;
-    }
 
     public boolean isRaidRunning() {
         return findRun() != null;
-    }
-
-    public void handlePlayerDown(ServerPlayer player) {
-        if (!(level instanceof ServerLevel sl)) return;
-        RaidRun run = findRun();
-        if (run == null) return;
-        RaidRunLifecycle.handlePlayerDown(sl, owningController(), run, player);
-    }
-
-    public void handlePlayerHardcoreDeath(ServerPlayer player) {
-        if (!(level instanceof ServerLevel sl)) return;
-        RaidRun run = findRun();
-        if (run == null) return;
-        RaidRunLifecycle.handlePlayerHardcoreDeath(sl, run, player);
-    }
-
-    public void handlePlayerDisconnect(ServerPlayer player) {
-        if (!(level instanceof ServerLevel sl)) return;
-        RaidRun run = findRun();
-        if (run == null) return;
-        RaidRunLifecycle.handlePlayerDisconnect(sl, owningController(), run, player);
-    }
-
-    public void handlePlayerReconnect(ServerPlayer player) {
-        if (player == null) return;
-        RaidRun run = findRun();
-        if (run == null) {
-            ArenasLdMod.RAID_BOSS_MANAGER.handlePostBattleReconnect(player);
-            return;
-        }
-        if (level instanceof ServerLevel sl) {
-            RaidRunLifecycle.handlePlayerReconnect(sl, owningController(), run, player);
-        }
     }
 
     private record State(
@@ -284,23 +229,34 @@ public class RaidBossSpawnerBlockEntity extends BlockEntity implements ExtendedM
     }
 
     @Override
+    public net.ledok.arenas_ld.util.BrokenSave brokenSave() {
+        return brokenSave;
+    }
+
+    @Override
     protected void saveAdditional(CompoundTag nbt, HolderLookup.Provider registryLookup) {
         super.saveAdditional(nbt, registryLookup);
         net.ledok.arenas_ld.util.MinionScalingHost.save(nbt, scaleMinions);
-        State.CODEC.encodeStart(registryLookup.createSerializationContext(NbtOps.INSTANCE), new State(
-                entityDefinition, entranceOffset, entranceDimension,
-                new ArrayList<>(respawnPointOffsets), groupId))
-            .resultOrPartial(err -> ArenasLdMod.LOGGER.error("Failed to save RaidBossSpawner at {}: {}", worldPosition, err))
-            .ifPresent(tag -> nbt.put("State", tag));
+        if (!brokenSave.writeTo(nbt, "State")) { // a save that failed to load goes back unchanged
+            State.CODEC.encodeStart(registryLookup.createSerializationContext(NbtOps.INSTANCE), new State(
+                    entityDefinition, entranceOffset, entranceDimension,
+                    new ArrayList<>(respawnPointOffsets), groupId))
+                .resultOrPartial(err -> ArenasLdMod.LOGGER.error("Failed to save RaidBossSpawner at {}: {}", worldPosition, err))
+                .ifPresent(tag -> nbt.put("State", tag));
+        }
     }
 
     @Override
     protected void loadAdditional(CompoundTag nbt, HolderLookup.Provider registryLookup) {
         super.loadAdditional(nbt, registryLookup);
+        brokenSave.clear();
         scaleMinions = net.ledok.arenas_ld.util.MinionScalingHost.load(nbt);
         if (nbt.contains("State")) {
             State.CODEC.parse(registryLookup.createSerializationContext(NbtOps.INSTANCE), nbt.get("State"))
-                .resultOrPartial(err -> ArenasLdMod.LOGGER.error("Failed to load RaidBossSpawner at {}: {}", worldPosition, err))
+                .resultOrPartial(err -> {
+                    brokenSave.keep(this, nbt.get("State"), err);
+                    ArenasLdMod.LOGGER.error("Failed to load RaidBossSpawner at {}: {}", worldPosition, err);
+                })
                 .ifPresent(state -> {
                     this.entityDefinition = state.entity();
                     this.entranceOffset = state.entranceOffset();
@@ -310,9 +266,7 @@ public class RaidBossSpawnerBlockEntity extends BlockEntity implements ExtendedM
                     this.groupId = state.groupId();
                 });
         }
-        // Active-run registration happens lazily on first tick via findRun();
-        // we can't reliably consult the controller's activeRuns during loadAdditional
-        // because controllers in other dimensions may not have loaded yet.
+        // Nothing run-related to register: RunIndex is fed by the controller that holds the run.
     }
 
     @Nullable
@@ -339,7 +293,8 @@ public class RaidBossSpawnerBlockEntity extends BlockEntity implements ExtendedM
 
     @Override
     public RaidBossSpawnerData getScreenOpeningData(ServerPlayer player) {
-        return new RaidBossSpawnerData(this.worldPosition);
+        return new RaidBossSpawnerData(this.worldPosition, getMobId(), getRespawnPointOffsets().size(),
+            List.copyOf(getAttributes()));
     }
 
     @Override

@@ -147,6 +147,15 @@ public final class RunGear {
         }
     }
 
+    /**
+     * A tier's run level: {@code explicit} when the admin set one (>= 0), else {@link #levelOf} of its loot table.
+     * Every run-level reader goes through this (rental cap, run records, lobby card, content check), so renaming or
+     * splitting a loot table cannot change a level an admin fixed.
+     */
+    public static int levelFor(int explicit, @Nullable String lootTable) {
+        return explicit >= 0 ? explicit : levelOf(lootTable);
+    }
+
     /** The level in a loot table id ("falleneden:arenas/level_40" → 40), or -1. */
     public static int levelOf(@Nullable String lootTable) {
         if (lootTable == null) {

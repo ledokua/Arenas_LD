@@ -45,7 +45,9 @@ public record DungeonControllerData(
     /** The run modifiers a lobby owner here can switch on. */
     java.util.List<net.ledok.arenas_ld.rewards.RunModifierOption> modifierOptions,
     /** The controller's rental mode and base loot rolls (4.39.0). */
-    net.ledok.arenas_ld.util.RunSettings runSettings
+    net.ledok.arenas_ld.util.RunSettings runSettings,
+    /** The General tab's mob HP per extra player, for the lobby's difficulty card (4.47.0). */
+    double hpScalePerPlayer
 ) {
     public static final StreamCodec<RegistryFriendlyByteBuf, DungeonControllerData> STREAM_CODEC = StreamCodec.of(
         DungeonControllerData::encode,
@@ -112,6 +114,7 @@ public record DungeonControllerData(
         ComponentSerialization.TRUSTED_STREAM_CODEC.encode(buf, data.runModifiers());
         net.ledok.arenas_ld.rewards.RunModifierOption.LIST_CODEC.encode(buf, data.modifierOptions());
         net.ledok.arenas_ld.util.RunSettings.STREAM_CODEC.encode(buf, data.runSettings());
+        buf.writeDouble(data.hpScalePerPlayer());
     }
 
     private static DungeonControllerData decode(RegistryFriendlyByteBuf buf) {
@@ -186,8 +189,10 @@ public record DungeonControllerData(
         java.util.List<net.ledok.arenas_ld.rewards.RunModifierOption> modifierOptions =
             net.ledok.arenas_ld.rewards.RunModifierOption.LIST_CODEC.decode(buf);
         net.ledok.arenas_ld.util.RunSettings runSettings = net.ledok.arenas_ld.util.RunSettings.STREAM_CODEC.decode(buf);
+        double hpScalePerPlayer = buf.readDouble();
 
-        return new DungeonControllerData(blockPos, visible, own, invites, joinReqs, maxPartySize, tiers, serverGameTick, busyPlayers, topLeaderboards, queuePosition, estimatedWaitSeconds, lockedTiers, metRequirements, runModifiers, modifierOptions, runSettings);
+        return new DungeonControllerData(blockPos, visible, own, invites, joinReqs, maxPartySize, tiers, serverGameTick, busyPlayers, topLeaderboards, queuePosition, estimatedWaitSeconds, lockedTiers, metRequirements, runModifiers, modifierOptions, runSettings,
+            hpScalePerPlayer);
     }
 
     private static void writeTag(RegistryFriendlyByteBuf buf, CompoundTag tag) {

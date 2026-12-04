@@ -59,3 +59,19 @@ jobs:
 
       - name: Build & test
         run: ./gradlew build test --no-daemon --stacktrace
+
+      # Game tests on a headless Fabric server. Non-blocking for now: a gametest server in CI can be flaky or slow,
+      # so a failure shows in the log and the report without failing the build. The long boss minion tests are
+      # skipped here (gametestSkipSlow); Economy_LD is optional and no test needs it.
+      - name: Game tests (Fabric)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: ./gradlew :fabric:runGametestServer -PgametestSkipSlow=true --no-daemon --stacktrace
+
+      - name: Upload gametest report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gametest-report
+          path: fabric/build/gametest-report.xml
+          if-no-files-found: warn

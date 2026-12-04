@@ -110,6 +110,34 @@ public record RoomObjectiveConfig(Type type, int surviveSeconds, int surviveWave
             cornerA, cornerB, maxAliveMobs);
     }
 
+    /**
+     * This objective as sent by a client editor, clamped to the screen's bounds (4.48.0, moved from the packet
+     * handler). The protect position and the goal zone are placed in-world with the Dungeon Tool and never come
+     * from the screen, so they are taken from {@code current}, the room's stored objective.
+     */
+    public RoomObjectiveConfig sanitized(RoomObjectiveConfig current) {
+        String mob = protectMobId == null ? "" : protectMobId.trim();
+        if (mob.length() > 256) {
+            mob = mob.substring(0, 256);
+        }
+        java.util.List<AttributeData> attributes = new java.util.ArrayList<>();
+        for (AttributeData attr : protectAttributes == null ? List.<AttributeData>of() : protectAttributes) {
+            if (attributes.size() >= 16) {
+                break;
+            }
+            if (attr == null || attr.id() == null || attr.id().isBlank() || !Double.isFinite(attr.value())) {
+                continue;
+            }
+            String id = attr.id().trim();
+            attributes.add(new AttributeData(id.length() > 256 ? id.substring(0, 256) : id, attr.value()));
+        }
+        return new RoomObjectiveConfig(type == null ? Type.KILL_ALL : type,
+            Math.clamp(surviveSeconds, 1, 3600), Math.clamp(surviveWaveIntervalSeconds, 5, 600),
+            mob, protectStationary, current.protectOffset(), List.copyOf(attributes),
+            Math.clamp(entryPercent, 1, 100), current.zoneCornerA(), current.zoneCornerB(),
+            Math.clamp(maxAliveMobs, 0, MAX_MOB_CAP));
+    }
+
     /** Whether both zone corners are set. */
     public boolean hasZone() {
         return zoneCornerA.isPresent() && zoneCornerB.isPresent();

@@ -35,7 +35,9 @@ import net.ledok.arenas_ld.platform.ExtendedMenuProvider;
  * Mirrors {@link net.ledok.arenas_ld.raid.blockentity.RaidBossSpawnerBlockEntity}.
  */
 public class ArenaSpawnerBlockEntity extends BlockEntity
-    implements ExtendedMenuProvider<net.ledok.arenas_ld.arena.screen.ArenaSpawnerMenuData>, net.ledok.arenas_ld.util.MinionScalingHost {
+    implements ExtendedMenuProvider<net.ledok.arenas_ld.arena.screen.ArenaSpawnerMenuData>, net.ledok.arenas_ld.util.MinionScalingHost, net.ledok.arenas_ld.util.BrokenSave.Holder {
+    /** The State tag that failed to parse at the last load, written back unchanged until dealt with (see BrokenSave). */
+    private final transient net.ledok.arenas_ld.util.BrokenSave brokenSave = new net.ledok.arenas_ld.util.BrokenSave();
     /** Whether this spawner's mobs pass their scaling on to their minions (see MinionScalingHost). */
     private boolean scaleMinions = true;
 
@@ -182,16 +184,70 @@ public class ArenaSpawnerBlockEntity extends BlockEntity
     public List<MobArenaRewardData> getRewards() { return Collections.unmodifiableList(rewards); }
     public void setRewards(List<MobArenaRewardData> rewards) { this.rewards = new ArrayList<>(rewards); markDirtyAndSync(); }
 
+    // ── Copy settings (Dungeon Tool, 4.47.0) ─────────────────────────────────
+
+    /**
+     * Takes another arena spawner's setup: battle area, attribute scaling, highlight time, wave timing, wave
+     * cadence and objectives, the mob and reward lists (deep copies), the player rules and minion scaling. The
+     * entrance, respawn points and phase-block group id stay this spawner's own.
+     */
+    public net.ledok.arenas_ld.util.ConfigCopy copyConfigFrom(ArenaSpawnerBlockEntity source,
+                                                               net.minecraft.core.HolderLookup.Provider registries) {
+        net.ledok.arenas_ld.util.ConfigCopy copy = new net.ledok.arenas_ld.util.ConfigCopy();
+        copy.compare("battle_area", List.of(battleRadius, spawnDistance), List.of(source.battleRadius, source.spawnDistance));
+        battleRadius = source.battleRadius;
+        spawnDistance = source.spawnDistance;
+        copy.compare("attribute_scale", attributeScale, source.attributeScale);
+        attributeScale = source.attributeScale;
+        copy.compare("highlight", entityHighlightTime, source.entityHighlightTime);
+        entityHighlightTime = source.entityHighlightTime;
+        copy.compare("wave_timing",
+            List.of(waveTimer, additionalTime, timeBetweenWaves, prepareTime, bossWaveAdditionalTime),
+            List.of(source.waveTimer, source.additionalTime, source.timeBetweenWaves, source.prepareTime,
+                source.bossWaveAdditionalTime));
+        waveTimer = source.waveTimer;
+        additionalTime = source.additionalTime;
+        timeBetweenWaves = source.timeBetweenWaves;
+        prepareTime = source.prepareTime;
+        bossWaveAdditionalTime = source.bossWaveAdditionalTime;
+        copy.compare("cadence",
+            List.of(bossEveryNWaves, eliteEveryNWaves, objectiveEveryNWaves, List.copyOf(enabledObjectives)),
+            List.of(source.bossEveryNWaves, source.eliteEveryNWaves, source.objectiveEveryNWaves,
+                List.copyOf(source.enabledObjectives)));
+        bossEveryNWaves = source.bossEveryNWaves;
+        eliteEveryNWaves = source.eliteEveryNWaves;
+        objectiveEveryNWaves = source.objectiveEveryNWaves;
+        enabledObjectives.clear();
+        enabledObjectives.addAll(source.enabledObjectives);
+        // The mob and reward entries are mutable classes without equals: compare and copy them through their codecs.
+        copy.compare("mobs", net.ledok.arenas_ld.util.ConfigCopy.encoded(MobArenaMobData.CODEC.listOf(), mobs, registries),
+            net.ledok.arenas_ld.util.ConfigCopy.encoded(MobArenaMobData.CODEC.listOf(), source.mobs, registries));
+        mobs = net.ledok.arenas_ld.util.ConfigCopy.deepCopy(MobArenaMobData.CODEC, source.mobs, registries);
+        copy.compare("rewards", net.ledok.arenas_ld.util.ConfigCopy.encoded(MobArenaRewardData.CODEC.listOf(), rewards, registries),
+            net.ledok.arenas_ld.util.ConfigCopy.encoded(MobArenaRewardData.CODEC.listOf(), source.rewards, registries));
+        rewards = net.ledok.arenas_ld.util.ConfigCopy.deepCopy(MobArenaRewardData.CODEC, source.rewards, registries);
+        copy.compare("player_rules", List.of(survivalMode, allowBlockBreaking),
+            List.of(source.survivalMode, source.allowBlockBreaking));
+        survivalMode = source.survivalMode;
+        allowBlockBreaking = source.allowBlockBreaking;
+        copy.compare("scale_minions", scaleMinions, source.scaleMinions);
+        scaleMinions = source.scaleMinions;
+        if (copy.any()) {
+            markDirtyAndSync();
+        }
+        return copy;
+    }
+
     // ── Persistence ──────────────────────────────────────────────────────────
     private record WaveTiming(int waveTimer, int additionalTime, int timeBetweenWaves,
                               int prepareTime, int bossWaveAdditionalTime) {
         static final WaveTiming DEFAULT = new WaveTiming(120, 5, 10, 10, 60);
         static final Codec<WaveTiming> CODEC = RecordCodecBuilder.create(i -> i.group(
-            Codec.INT.optionalFieldOf("waveTimer", 120).forGetter(WaveTiming::waveTimer),
-            Codec.INT.optionalFieldOf("additionalTime", 5).forGetter(WaveTiming::additionalTime),
-            Codec.INT.optionalFieldOf("timeBetweenWaves", 10).forGetter(WaveTiming::timeBetweenWaves),
-            Codec.INT.optionalFieldOf("prepareTime", 10).forGetter(WaveTiming::prepareTime),
-            Codec.INT.optionalFieldOf("bossWaveAdditionalTime", 60).forGetter(WaveTiming::bossWaveAdditionalTime)
+            Codec.INT.lenientOptionalFieldOf("waveTimer", 120).forGetter(WaveTiming::waveTimer),
+            Codec.INT.lenientOptionalFieldOf("additionalTime", 5).forGetter(WaveTiming::additionalTime),
+            Codec.INT.lenientOptionalFieldOf("timeBetweenWaves", 10).forGetter(WaveTiming::timeBetweenWaves),
+            Codec.INT.lenientOptionalFieldOf("prepareTime", 10).forGetter(WaveTiming::prepareTime),
+            Codec.INT.lenientOptionalFieldOf("bossWaveAdditionalTime", 60).forGetter(WaveTiming::bossWaveAdditionalTime)
         ).apply(i, WaveTiming::new));
     }
 
@@ -199,9 +255,9 @@ public class ArenaSpawnerBlockEntity extends BlockEntity
         static final Cadence DEFAULT = new Cadence(5, 3, 7,
             List.of(ObjectiveType.DEFEND_ZONE, ObjectiveType.SURVIVE_UNTOUCHED, ObjectiveType.KILL_MARKED));
         static final Codec<Cadence> CODEC = RecordCodecBuilder.create(i -> i.group(
-            Codec.INT.optionalFieldOf("bossEveryN", 5).forGetter(Cadence::bossEveryN),
-            Codec.INT.optionalFieldOf("eliteEveryN", 3).forGetter(Cadence::eliteEveryN),
-            Codec.INT.optionalFieldOf("objectiveEveryN", 7).forGetter(Cadence::objectiveEveryN),
+            Codec.INT.lenientOptionalFieldOf("bossEveryN", 5).forGetter(Cadence::bossEveryN),
+            Codec.INT.lenientOptionalFieldOf("eliteEveryN", 3).forGetter(Cadence::eliteEveryN),
+            Codec.INT.lenientOptionalFieldOf("objectiveEveryN", 7).forGetter(Cadence::objectiveEveryN),
             ObjectiveType.CODEC.listOf().optionalFieldOf("objectives", DEFAULT.objectives()).forGetter(Cadence::objectives)
         ).apply(i, Cadence::new));
     }
@@ -220,20 +276,27 @@ public class ArenaSpawnerBlockEntity extends BlockEntity
         List<MobArenaMobData> mobs,
         List<MobArenaRewardData> rewards
     ) {
+        // Number and on/off knobs are lenient: a bad value falls back to its default instead of failing the whole
+        // State. Lists, maps and ids stay strict, since a silent default there loses data (BrokenSave keeps those).
         static final Codec<State> CODEC = RecordCodecBuilder.create(i -> i.group(
             Codec.STRING.optionalFieldOf("groupId", "").forGetter(State::groupId),
             BlockPos.CODEC.optionalFieldOf("entranceOffset", BlockPos.ZERO).forGetter(State::entranceOffset),
             ResourceKey.codec(Registries.DIMENSION).optionalFieldOf("entranceDim", Level.OVERWORLD).forGetter(State::entranceDim),
             BlockPos.CODEC.listOf().optionalFieldOf("respawnPointOffsets", List.of()).forGetter(State::respawnPointOffsets),
-            Codec.INT.optionalFieldOf("battleRadius", 64).forGetter(State::battleRadius),
-            Codec.INT.optionalFieldOf("spawnDistance", 8).forGetter(State::spawnDistance),
-            Codec.DOUBLE.optionalFieldOf("attributeScale", 0.1).forGetter(State::attributeScale),
-            Codec.INT.optionalFieldOf("entityHighlightTime", 0).forGetter(State::entityHighlightTime),
-            WaveTiming.CODEC.optionalFieldOf("timing", WaveTiming.DEFAULT).forGetter(State::timing),
+            Codec.INT.lenientOptionalFieldOf("battleRadius", 64).forGetter(State::battleRadius),
+            Codec.INT.lenientOptionalFieldOf("spawnDistance", 8).forGetter(State::spawnDistance),
+            Codec.DOUBLE.lenientOptionalFieldOf("attributeScale", 0.1).forGetter(State::attributeScale),
+            Codec.INT.lenientOptionalFieldOf("entityHighlightTime", 0).forGetter(State::entityHighlightTime),
+            WaveTiming.CODEC.lenientOptionalFieldOf("timing", WaveTiming.DEFAULT).forGetter(State::timing),
             Cadence.CODEC.optionalFieldOf("cadence", Cadence.DEFAULT).forGetter(State::cadence),
             MobArenaMobData.CODEC.listOf().optionalFieldOf("mobs", List.of()).forGetter(State::mobs),
             MobArenaRewardData.CODEC.listOf().optionalFieldOf("rewards", List.of()).forGetter(State::rewards)
         ).apply(i, State::new));
+    }
+
+    @Override
+    public net.ledok.arenas_ld.util.BrokenSave brokenSave() {
+        return brokenSave;
     }
 
     @Override
@@ -247,20 +310,26 @@ public class ArenaSpawnerBlockEntity extends BlockEntity
             new WaveTiming(waveTimer, additionalTime, timeBetweenWaves, prepareTime, bossWaveAdditionalTime),
             new Cadence(bossEveryNWaves, eliteEveryNWaves, objectiveEveryNWaves, new ArrayList<>(enabledObjectives)),
             new ArrayList<>(mobs), new ArrayList<>(rewards));
-        State.CODEC.encodeStart(registryLookup.createSerializationContext(NbtOps.INSTANCE), state)
-            .resultOrPartial(err -> ArenasLdMod.LOGGER.error("Failed to save ArenaSpawner at {}: {}", worldPosition, err))
-            .ifPresent(tag -> nbt.put("State", tag));
+        if (!brokenSave.writeTo(nbt, "State")) { // a save that failed to load goes back unchanged
+            State.CODEC.encodeStart(registryLookup.createSerializationContext(NbtOps.INSTANCE), state)
+                .resultOrPartial(err -> ArenasLdMod.LOGGER.error("Failed to save ArenaSpawner at {}: {}", worldPosition, err))
+                .ifPresent(tag -> nbt.put("State", tag));
+        }
     }
 
     @Override
     protected void loadAdditional(CompoundTag nbt, HolderLookup.Provider registryLookup) {
         super.loadAdditional(nbt, registryLookup);
+        brokenSave.clear();
         survivalMode = nbt.getBoolean("SurvivalMode");
         allowBlockBreaking = nbt.getBoolean("AllowBlockBreaking");
         scaleMinions = net.ledok.arenas_ld.util.MinionScalingHost.load(nbt);
         if (nbt.contains("State")) {
             State.CODEC.parse(registryLookup.createSerializationContext(NbtOps.INSTANCE), nbt.get("State"))
-                .resultOrPartial(err -> ArenasLdMod.LOGGER.error("Failed to load ArenaSpawner at {}: {}", worldPosition, err))
+                .resultOrPartial(err -> {
+                    brokenSave.keep(this, nbt.get("State"), err);
+                    ArenasLdMod.LOGGER.error("Failed to load ArenaSpawner at {}: {}", worldPosition, err);
+                })
                 .ifPresent(this::applyState);
         }
     }

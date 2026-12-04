@@ -108,9 +108,20 @@ public final class ArenasApi {
      * @param durationTicks game ticks from the run's start to its end
      * @param wave          arenas: the last wave reached; 0 for dungeons and raids
      * @param players       everyone who took part, including players who left or died out on hardcore
+     * @param finishers     (4.46.0+) the players still in the run at its end, the ones a win belongs to:
+     *                      {@code players} minus those who left, forfeited or were removed. A player
+     *                      who died out on a hardcore dungeon or raid still counts (they watch and are
+     *                      revived at a win); an arena hardcore death takes the player out of the run,
+     *                      so they do not.
      */
     public record RunResult(ResourceLocation activity, ActivityType type, @Nullable String difficulty,
-                            Outcome outcome, long durationTicks, int wave, List<UUID> players) {
+                            Outcome outcome, long durationTicks, int wave, List<UUID> players,
+                            List<UUID> finishers) {
+        /** The pre-4.46.0 shape, kept for existing callers: every player counts as a finisher. */
+        public RunResult(ResourceLocation activity, ActivityType type, @Nullable String difficulty,
+                         Outcome outcome, long durationTicks, int wave, List<UUID> players) {
+            this(activity, type, difficulty, outcome, durationTicks, wave, players, players);
+        }
     }
 
     /** Where an activity's controller block is. */
@@ -276,8 +287,9 @@ public final class ArenasApi {
      * @param difficulty    the picked tier's id: "easy", "normal", "hard", "nightmare"
      * @param hardcore      hardcore on
      * @param modifiers     the run modifier ids the owner picked
-     * @param access        JOIN (public) or REQUEST (friends-only: anyone may ask; a hub may show it only to the
-     *                      owner's friends)
+     * @param access        JOIN (public) or REQUEST (friends-only: since 4.46.0 only the owner's friends, as
+     *                      {@link #setPlayerRelations} reports them, and invited players may ask; a hub should
+     *                      show it only to them)
      * @param createdAtTick the server tick it was made (older first in the list)
      * @param minLevel      minimum level to join or ask (0: none; 4.33.0+), in the {@link #setLevelProvider} level
      */
@@ -313,7 +325,11 @@ public final class ArenasApi {
 
     // ── Lobby creation and settings for a hub (4.33.0+) ──────────────────────
 
-    /** A lobby's visibility: PUBLIC (anyone joins), FRIENDS (anyone asks, the owner accepts), PRIVATE (invites only). */
+    /**
+     * A lobby's visibility: PUBLIC (anyone joins), FRIENDS (the owner's friends ask, the owner accepts; 4.46.0+ checked
+     * on the server through {@link #setPlayerRelations}, and with no provider only invited players get in), PRIVATE
+     * (invites only).
+     */
     public enum LobbyVisibility { PUBLIC, FRIENDS, PRIVATE }
 
     /**
@@ -607,6 +623,28 @@ public final class ArenasApi {
         net.ledok.arenas_ld.rewards.RewardModifiers.registerSource(source);
     }
 
+    /**
+     * Adds run-aware reward modifiers (4.47.0): like {@link #registerRewardModifierSource}, but the source gets the
+     * whole {@link net.ledok.arenas_ld.rewards.RunRewardContext} (activity, difficulty, mode, hardcore, the picked run
+     * modifiers and how many players started the run; 0 when unknown). Asked at every payout after the plain
+     * sources; one that throws is logged and skipped. See API.md, "Reward modifiers".
+     */
+    public static void registerRewardModifierContextSource(net.ledok.arenas_ld.rewards.RewardModifiers.ContextSource source) {
+        net.ledok.arenas_ld.rewards.RewardModifiers.registerContextSource(source);
+    }
+
+    /**
+     * Adds completion items for won dungeons and raids (4.47.0+): {@code source} is asked once per loot-eligible
+     * winner before delivery, and the stacks it returns are delivered (to the economy inbox when the winner is
+     * offline), shown in the loot popup and recorded in the run's loot list and Rewards tab like Arenas' own loot.
+     * Reward modifiers don't scale them. {@code name} (a translation key or literal text) labels the Rewards-tab
+     * line. Runs on the server thread at payout, so keep it cheap; one that throws is logged and skipped. Practice
+     * and arena runs don't ask it. See API.md, "Completion reward sources".
+     */
+    public static void registerCompletionRewardSource(String name, net.ledok.arenas_ld.rewards.CompletionRewards.Source source) {
+        net.ledok.arenas_ld.rewards.CompletionRewards.register(name, source);
+    }
+
     /** Called (on the server thread) once per finished run of any type. */
     public static void addRunListener(Consumer<RunResult> listener) {
         RunEvents.addListener(listener);
@@ -713,7 +751,9 @@ public final class ArenasApi {
     public interface PlayerRelations {
         /**
          * How {@code other} (online) stands to {@code viewer}, the closest when several apply (a friend in the same
-         * guild: FRIEND). Called once per online player each time the picker opens; keep it cheap.
+         * guild: FRIEND). Called once per online player each time the picker opens; keep it cheap. Since 4.46.0 it
+         * also decides friends-only lobbies (only a FRIEND of the owner sees and asks to join one); then {@code other}
+         * may be the offline lobby owner.
          */
         PlayerRelation relation(ServerPlayer viewer, UUID other);
     }
@@ -721,6 +761,16 @@ public final class ArenasApi {
     /** Registers the relations provider (null removes it: everyone is {@link PlayerRelation#NONE}). 4.40.3+. */
     public static void setPlayerRelations(@Nullable PlayerRelations relations) {
         net.ledok.arenas_ld.util.InviteCandidates.relations = relations;
+    }
+
+    /**
+     * Decides whether {@code candidate} appears to {@code viewer} in the online-player lists Arenas sends to a client
+     * (the lobby invite picker, the controllers' busy-player marks), e.g. vanished staff (Eden_LD /vanish). Asked on the
+     * server thread for every viewer/candidate pair when a list is built; keep it cheap. False hides the candidate. A
+     * throwing filter is dropped (everyone visible). One filter; the last call wins; null removes it. 4.45.2+.
+     */
+    public static void setPlayerVisibility(@Nullable java.util.function.BiPredicate<ServerPlayer, ServerPlayer> visible) {
+        net.ledok.arenas_ld.util.InviteCandidates.visibility = visible;
     }
 
     // ── Admin ────────────────────────────────────────────────────────────────
@@ -751,6 +801,31 @@ public final class ArenasApi {
      */
     public static @Nullable Component rename(MinecraftServer server, ResourceLocation id, String name) {
         return ActivityAdmin.rename(server, id, name);
+    }
+
+    /**
+     * Every settings key of the activity's controller (the {@code /arenasld activity settings <id> keys} table):
+     * general fields ({@code cooldown_seconds}), run settings ({@code rental}, {@code loot_rolls},
+     * {@code tier_health}) and tier fields as {@code <tier>.<field>} ({@code hard.reward_currency},
+     * {@code easy.reward_commands}). Empty for an unknown id. Keys are stable. 4.47.0+.
+     */
+    public static List<String> settingKeys(MinecraftServer server, ResourceLocation id) {
+        return activity(server, id).map(a -> net.ledok.arenas_ld.activity.SettingsCommands.keys(a.type())).orElse(List.of());
+    }
+
+    /** One key's current value as text (seconds as {@code 30s}, reward commands as a JSON array); empty for an unknown id or key. 4.47.0+. */
+    public static Optional<String> setting(MinecraftServer server, ResourceLocation id, String key) {
+        return net.ledok.arenas_ld.activity.SettingsCommands.getKey(server, id, key);
+    }
+
+    /**
+     * Sets one key, exactly as {@code /arenasld activity settings <id> set <key> <value>}: typed, range-checked,
+     * through the controller's own setter, logged with old and new value under {@code actor}. Returns null when
+     * done, or why it was refused. May load the controller's chunk. 4.47.0+.
+     */
+    public static @Nullable Component setSetting(MinecraftServer server, ResourceLocation id, String key, String value,
+                                                 String actor) {
+        return net.ledok.arenas_ld.activity.SettingsCommands.setKey(server, id, key, value, actor).refusal();
     }
 
     /**

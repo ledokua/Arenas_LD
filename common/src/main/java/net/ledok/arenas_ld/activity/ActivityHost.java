@@ -22,6 +22,18 @@ public interface ActivityHost {
     /** True when the controller was loaded from a save that predates activity ids (it gets one, with a warning). */
     boolean loadedWithoutId();
 
+    /**
+     * True when the saved settings failed to parse at the last load (the controller may now hold defaults or only
+     * part of its settings). {@link SettingsSnapshots} never overwrites the activity's good snapshot from such a
+     * controller; a restore clears it.
+     */
+    default boolean settingsLoadFailed() {
+        return false;
+    }
+
+    default void clearSettingsLoadFailed() {
+    }
+
     /** Stores the id without validation; {@link ActivityRegistry} owns uniqueness. */
     void storeActivityId(ResourceLocation id);
 
@@ -68,6 +80,17 @@ public interface ActivityHost {
      */
     int resetCooldowns(@Nullable ArenasApi.InstanceRef instance);
 
+    /** How many entries this controller's leaderboards hold (every difficulty), for the season reset preview. */
+    int leaderboardEntryCount();
+
+    /**
+     * Staff starts a new season ({@code /arenasld activity season reset leaderboards}): empties every
+     * leaderboard here (every difficulty), saves, and updates open screens. Runs and settings stay.
+     *
+     * @return how many entries were removed
+     */
+    int clearLeaderboards();
+
     /** True while an instance is being prepared, started, played, or closed here. */
     default boolean holdsInstance(InstanceKey instance) { return false; }
 
@@ -82,6 +105,20 @@ public interface ActivityHost {
     List<net.ledok.arenas_ld.dungeon.lobby.Lobby> getLobbies();
 
     int getMaxPartySize();
+
+    /** The lobby's 1-based place in this controller's instance queue, or 0 when it isn't queued (for the HUD badge). */
+    default int queuePlace(UUID lobbyId) {
+        return 0;
+    }
+
+    /**
+     * When the lobby holds the queue's priority (an instance is free and it is the front): the game tick its
+     * priority runs out and passes to the next lobby, or 0 when it can't run out (no other lobby is waiting);
+     * -1 when the lobby doesn't hold priority. For the HUD badge's "Your turn" countdown.
+     */
+    default long priorityDeadlineTick(UUID lobbyId) {
+        return -1L;
+    }
 
     /**
      * Takes the player out of their lobby here (ownership passes to another member, or the lobby closes when they
@@ -107,7 +144,8 @@ public interface ActivityHost {
         java.util.Set<String> modifiers, net.ledok.arenas_ld.dungeon.lobby.LobbyVisibility visibility, int minLevel);
 
     /**
-     * The run level of {@code tier} (the level in its reward loot table, "…/level_20" → 20); -1 when it has none.
+     * The run level of {@code tier}: the admin's explicit level (4.47.0), else the level in its reward loot table
+     * ("…/level_20" → 20); -1 when it has none.
      * Rental kits never go above it.
      */
     default int runLevel(@org.jetbrains.annotations.Nullable DifficultyTier tier) {

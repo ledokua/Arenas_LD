@@ -99,6 +99,19 @@ final class ModPacketTypeRegistry {
         ArenasNetwork.playC2S(net.ledok.arenas_ld.dungeon.packet.RoomClearZonePayload.TYPE, net.ledok.arenas_ld.dungeon.packet.RoomClearZonePayload.STREAM_CODEC);
         ArenasNetwork.playC2S(net.ledok.arenas_ld.dungeon.packet.DbsSetRoomMarkerPayload.TYPE, net.ledok.arenas_ld.dungeon.packet.DbsSetRoomMarkerPayload.STREAM_CODEC);
         ArenasNetwork.playC2S(UpdateMobSpawnerEntityDefPayload.TYPE, UpdateMobSpawnerEntityDefPayload.STREAM_CODEC);
+        ArenasNetwork.playC2S(net.ledok.arenas_ld.dungeon.packet.SpawnerSetBasicsPayload.TYPE, net.ledok.arenas_ld.dungeon.packet.SpawnerSetBasicsPayload.STREAM_CODEC);
+        // Instance Overview (4.48.0)
+        ArenasNetwork.playC2S(net.ledok.arenas_ld.packet.InstanceOverviewPayloads.Request.TYPE, net.ledok.arenas_ld.packet.InstanceOverviewPayloads.Request.STREAM_CODEC);
+        ArenasNetwork.playC2S(net.ledok.arenas_ld.packet.InstanceOverviewPayloads.Close.TYPE, net.ledok.arenas_ld.packet.InstanceOverviewPayloads.Close.STREAM_CODEC);
+        ArenasNetwork.playC2S(net.ledok.arenas_ld.packet.InstanceOverviewPayloads.Action.TYPE, net.ledok.arenas_ld.packet.InstanceOverviewPayloads.Action.STREAM_CODEC);
+        ArenasNetwork.playC2S(net.ledok.arenas_ld.packet.InstanceOverviewPayloads.CycleToolSpawner.TYPE, net.ledok.arenas_ld.packet.InstanceOverviewPayloads.CycleToolSpawner.STREAM_CODEC);
+        // Room/spawner copy, paste and undo (4.48.0)
+        ArenasNetwork.playC2S(net.ledok.arenas_ld.dungeon.packet.SetupPayloads.Copy.TYPE, net.ledok.arenas_ld.dungeon.packet.SetupPayloads.Copy.STREAM_CODEC);
+        ArenasNetwork.playC2S(net.ledok.arenas_ld.dungeon.packet.SetupPayloads.Preview.TYPE, net.ledok.arenas_ld.dungeon.packet.SetupPayloads.Preview.STREAM_CODEC);
+        ArenasNetwork.playC2S(net.ledok.arenas_ld.dungeon.packet.SetupPayloads.Apply.TYPE, net.ledok.arenas_ld.dungeon.packet.SetupPayloads.Apply.STREAM_CODEC);
+        ArenasNetwork.playC2S(net.ledok.arenas_ld.dungeon.packet.SetupPayloads.Undo.TYPE, net.ledok.arenas_ld.dungeon.packet.SetupPayloads.Undo.STREAM_CODEC);
+        ArenasNetwork.playC2S(net.ledok.arenas_ld.dungeon.packet.SetupPayloads.BulkPreview.TYPE, net.ledok.arenas_ld.dungeon.packet.SetupPayloads.BulkPreview.STREAM_CODEC);
+        ArenasNetwork.playC2S(net.ledok.arenas_ld.dungeon.packet.SetupPayloads.BulkApply.TYPE, net.ledok.arenas_ld.dungeon.packet.SetupPayloads.BulkApply.STREAM_CODEC);
         ArenasNetwork.playC2S(UpdateDbsEntityDefPayload.TYPE, UpdateDbsEntityDefPayload.STREAM_CODEC);
         ArenasNetwork.playC2S(DbsRemoveRoomPayload.TYPE, DbsRemoveRoomPayload.STREAM_CODEC);
         ArenasNetwork.playC2S(DbsMoveRoomPayload.TYPE, DbsMoveRoomPayload.STREAM_CODEC);
@@ -185,8 +198,14 @@ final class ModPacketTypeRegistry {
         ArenasNetwork.playS2C(net.ledok.arenas_ld.packet.RunTimelinePayload.TYPE, net.ledok.arenas_ld.packet.RunTimelinePayload.STREAM_CODEC);
         ArenasNetwork.playS2C(net.ledok.arenas_ld.packet.RunBreakableBlocksPayload.TYPE, net.ledok.arenas_ld.packet.RunBreakableBlocksPayload.STREAM_CODEC);
         ArenasNetwork.playS2C(net.ledok.arenas_ld.packet.RentalLobbyPayload.TYPE, net.ledok.arenas_ld.packet.RentalLobbyPayload.STREAM_CODEC);
+        ArenasNetwork.playS2C(net.ledok.arenas_ld.packet.XpWindowPayload.TYPE, net.ledok.arenas_ld.packet.XpWindowPayload.STREAM_CODEC);
         ArenasNetwork.playS2C(net.ledok.arenas_ld.packet.LobbyRemovedPayload.TYPE, net.ledok.arenas_ld.packet.LobbyRemovedPayload.STREAM_CODEC);
+        ArenasNetwork.playS2C(net.ledok.arenas_ld.packet.LobbyNoticePayload.TYPE, net.ledok.arenas_ld.packet.LobbyNoticePayload.STREAM_CODEC);
         ArenasNetwork.playS2C(net.ledok.arenas_ld.packet.ToolSourceSyncPayload.TYPE, net.ledok.arenas_ld.packet.ToolSourceSyncPayload.STREAM_CODEC);
+        ArenasNetwork.playS2C(net.ledok.arenas_ld.packet.InstanceOverviewPayloads.Data.TYPE, net.ledok.arenas_ld.packet.InstanceOverviewPayloads.Data.STREAM_CODEC);
+        ArenasNetwork.playS2C(net.ledok.arenas_ld.dungeon.packet.SetupPayloads.Plan.TYPE, net.ledok.arenas_ld.dungeon.packet.SetupPayloads.Plan.STREAM_CODEC);
+        ArenasNetwork.playS2C(net.ledok.arenas_ld.dungeon.packet.SetupPayloads.State.TYPE, net.ledok.arenas_ld.dungeon.packet.SetupPayloads.State.STREAM_CODEC);
+        ArenasNetwork.playS2C(net.ledok.arenas_ld.dungeon.packet.SetupPayloads.BulkPlan.TYPE, net.ledok.arenas_ld.dungeon.packet.SetupPayloads.BulkPlan.STREAM_CODEC);
         ArenasNetwork.playC2S(net.ledok.arenas_ld.packet.SetRentalChoicePayload.TYPE, net.ledok.arenas_ld.packet.SetRentalChoicePayload.STREAM_CODEC);
         ArenasNetwork.playC2S(net.ledok.arenas_ld.packet.RequestRentalPreviewPayload.TYPE, net.ledok.arenas_ld.packet.RequestRentalPreviewPayload.STREAM_CODEC);
         ArenasNetwork.playC2S(net.ledok.arenas_ld.packet.SummonDataPayloads.Set.TYPE, net.ledok.arenas_ld.packet.SummonDataPayloads.Set.STREAM_CODEC);

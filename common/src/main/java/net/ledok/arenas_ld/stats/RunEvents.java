@@ -35,7 +35,7 @@ import java.util.Set;
  *   <li>{@code effect_add}: effect, amplifier, duration ticks, source ("self", "player", an entity type id, "");
  *       a refresh at the same or a lower amplifier is only counted ({@code effect_refresh})</li>
  *   <li>{@code effect_remove}: effect, amplifier</li>
- *   <li>{@code downed}: cause (the last hit's attacker / damage type); {@code revived}; {@code death}: damage type,
+ *   <li>{@code downed}: cause (the lethal hit's attacker / damage type, 4.47.0; it named the hit before that until then); {@code revived}; {@code death}: damage type,
  *       attacker</li>
  *   <li>{@code swap}: slot (mainhand, offhand, head…, "trinket:&lt;group&gt;/&lt;slot&gt;"), item before, item after
  *       (swaps of one slot within half a second merge into one)</li>
@@ -132,7 +132,8 @@ public final class RunEvents {
             float other = Math.max(0, c.hitAfterMagic - c.hitAbsorbed - applied);
             boolean lethal = applied >= c.hitHpBefore && c.hitHpBefore > 0;
             String flag = down || hpAfter <= 0 ? "lethal" : lethal ? "saved" : "";
-            c.lastCause = c.hitAttacker.isEmpty() ? c.hitDamageType : c.hitAttacker + " / " + c.hitDamageType;
+            c.lastAttacker = c.hitAttacker;
+            c.lastDamageType = c.hitDamageType;
             add(c, c.hitGameTime, "hit_taken", c.hitAttacker, c.hitDamageType, c.hitRaw, c.hitAfterArmor,
                 c.hitAfterMagic, c.hitAbsorbed, c.hitHpBefore, hpAfter, procs, flag, applied, other);
         } else if (c.hitAmount > 0) {
@@ -230,10 +231,37 @@ public final class RunEvents {
 
     // ── downed, revived, death ───────────────────────────────────────────────
 
+    /** What is taking the player down: an attacker ("boss:&lt;id&gt;", "player:&lt;name&gt;", an entity type id or "") and a damage type id. */
+    public record Cause(String attacker, String damageType) {
+        public boolean isEmpty() {
+            return attacker.isEmpty() && damageType.isEmpty();
+        }
+
+        /** The form a "downed" event saves: "attacker / damage type", or the damage type alone. */
+        String eventText() {
+            return attacker.isEmpty() ? damageType : attacker + " / " + damageType;
+        }
+    }
+
+    /**
+     * The cause of what is hurting the player right now, or null outside a counted run. Inside an open hit
+     * ({@code ServerPlayer.hurt} still running, which is where the down handling runs) that hit's attacker and damage
+     * type; otherwise the last landed hit's. The last landed hit alone is wrong at the moment of downing: it is only
+     * updated when the hit closes, so it would still name the hit before the lethal one.
+     */
+    public static @Nullable Cause currentCause(Entity player) {
+        PlayerCounters c = counters(player);
+        if (c == null) {
+            return null;
+        }
+        return c.hitDepth > 0 ? new Cause(c.hitAttacker, c.hitDamageType) : new Cause(c.lastAttacker, c.lastDamageType);
+    }
+
     public static void downed(ServerPlayer player) {
         PlayerCounters c = counters(player);
         if (c != null) {
-            add(c, player.level().getGameTime(), "downed", c.lastCause);
+            Cause cause = currentCause(player);
+            add(c, player.level().getGameTime(), "downed", cause == null ? "" : cause.eventText());
         }
     }
 

@@ -6,7 +6,6 @@ import net.ledok.arenas_ld.dungeon.packet.DbsRemoveRoomPayload;
 import net.ledok.arenas_ld.dungeon.packet.UpdateDbsEntityDefPayload;
 import net.ledok.arenas_ld.screen.ArenasUi;
 import net.ledok.arenas_ld.screen.IdSuggestionDropdown;
-import net.ledok.arenas_ld.screen.MobAttributesData;
 import net.ledok.arenas_ld.screen.MobAttributesScreen;
 import net.ledok.arenas_ld.screen.MobAttributesScreenHandler;
 import net.ledok.vectorlib.client.canvas.VectorCanvas;
@@ -80,6 +79,22 @@ public class DungeonBossSpawnerScreen extends FitCanvasHandledScreen<DungeonBoss
         fillWindow();
     }
 
+    /**
+     * A room screen asked for from here has already been built when this runs (the new screen is made before the
+     * old one is removed), so this only drops a way back whose room open was refused.
+     */
+    @Override
+    public void removed() {
+        super.removed();
+        RoomControllerScreen.clearPendingReturn();
+    }
+
+    @Override
+    public void onClose() {
+        super.onClose();
+        InstanceOverviewScreen.editorClosed(menu.getBlockPos()); // opened from the Instance Overview (4.48.0)
+    }
+
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         // The old owo screen swallowed the inventory key entirely (close via × or Esc only).
@@ -141,6 +156,16 @@ public class DungeonBossSpawnerScreen extends FitCanvasHandledScreen<DungeonBoss
         header.item(info);
 
         header.spacer();
+
+        // The Instance Overview of this instance (4.48.0): every room's setup and problems on one screen.
+        Button rooms = ArenasUi.button(Component.translatable("screen.arenas_ld.overview.open"), () -> {
+            BlockPos pos = menu.getBlockPos();
+            var level = minecraft == null || minecraft.level == null ? null : minecraft.level.dimension();
+            onClose();
+            InstanceOverviewScreen.request(java.util.Optional.ofNullable(level), pos, java.util.Optional.empty());
+        });
+        rooms.tooltip(Component.translatable("screen.arenas_ld.overview.open.hint"));
+        header.item(rooms);
 
         header.item(ArenasUi.closeButton(this::onClose));
         return header;
@@ -275,6 +300,15 @@ public class DungeonBossSpawnerScreen extends FitCanvasHandledScreen<DungeonBoss
             row.item(ArenasUi.text(Component.translatable("gui.arenas_ld.dbs.badge.final"), DANGER));
         }
 
+        // Opens that room's own screen from here (4.48.0), so rooms are set up without walking to each controller.
+        // Closing that room screen brings this screen back (RoomControllerScreen.onClose).
+        Button settings = ArenasUi.button(Component.literal("⚙"), 20, 18, () -> {
+            RoomControllerScreen.expectReturn(room, menu.getBlockPos());
+            ArenasNetwork.sendToServer(new net.ledok.arenas_ld.networking.ModPackets.OpenBlockMenuPayload(room));
+        });
+        settings.tooltip(Component.translatable("gui.arenas_ld.dbs.room_settings"));
+        row.item(settings);
+
         Button markStart = ArenasUi.button(Component.literal("S"), 20, 18, () ->
             ArenasNetwork.sendToServer(new net.ledok.arenas_ld.dungeon.packet.DbsSetRoomMarkerPayload(menu.getBlockPos(), room, false)));
         markStart.tooltip(Component.translatable("gui.arenas_ld.dbs.room_marker.start"));
@@ -342,10 +376,11 @@ public class DungeonBossSpawnerScreen extends FitCanvasHandledScreen<DungeonBoss
 
     private void openAttributesScreen() {
         if (minecraft == null || minecraft.player == null) return;
+        // Built from the server's list in the menu data: the client's block entity may be stale or not loaded.
         minecraft.setScreen(new MobAttributesScreen(
-            new MobAttributesScreenHandler(menu.containerId, minecraft.player.getInventory(), new MobAttributesData(menu.getBlockPos())),
+            new MobAttributesScreenHandler(menu.containerId, menu.getBlockPos(), menu.getAttributes()),
             minecraft.player.getInventory(),
-            Component.translatable("gui.arenas_ld.boss_attributes")).returnTo(this));
+            Component.translatable("gui.arenas_ld.boss_attributes")).returnTo(this).onSaved(menu::setAttributes));
     }
 
     private void openEquipmentScreen() {

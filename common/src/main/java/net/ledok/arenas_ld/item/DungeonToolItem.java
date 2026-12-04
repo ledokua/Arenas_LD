@@ -64,7 +64,12 @@ public class DungeonToolItem extends Item {
         RESPAWN_POSITION("item.arenas_ld.dungeon_tool.mode.respawn_position"),
         PROTECT_POSITION("item.arenas_ld.dungeon_tool.mode.protect_position"),
         /** A room's goal zone (REACH_ZONE objective, 4.44.0): first click one corner, then the opposite one. */
-        GOAL_ZONE("item.arenas_ld.dungeon_tool.mode.goal_zone");
+        GOAL_ZONE("item.arenas_ld.dungeon_tool.mode.goal_zone"),
+        /**
+         * Paste one block's setup onto others of the same type (4.47.0): click a source, then each target. Kept last
+         * so the saved mode indexes of the modes above stay the same.
+         */
+        COPY_SETTINGS("item.arenas_ld.dungeon_tool.mode.copy_settings");
 
         private final String translationKey;
 
@@ -94,6 +99,11 @@ public class DungeonToolItem extends Item {
                 case RESPAWN_POSITION -> blockEntity instanceof RaidBossSpawnerBlockEntity
                     || blockEntity instanceof ArenaSpawnerBlockEntity
                     || blockEntity instanceof RoomControllerBlockEntity;
+                case COPY_SETTINGS -> blockEntity instanceof MobSpawnerBlockEntity
+                    || blockEntity instanceof RoomControllerBlockEntity
+                    || blockEntity instanceof DungeonBossSpawnerBlockEntity
+                    || blockEntity instanceof RaidBossSpawnerBlockEntity
+                    || blockEntity instanceof ArenaSpawnerBlockEntity;
             };
         }
 
@@ -106,6 +116,7 @@ public class DungeonToolItem extends Item {
                 case RESPAWN_POSITION -> "message.arenas_ld.configurator.select_source.respawn";
                 case PROTECT_POSITION -> "message.arenas_ld.configurator.select_source.protect";
                 case GOAL_ZONE -> "message.arenas_ld.configurator.select_source.goal_zone";
+                case COPY_SETTINGS -> "message.arenas_ld.dungeon_tool.copy.select_source";
             };
         }
     }
@@ -122,7 +133,8 @@ public class DungeonToolItem extends Item {
         if (world.isClientSide || player == null) {
             return InteractionResult.PASS;
         }
-        if (!player.isCreative() && !player.hasPermissions(2)) {
+        // One gate with the editors (4.48.0): BuilderAccess.canBuild (operators).
+        if (!net.ledok.arenas_ld.dungeon.build.BuilderAccess.canBuild(player)) {
             return InteractionResult.PASS;
         }
 
@@ -136,16 +148,23 @@ public class DungeonToolItem extends Item {
             case ROOM_DOOR -> handleDoor(world, pos, player, stack, clicked, data);
             case MOB_SPAWN_POSITION, ENTRANCE_POSITION, RESPAWN_POSITION, PROTECT_POSITION, GOAL_ZONE ->
                 handlePosition(world, pos, player, stack, clicked, data);
+            case COPY_SETTINGS -> handleCopy(world, pos, player, stack, clicked, data);
         };
         syncFarSource(player, stack);
+        if (player instanceof net.minecraft.server.level.ServerPlayer serverPlayer) {
+            // Instance Overviews showing these blocks refresh; a builder's held edit chunks stay a while (4.48.0).
+            net.ledok.arenas_ld.activity.InstanceOverview.toolUsed(serverPlayer, world, pos, data.sourcePos());
+        }
         return result;
     }
 
     /**
      * The tool's source (and a room's picked spawner) to the builder when it is out of their client's range, so
-     * the selection overlay shows what they just changed (4.44.0).
+     * the selection overlay shows what they just changed (4.44.0). For a room source also its linked spawners (at
+     * most 64), so the overlay draws the whole room after the Instance Overview selected it from afar (4.48.0).
+     * Only loaded blocks are sent.
      */
-    private static void syncFarSource(Player player, ItemStack stack) {
+    public static void syncFarSource(Player player, ItemStack stack) {
         if (!(player instanceof net.minecraft.server.level.ServerPlayer serverPlayer)) {
             return;
         }
@@ -158,8 +177,19 @@ public class DungeonToolItem extends Item {
             return;
         }
         net.ledok.arenas_ld.packet.ToolSourceSyncPayload.send(serverPlayer, level, now.sourcePos().get());
-        now.spawnerPos().ifPresent(spawner ->
-            net.ledok.arenas_ld.packet.ToolSourceSyncPayload.send(serverPlayer, level, spawner));
+        if (net.ledok.arenas_ld.dungeon.build.BuilderAccess.ready(level, now.sourcePos().get())
+                && level.getBlockEntity(now.sourcePos().get()) instanceof RoomControllerBlockEntity room) {
+            int sent = 0;
+            for (BlockPos spawner : room.getSpawnerPositions()) {
+                if (sent++ >= 64) {
+                    break;
+                }
+                net.ledok.arenas_ld.packet.ToolSourceSyncPayload.send(serverPlayer, level, spawner);
+            }
+        } else {
+            now.spawnerPos().ifPresent(spawner ->
+                net.ledok.arenas_ld.packet.ToolSourceSyncPayload.send(serverPlayer, level, spawner));
+        }
     }
 
     // ---- LINK mode ----
@@ -168,6 +198,9 @@ public class DungeonToolItem extends Item {
                                          BlockEntity clicked, DungeonToolDataComponent data) {
         if (data.sourcePos().isPresent() && data.sourceDimension().isPresent()) {
             ServerLevel sourceWorld = world.getServer().getLevel(data.sourceDimension().get());
+            if (sourceNotLoaded(player, sourceWorld, data.sourcePos().get())) {
+                return InteractionResult.SUCCESS;
+            }
             BlockEntity source = sourceWorld != null ? sourceWorld.getBlockEntity(data.sourcePos().get()) : null;
             if (source != null) {
                 InteractionResult linked = tryLink(world, pos, player, source, data.sourceDimension().get(), clicked);
@@ -179,10 +212,10 @@ public class DungeonToolItem extends Item {
         // No link resolved: clicking a valid source (re)selects it.
         if (Mode.LINK.isValidSource(clicked)) {
             selectSource(stack, pos, world.dimension(), data);
-            player.sendSystemMessage(Component.translatable(linkSelectedMessageKey(clicked), pos.toShortString()));
+            tell(player, Component.translatable(linkSelectedMessageKey(clicked), pos.toShortString()), clicked);
             return InteractionResult.SUCCESS;
         }
-        player.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon_tool.link.wrong_blocks"));
+        tell(player, Component.translatable("message.arenas_ld.dungeon_tool.link.wrong_blocks"));
         return InteractionResult.SUCCESS;
     }
 
@@ -206,33 +239,33 @@ public class DungeonToolItem extends Item {
         }
         if (source instanceof DungeonBossSpawnerBlockEntity dbs && target instanceof RoomControllerBlockEntity) {
             if (!sourceDim.equals(world.dimension())) {
-                player.sendSystemMessage(Component.translatable("message.arenas_ld.linker.dbs_room.wrong_blocks"));
+                tell(player, Component.translatable("message.arenas_ld.linker.dbs_room.wrong_blocks"));
                 return InteractionResult.SUCCESS;
             }
             boolean added = dbs.addRoom(pos);
-            player.sendSystemMessage(Component.translatable(
+            tell(player, Component.translatable(
                 added ? "message.arenas_ld.linker.dbs_room.added"
-                    : "message.arenas_ld.linker.dbs_room.duplicate"));
+                    : "message.arenas_ld.linker.dbs_room.duplicate"), target);
             return InteractionResult.SUCCESS;
         }
         if (source instanceof RoomControllerBlockEntity room
                 && (target instanceof MobSpawnerBlockEntity || target instanceof DungeonBossSpawnerBlockEntity)) {
             if (!sourceDim.equals(world.dimension())) {
-                player.sendSystemMessage(Component.translatable("message.arenas_ld.linker.room_spawner.wrong_blocks"));
+                tell(player, Component.translatable("message.arenas_ld.linker.room_spawner.wrong_blocks"));
                 return InteractionResult.SUCCESS;
             }
             // Toggle, like doors: clicking an already-linked spawner unlinks it.
             boolean linked = room.toggleSpawner(pos);
-            player.sendSystemMessage(Component.translatable(
+            tell(player, Component.translatable(
                 linked ? "message.arenas_ld.linker.room_spawner.added"
-                    : "message.arenas_ld.linker.room_spawner.removed"));
+                    : "message.arenas_ld.linker.room_spawner.removed"), room);
             return InteractionResult.SUCCESS;
         }
         return null;
     }
 
     private static InteractionResult instanceResult(Player player, boolean added) {
-        player.sendSystemMessage(Component.translatable(
+        tell(player, Component.translatable(
             added ? "message.arenas_ld.linker.controller_instance.added"
                 : "message.arenas_ld.linker.controller_instance.duplicate"));
         return InteractionResult.SUCCESS;
@@ -262,27 +295,141 @@ public class DungeonToolItem extends Item {
                                          BlockEntity clicked, DungeonToolDataComponent data) {
         if (clicked instanceof RoomControllerBlockEntity) {
             selectSource(stack, pos, world.dimension(), data);
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.linker.set_main_spawner", pos.toShortString()));
+            tell(player, Component.translatable("message.arenas_ld.linker.set_main_spawner", pos.toShortString()), clicked);
             return InteractionResult.SUCCESS;
         }
 
         if (data.sourcePos().isEmpty() || data.sourceDimension().isEmpty()
                 || !data.sourceDimension().get().equals(world.dimension())) {
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon_tool.door.select_source"));
+            tell(player, Component.translatable("message.arenas_ld.dungeon_tool.door.select_source"));
+            return InteractionResult.SUCCESS;
+        }
+        if (sourceNotLoaded(player, world, data.sourcePos().get())) {
             return InteractionResult.SUCCESS;
         }
         BlockEntity source = world.getBlockEntity(data.sourcePos().get());
         if (!(source instanceof RoomControllerBlockEntity room) || !(world.getBlockState(pos).getBlock() instanceof PhaseBlock)) {
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon_tool.door.select_source"));
+            tell(player, Component.translatable("message.arenas_ld.dungeon_tool.door.select_source"));
             return InteractionResult.SUCCESS;
         }
 
         // Toggle: clicking any block of an already-linked door unlinks the whole door.
         boolean linked = room.toggleDoor(pos);
-        player.sendSystemMessage(linked
+        tell(player, linked
             ? Component.translatable("message.arenas_ld.dungeon_tool.door.linked", RoomGraph.expandDoorGroup(world, pos).size())
-            : Component.translatable("message.arenas_ld.dungeon_tool.door.unlinked"));
+            : Component.translatable("message.arenas_ld.dungeon_tool.door.unlinked"), room);
         return InteractionResult.SUCCESS;
+    }
+
+    // ---- Copy settings mode (4.47.0) ----
+
+    /**
+     * The first click picks the source; each later click on a block of the same type pastes the source's setup
+     * onto it (sneak-click also copies the builder-given name). A click on another copyable type picks that block
+     * as the new source instead; shift+RMB in air clears the selection. Positions, links and runtime state are
+     * never copied (each block entity's {@code copyConfigFrom} spells out its field list). Blocks of an instance
+     * with a run on it are pasted too (live edits are always allowed, LeDok 2026-11-28); the builder gets an
+     * action-bar note that the paste applies from the next wave.
+     */
+    private InteractionResult handleCopy(Level world, BlockPos pos, Player player, ItemStack stack,
+                                         BlockEntity clicked, DungeonToolDataComponent data) {
+        if (!Mode.COPY_SETTINGS.isValidSource(clicked)) {
+            tell(player, Component.translatable("message.arenas_ld.dungeon_tool.copy.wrong_block"));
+            return InteractionResult.SUCCESS;
+        }
+        BlockEntity source = null;
+        if (data.sourcePos().isPresent() && data.sourceDimension().isPresent()) {
+            ServerLevel sourceWorld = world.getServer().getLevel(data.sourceDimension().get());
+            if (sourceNotLoaded(player, sourceWorld, data.sourcePos().get())) {
+                return InteractionResult.SUCCESS;
+            }
+            source = sourceWorld != null ? sourceWorld.getBlockEntity(data.sourcePos().get()) : null;
+        }
+        if (source == null || source.getClass() != clicked.getClass()) {
+            selectSource(stack, pos, world.dimension(), data);
+            tell(player, Component.translatable("message.arenas_ld.dungeon_tool.copy.source_selected",
+                clicked.getBlockState().getBlock().getName(), pos.toShortString()));
+            return InteractionResult.SUCCESS;
+        }
+        if (source == clicked) {
+            tell(player, Component.translatable("message.arenas_ld.dungeon_tool.copy.same_block"));
+            return InteractionResult.SUCCESS;
+        }
+        boolean live = world instanceof ServerLevel level && inRunningInstance(level, pos, clicked);
+
+        // Snapshot for the admin change log first: the paste has no undo, and the log keeps the old values.
+        if (player instanceof net.minecraft.server.level.ServerPlayer serverPlayer) {
+            net.ledok.arenas_ld.activity.AdminLog.touch(serverPlayer.getGameProfile().getName(),
+                serverPlayer.getUUID().toString(), clicked, "dungeon_tool_copy");
+        }
+        boolean withName = player.isShiftKeyDown();
+        net.ledok.arenas_ld.util.ConfigCopy result;
+        if (clicked instanceof MobSpawnerBlockEntity target) {
+            result = target.copyConfigFrom((MobSpawnerBlockEntity) source, withName);
+        } else if (clicked instanceof RoomControllerBlockEntity target) {
+            result = target.copyConfigFrom((RoomControllerBlockEntity) source, withName);
+        } else if (clicked instanceof DungeonBossSpawnerBlockEntity target) {
+            result = target.copyConfigFrom((DungeonBossSpawnerBlockEntity) source);
+        } else if (clicked instanceof RaidBossSpawnerBlockEntity target) {
+            result = target.copyConfigFrom((RaidBossSpawnerBlockEntity) source);
+        } else {
+            result = ((ArenaSpawnerBlockEntity) clicked).copyConfigFrom((ArenaSpawnerBlockEntity) source,
+                world.registryAccess());
+        }
+        // The paste has no undo, so its list of changed parts stays in chat (not the action bar).
+        player.sendSystemMessage(result.any()
+            ? Component.translatable("message.arenas_ld.dungeon_tool.copy.pasted", pos.toShortString(), result.summary())
+            : Component.translatable("message.arenas_ld.dungeon_tool.copy.unchanged", pos.toShortString()));
+        if (live && result.any()) {
+            tell(player, Component.translatable("message.arenas_ld.dungeon_tool.copy.live_note"));
+        }
+        return InteractionResult.SUCCESS;
+    }
+
+    /**
+     * Whether the block belongs to an instance with a run on it (or being prepared), for the paste's "applies from
+     * the next wave" note. Boss and arena spawners are
+     * instances themselves; a room or room spawner is looked up through the dungeon runs going on now (only their
+     * loaded boss spawners, so nothing is chunk-loaded), and a room that is mid-fight counts on its own as well.
+     */
+    private static boolean inRunningInstance(ServerLevel level, BlockPos pos, BlockEntity target) {
+        net.minecraft.server.MinecraftServer server = level.getServer();
+        net.ledok.arenas_ld.activity.InstanceKey key = new net.ledok.arenas_ld.activity.InstanceKey(level.dimension(), pos);
+        // A dungeon boss spawner is an instance root, but it can also be a room's boss (in the room's
+        // spawner list), so a free root still goes through the room check below.
+        if (target instanceof DungeonBossSpawnerBlockEntity && net.ledok.arenas_ld.activity.ActivityRegistry.instanceHeld(
+                server, net.ledok.arenas_ld.api.ArenasApi.ActivityType.DUNGEON, key)) {
+            return true;
+        }
+        if (target instanceof RaidBossSpawnerBlockEntity) {
+            return net.ledok.arenas_ld.activity.ActivityRegistry.instanceHeld(server,
+                net.ledok.arenas_ld.api.ArenasApi.ActivityType.RAID, key);
+        }
+        if (target instanceof ArenaSpawnerBlockEntity) {
+            return net.ledok.arenas_ld.activity.ActivityRegistry.instanceHeld(server,
+                net.ledok.arenas_ld.api.ArenasApi.ActivityType.ARENA, key);
+        }
+        if (target instanceof RoomControllerBlockEntity room && room.isActivated() && !room.isCleared()) {
+            return true;
+        }
+        for (net.ledok.arenas_ld.dungeon.run.DungeonRun run : net.ledok.arenas_ld.ArenasLdMod.DUNGEON_MANAGER.activeRuns()) {
+            if (!run.dbsDimension().equals(level.dimension()) || !level.isLoaded(run.dbsPos())
+                    || !(level.getBlockEntity(run.dbsPos()) instanceof DungeonBossSpawnerBlockEntity dbs)) {
+                continue;
+            }
+            for (BlockPos roomPos : dbs.getRooms()) {
+                if (roomPos.equals(pos)) {
+                    return true;
+                }
+                if ((target instanceof MobSpawnerBlockEntity || target instanceof DungeonBossSpawnerBlockEntity)
+                        && level.isLoaded(roomPos)
+                        && level.getBlockEntity(roomPos) instanceof RoomControllerBlockEntity room
+                        && room.getSpawnerPositions().contains(pos)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     // ---- Position modes (ported from the Spawner Configurator) ----
@@ -300,18 +447,18 @@ public class DungeonToolItem extends Item {
                     && sourceRoom(world, data) instanceof RoomControllerBlockEntity room
                     && room.getSpawnerPositions().contains(clickedPos)) {
                 stack.set(DataComponentRegistry.DUNGEON_TOOL_DATA, data.withSpawner(clickedPos));
-                player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.spawner_selected", clickedPos.toShortString()));
+                tell(player, Component.translatable("message.arenas_ld.configurator.spawner_selected", clickedPos.toShortString()), room);
                 return InteractionResult.SUCCESS;
             }
             selectSource(stack, clickedPos, world.dimension(), data);
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.spawner_selected", clickedPos.toShortString()));
+            tell(player, Component.translatable("message.arenas_ld.configurator.spawner_selected", clickedPos.toShortString()), clickedBlockEntity);
             return InteractionResult.SUCCESS;
         }
 
         Optional<BlockPos> sourcePosOpt = data.sourcePos();
         Optional<ResourceKey<Level>> sourceDimOpt = data.sourceDimension();
         if (sourcePosOpt.isEmpty() || sourceDimOpt.isEmpty()) {
-            player.sendSystemMessage(Component.translatable(currentMode.selectSourceMessageKey()));
+            tell(player, Component.translatable(currentMode.selectSourceMessageKey()));
             return InteractionResult.FAIL;
         }
 
@@ -319,24 +466,30 @@ public class DungeonToolItem extends Item {
         ResourceKey<Level> sourceDim = sourceDimOpt.get();
         ServerLevel sourceWorld = world.getServer().getLevel(sourceDim);
         if (sourceWorld == null) {
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.invalid_spawner"));
+            tell(player, Component.translatable("message.arenas_ld.configurator.invalid_spawner"));
             stack.set(DataComponentRegistry.DUNGEON_TOOL_DATA, data.withoutSource());
             return InteractionResult.FAIL;
         }
 
+        // Never load the stored source's chunk (it may be far away or in another dimension); keep the selection.
+        if (sourceNotLoaded(player, sourceWorld, sourcePos)) {
+            return InteractionResult.FAIL;
+        }
         BlockEntity sourceBlockEntity = sourceWorld.getBlockEntity(sourcePos);
         if (sourceBlockEntity == null) {
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.invalid_spawner"));
+            tell(player, Component.translatable("message.arenas_ld.configurator.invalid_spawner"));
             stack.set(DataComponentRegistry.DUNGEON_TOOL_DATA, data.withoutSource());
             return InteractionResult.FAIL;
         }
         // A room source in MOB_SPAWN_POSITION mode acts through its picked spawner (chosen in the
         // tool screen's list or by clicking a linked spawner), so builders edit any of the room's
         // spawners without reselecting the tool's source.
+        // The room the click works on, named in the action-bar feedback (4.48.0).
+        RoomControllerBlockEntity roomContext = sourceBlockEntity instanceof RoomControllerBlockEntity r ? r : null;
         if (currentMode == Mode.MOB_SPAWN_POSITION && sourceBlockEntity instanceof RoomControllerBlockEntity room) {
             BlockEntity picked = resolveRoomSpawner(sourceWorld, room, data);
             if (picked == null) {
-                player.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon_tool.pick_spawner"));
+                tell(player, Component.translatable("message.arenas_ld.dungeon_tool.pick_spawner"), roomContext);
                 return InteractionResult.FAIL;
             }
             sourcePos = picked.getBlockPos();
@@ -346,7 +499,7 @@ public class DungeonToolItem extends Item {
         // Selection survives mode switches, so re-validate against the current mode with a
         // mode-specific hint instead of silently no-opping.
         if (!currentMode.isValidSource(sourceBlockEntity)) {
-            player.sendSystemMessage(Component.translatable(currentMode.selectSourceMessageKey()));
+            tell(player, Component.translatable(currentMode.selectSourceMessageKey()), roomContext);
             return InteractionResult.FAIL;
         }
 
@@ -364,12 +517,12 @@ public class DungeonToolItem extends Item {
                 } else if (sourceBlockEntity instanceof ArenaSpawnerBlockEntity arenaSpawner) {
                     arenaSpawner.setEntrancePosition(entranceAbsolute, clickedDimension);
                 }
-                player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.entrance_pos_set", clickedPos.toShortString(), clickedDimension.location().toString()));
+                tell(player, Component.translatable("message.arenas_ld.configurator.entrance_pos_set", clickedPos.toShortString(), clickedDimension.location().toString()), roomContext);
                 break;
             }
             case MOB_SPAWN_POSITION: {
                 if (!sourceDim.equals(clickedDimension)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.spawn_pos_wrong_dimension"));
+                    tell(player, Component.translatable("message.arenas_ld.configurator.spawn_pos_wrong_dimension"), roomContext);
                     return InteractionResult.FAIL;
                 }
                 // Mob spawns ON the clicked block (one block above it), stored relative to the spawner.
@@ -380,11 +533,11 @@ public class DungeonToolItem extends Item {
                     int spawnCount = def.spawnCount();
                     if (offsets.remove(spawnOffset)) {
                         spawnCount = Math.max(0, spawnCount - 1);
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.spawn_pos_removed", clickedPos.toShortString()));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.spawn_pos_removed", clickedPos.toShortString()), roomContext);
                     } else {
                         offsets.add(spawnOffset);
                         spawnCount = Math.min(64, spawnCount + 1);
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.spawn_pos_added", clickedPos.toShortString(), offsets.size()));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.spawn_pos_added", clickedPos.toShortString(), offsets.size()), roomContext);
                     }
                     mobSpawner.setEntityDefinition(def.withSpawnOffsets(offsets).withSpawnCount(spawnCount));
                 } else if (sourceBlockEntity instanceof DungeonBossSpawnerBlockEntity bossSpawner) {
@@ -393,10 +546,10 @@ public class DungeonToolItem extends Item {
                     List<BlockPos> current = def.spawnOffsets();
                     if (current.size() == 1 && current.get(0).equals(spawnOffset)) {
                         bossSpawner.setEntityDefinition(def.withSpawnOffsets(List.of()));
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.spawn_pos_removed", clickedPos.toShortString()));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.spawn_pos_removed", clickedPos.toShortString()), roomContext);
                     } else {
                         bossSpawner.setEntityDefinition(def.withSpawnOffsets(List.of(spawnOffset)));
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.spawn_pos_added", clickedPos.toShortString(), 1));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.spawn_pos_added", clickedPos.toShortString(), 1), roomContext);
                     }
                 } else if (sourceBlockEntity instanceof RaidBossSpawnerBlockEntity raidBossSpawner) {
                     // Raid boss spawner also holds a single spawn position: placing replaces it, clicking the same one clears it.
@@ -404,17 +557,17 @@ public class DungeonToolItem extends Item {
                     List<BlockPos> current = def.spawnOffsets();
                     if (current.size() == 1 && current.get(0).equals(spawnOffset)) {
                         raidBossSpawner.setEntityDefinition(def.withSpawnOffsets(List.of()));
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.spawn_pos_removed", clickedPos.toShortString()));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.spawn_pos_removed", clickedPos.toShortString()), roomContext);
                     } else {
                         raidBossSpawner.setEntityDefinition(def.withSpawnOffsets(List.of(spawnOffset)));
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.spawn_pos_added", clickedPos.toShortString(), 1));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.spawn_pos_added", clickedPos.toShortString(), 1), roomContext);
                     }
                 }
                 break;
             }
             case RESPAWN_POSITION: {
                 if (!sourceDim.equals(clickedDimension)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.spawn_pos_wrong_dimension"));
+                    tell(player, Component.translatable("message.arenas_ld.configurator.spawn_pos_wrong_dimension"), roomContext);
                     return InteractionResult.FAIL;
                 }
                 // Players respawn standing ON the clicked block, stored relative to the owner.
@@ -423,36 +576,36 @@ public class DungeonToolItem extends Item {
                     // Raid spawner holds multiple respawn points: clicking toggles add/remove.
                     BlockPos respawnOffset = respawnAbsolute.subtract(sourcePos);
                     if (raidBossSpawner.removeRespawnPointOffset(respawnOffset)) {
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.respawn_pos_removed", clickedPos.toShortString()));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.respawn_pos_removed", clickedPos.toShortString()), roomContext);
                     } else {
                         raidBossSpawner.addRespawnPointOffset(respawnOffset);
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.respawn_pos_added", clickedPos.toShortString(), raidBossSpawner.getRespawnPointOffsets().size()));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.respawn_pos_added", clickedPos.toShortString(), raidBossSpawner.getRespawnPointOffsets().size()), roomContext);
                     }
                 } else if (sourceBlockEntity instanceof ArenaSpawnerBlockEntity arenaSpawner) {
                     // Arena spawner holds multiple respawn points: clicking toggles add/remove.
                     BlockPos respawnOffset = respawnAbsolute.subtract(sourcePos);
                     if (arenaSpawner.removeRespawnPointOffset(respawnOffset)) {
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.respawn_pos_removed", clickedPos.toShortString()));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.respawn_pos_removed", clickedPos.toShortString()), roomContext);
                     } else {
                         arenaSpawner.addRespawnPointOffset(respawnOffset);
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.respawn_pos_added", clickedPos.toShortString(), arenaSpawner.getRespawnPointOffsets().size()));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.respawn_pos_added", clickedPos.toShortString(), arenaSpawner.getRespawnPointOffsets().size()), roomContext);
                     }
                 } else if (sourceBlockEntity instanceof RoomControllerBlockEntity room) {
                     // Rooms hold multiple respawn points (players spawn at the closest one):
                     // clicking toggles add/remove, like the raid and arena spawners.
                     BlockPos respawnOffset = respawnAbsolute.subtract(sourcePos);
                     if (room.removeRespawnPointOffset(respawnOffset)) {
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.respawn_pos_removed", clickedPos.toShortString()));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.respawn_pos_removed", clickedPos.toShortString()), roomContext);
                     } else {
                         room.addRespawnPointOffset(respawnOffset);
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.respawn_pos_added", clickedPos.toShortString(), room.getRespawnPointOffsets().size()));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.respawn_pos_added", clickedPos.toShortString(), room.getRespawnPointOffsets().size()), roomContext);
                     }
                 }
                 break;
             }
             case PROTECT_POSITION: {
                 if (!sourceDim.equals(clickedDimension)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.spawn_pos_wrong_dimension"));
+                    tell(player, Component.translatable("message.arenas_ld.configurator.spawn_pos_wrong_dimension"), roomContext);
                     return InteractionResult.FAIL;
                 }
                 // The target spawns ON the clicked block; single position — placing replaces it,
@@ -461,17 +614,17 @@ public class DungeonToolItem extends Item {
                 if (sourceBlockEntity instanceof RoomControllerBlockEntity room) {
                     if (protectAbsolute.equals(room.getProtectPos())) {
                         room.setProtectPos(null);
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.protect_pos_removed", clickedPos.toShortString()));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.protect_pos_removed", clickedPos.toShortString()), roomContext);
                     } else {
                         room.setProtectPos(protectAbsolute);
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.protect_pos_set", clickedPos.toShortString()));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.protect_pos_set", clickedPos.toShortString()), roomContext);
                     }
                 }
                 break;
             }
             case GOAL_ZONE: {
                 if (!sourceDim.equals(clickedDimension)) {
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.spawn_pos_wrong_dimension"));
+                    tell(player, Component.translatable("message.arenas_ld.configurator.spawn_pos_wrong_dimension"), roomContext);
                     return InteractionResult.FAIL;
                 }
                 // The clicked blocks themselves are the corners (the zone is the box of blocks between them,
@@ -481,13 +634,13 @@ public class DungeonToolItem extends Item {
                     BlockPos b = room.getZoneCornerB();
                     if (a != null && b == null) {
                         room.setZone(a, clickedPos);
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.goal_zone_set",
+                        tell(player, Component.translatable("message.arenas_ld.configurator.goal_zone_set",
                             Math.abs(a.getX() - clickedPos.getX()) + 1, Math.abs(a.getY() - clickedPos.getY()) + 1,
-                            Math.abs(a.getZ() - clickedPos.getZ()) + 1));
+                            Math.abs(a.getZ() - clickedPos.getZ()) + 1), roomContext);
                     } else {
                         room.setZone(clickedPos, null);
-                        player.sendSystemMessage(Component.translatable("message.arenas_ld.configurator.goal_zone_first",
-                            clickedPos.toShortString()));
+                        tell(player, Component.translatable("message.arenas_ld.configurator.goal_zone_first",
+                            clickedPos.toShortString()), roomContext);
                     }
                 }
                 break;
@@ -498,6 +651,12 @@ public class DungeonToolItem extends Item {
 
         sourceBlockEntity.setChanged();
         sourceWorld.sendBlockUpdated(sourcePos, sourceBlockEntity.getBlockState(), sourceBlockEntity.getBlockState(), 3);
+        // An open editor of that block (another op's, or one left open) shows the new positions (4.48.0).
+        if (sourceBlockEntity instanceof MobSpawnerBlockEntity spawner) {
+            net.ledok.arenas_ld.networking.SpawnerPacketHandlers.broadcastMobSpawnerSnapshot(null, spawner);
+        } else if (sourceBlockEntity instanceof RoomControllerBlockEntity room) {
+            net.ledok.arenas_ld.networking.SpawnerPacketHandlers.broadcastRoomControllerSnapshot(null, room);
+        }
         return InteractionResult.SUCCESS;
     }
 
@@ -514,11 +673,13 @@ public class DungeonToolItem extends Item {
             if (!world.isClientSide) {
                 DungeonToolDataComponent data = stack.getOrDefault(DataComponentRegistry.DUNGEON_TOOL_DATA, DungeonToolDataComponent.DEFAULT);
                 stack.set(DataComponentRegistry.DUNGEON_TOOL_DATA, data.withoutSource());
-                player.sendSystemMessage(Component.translatable("message.arenas_ld.linker.cleared_selection"));
+                tell(player, Component.translatable("message.arenas_ld.linker.cleared_selection"));
             }
             return InteractionResultHolder.success(stack);
         }
-        if (world.isClientSide && clientModeScreenOpener != null) {
+        // The tool screen (and its room/spawner gear buttons) only for players who pass BuilderAccess.canBuild.
+        if (world.isClientSide && clientModeScreenOpener != null
+                && net.ledok.arenas_ld.dungeon.build.BuilderAccess.canBuild(player)) {
             clientModeScreenOpener.accept(usedHand);
         }
         return InteractionResultHolder.success(stack);
@@ -535,6 +696,39 @@ public class DungeonToolItem extends Item {
         tooltipComponents.add(Component.translatable("tooltip.arenas_ld.linker.shift_scroll").withStyle(ChatFormatting.DARK_GRAY));
     }
 
+    /** Tool feedback on the action bar instead of chat (4.48.0), so a building session doesn't flood the chat. */
+    public static void tell(Player player, Component message) {
+        tell(player, message, null);
+    }
+
+    /**
+     * Tool feedback on the action bar, naming the room it worked on when {@code context} is a Room Controller
+     * ("Respawn point added · Ambush hall"), so a click on the wrong room is noticed at once.
+     */
+    public static void tell(Player player, Component message, @Nullable BlockEntity context) {
+        Component shown = message;
+        if (context instanceof RoomControllerBlockEntity room) {
+            String name = room.getRoomName();
+            shown = Component.translatable("message.arenas_ld.dungeon_tool.in_room", message,
+                name == null || name.isBlank() ? room.getBlockPos().toShortString() : name);
+        }
+        player.displayClientMessage(shown, true);
+    }
+
+    /**
+     * True (and an action-bar note) when the tool's stored source sits in an unloaded chunk: the click handlers
+     * never call {@code getBlockEntity} there, because that would load or generate the chunk on the server thread
+     * for a position the item component holds (4.48.0). The selection is kept, since a far source is not a broken
+     * one; shift+right-click in air clears it.
+     */
+    private static boolean sourceNotLoaded(Player player, @Nullable Level sourceWorld, BlockPos sourcePos) {
+        if (sourceWorld == null || net.ledok.arenas_ld.dungeon.build.BuilderAccess.ready(sourceWorld, sourcePos)) {
+            return false;
+        }
+        tell(player, Component.translatable("message.arenas_ld.dungeon_tool.source_not_loaded", sourcePos.toShortString()));
+        return true;
+    }
+
     private static void selectSource(ItemStack stack, BlockPos pos, ResourceKey<Level> dimension, DungeonToolDataComponent data) {
         stack.set(DataComponentRegistry.DUNGEON_TOOL_DATA, data.withSource(pos, dimension));
     }
@@ -546,7 +740,9 @@ public class DungeonToolItem extends Item {
                 || !data.sourceDimension().get().equals(world.dimension())) {
             return null;
         }
-        return world.getBlockEntity(data.sourcePos().get()) instanceof RoomControllerBlockEntity room ? room : null;
+        // isLoaded first: never load a chunk for the tool's stored source (4.48.0).
+        return net.ledok.arenas_ld.dungeon.build.BuilderAccess.ready(world, data.sourcePos().get())
+            && world.getBlockEntity(data.sourcePos().get()) instanceof RoomControllerBlockEntity room ? room : null;
     }
 
     /**
@@ -562,7 +758,7 @@ public class DungeonToolItem extends Item {
         if (!room.getSpawnerPositions().contains(pos)) {
             return null;
         }
-        BlockEntity be = world.getBlockEntity(pos);
+        BlockEntity be = net.ledok.arenas_ld.dungeon.build.BuilderAccess.ready(world, pos) ? world.getBlockEntity(pos) : null;
         return Mode.MOB_SPAWN_POSITION.isValidSource(be) ? be : null;
     }
 }

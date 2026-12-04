@@ -10,6 +10,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -50,6 +51,12 @@ final class NeoForgeArenasWiring {
             }
         });
 
+        // Server data-pack listeners (reward tables), each built with that load's registries.
+        NeoForge.EVENT_BUS.addListener((AddReloadListenerEvent event) -> {
+            for (ArenasEvents.DataReloadListener decl : ArenasEvents.SERVER_DATA_RELOAD) {
+                event.addListener(decl.factory().apply(event.getRegistryAccess()));
+            }
+        });
         NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent event) ->
             ArenasEvents.REGISTER_COMMANDS.forEach(listener -> listener.accept(event.getDispatcher())));
 

@@ -10,6 +10,7 @@ import net.ledok.arenas_ld.dungeon.blockentity.RoomControllerBlockEntity;
 import net.ledok.arenas_ld.dungeon.run.RoomGraph;
 import net.ledok.arenas_ld.raid.blockentity.RaidBossSpawnerBlockEntity;
 import net.ledok.arenas_ld.raid.blockentity.RaidControllerBlockEntity;
+import net.ledok.arenas_ld.util.BrokenSave;
 import net.ledok.arenas_ld.util.SafeSpot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -39,7 +40,24 @@ public final class InstanceCheck {
 
     public enum Severity { ERROR, WARNING }
 
-    public record Problem(Severity severity, Component message) {
+    /**
+     * What a problem is about, so the Instance Overview (4.48.0) can offer the right fix (a Dungeon Tool mode, an
+     * unlink) without parsing the text. Chat output does not use it.
+     */
+    public enum Kind {
+        OTHER, ROOM_MISSING, SPAWNER_MISSING, DOOR_MISSING, RESPAWN_MISSING, RESPAWN_BLOCKED, ZONE_MISSING, BROKEN_SAVE
+    }
+
+    /**
+     * One finding. {@code room} is the Room Controller it belongs to (null for instance-wide problems) and
+     * {@code target} the block it points at (a missing spawner, a blocked respawn point), both for the Instance
+     * Overview; the chat check prints only the message.
+     */
+    public record Problem(Severity severity, Component message, @Nullable BlockPos room, @Nullable BlockPos target,
+                          Kind kind) {
+        public Problem(Severity severity, Component message) {
+            this(severity, message, null, null, Kind.OTHER);
+        }
     }
 
     /** What was checked, the problems found and the activities whose controller lists this instance. */
@@ -91,38 +109,14 @@ public final class InstanceCheck {
         for (int i = 0; i < rooms.size(); i++) {
             BlockPos roomPos = rooms.get(i);
             if (!(level.getBlockEntity(roomPos) instanceof RoomControllerBlockEntity room)) {
-                problems.add(error("message.arenas_ld.instance.room_missing", i + 1, roomPos.toShortString()));
+                problems.add(new Problem(Severity.ERROR, Component.translatable("message.arenas_ld.instance.room_missing",
+                    i + 1, roomPos.toShortString()), roomPos.immutable(), roomPos.immutable(), Kind.ROOM_MISSING));
                 continue;
             }
-            String label = room.getRoomName().isBlank() ? "#" + (i + 1) : room.getRoomName();
-            for (BlockPos spawnerPos : room.getSpawnerPositions()) {
-                spawners++;
-                BlockEntity spawner = level.getBlockEntity(spawnerPos);
-                if (!(spawner instanceof MobSpawnerBlockEntity) && !(spawner instanceof DungeonBossSpawnerBlockEntity)) {
-                    problems.add(error("message.arenas_ld.instance.spawner_missing", label, spawnerPos.toShortString()));
-                }
-            }
-            for (BlockPos doorPos : room.getDoorPositions()) {
-                doors++;
-                if (!(level.getBlockState(doorPos).getBlock() instanceof PhaseBlock)) {
-                    problems.add(error("message.arenas_ld.instance.door_missing", label, doorPos.toShortString()));
-                }
-            }
-            if (room.getRespawnPositions().isEmpty()) {
-                problems.add(new Problem(Severity.ERROR, Component.translatableWithFallback(
-                    "message.arenas_ld.instance.respawn_missing", "Room %s has no respawn point. Set one with the Dungeon Tool.", label)));
-            }
-            if (room.getObjective().type() == net.ledok.arenas_ld.dungeon.room.RoomObjectiveConfig.Type.REACH_ZONE
-                && !room.getObjective().hasZone()) {
-                problems.add(new Problem(Severity.ERROR, Component.translatableWithFallback(
-                    "message.arenas_ld.instance.zone_missing", "Room %s needs both corners of its goal zone.", label)));
-            }
-            for (BlockPos respawn : room.getRespawnPositions()) {
-                respawns++;
-                if (!isFree(level, respawn)) {
-                    problems.add(warning("message.arenas_ld.instance.respawn_blocked", label, respawn.toShortString()));
-                }
-            }
+            spawners += room.getSpawnerPositions().size();
+            doors += room.getDoorPositions().size();
+            respawns += room.getRespawnPositions().size();
+            checkRoom(level, room, roomLabel(room, i), false, problems);
         }
 
         BlockPos start = dbs.getAbsoluteStartRoomPos();
@@ -159,6 +153,64 @@ public final class InstanceCheck {
         return report(level, pos, dbs,
             Component.translatable("message.arenas_ld.instance.summary_dungeon", rooms.size(), spawners, doors, respawns),
             problems);
+    }
+
+    /** How problems name a room: its builder-given name, else "#index" (1-based). */
+    public static String roomLabel(RoomControllerBlockEntity room, int index) {
+        return room.getRoomName().isBlank() ? "#" + (index + 1) : room.getRoomName();
+    }
+
+    /**
+     * The checks of one room (its spawners, doors, respawn points and goal zone), each problem tagged with the room.
+     * With {@code loadedOnly} (the Instance Overview, 4.48.0) a position in an unloaded chunk is skipped instead of
+     * read, so this never loads a chunk; the chat check passes false and reads everything, as before.
+     */
+    public static void checkRoom(ServerLevel level, RoomControllerBlockEntity room, String label, boolean loadedOnly,
+                                 List<Problem> problems) {
+        BlockPos roomPos = room.getBlockPos().immutable();
+        checkBrokenSave(room, problems);
+        for (BlockPos spawnerPos : room.getSpawnerPositions()) {
+            if (loadedOnly && !net.ledok.arenas_ld.dungeon.build.BuilderAccess.ready(level, spawnerPos)) {
+                continue;
+            }
+            BlockEntity spawner = level.getBlockEntity(spawnerPos);
+            if (spawner instanceof MobSpawnerBlockEntity) {
+                checkBrokenSave(spawner, problems);
+            }
+            if (!(spawner instanceof MobSpawnerBlockEntity) && !(spawner instanceof DungeonBossSpawnerBlockEntity)) {
+                problems.add(new Problem(Severity.ERROR, Component.translatable("message.arenas_ld.instance.spawner_missing",
+                    label, spawnerPos.toShortString()), roomPos, spawnerPos.immutable(), Kind.SPAWNER_MISSING));
+            }
+        }
+        for (BlockPos doorPos : room.getDoorPositions()) {
+            if (loadedOnly && !net.ledok.arenas_ld.dungeon.build.BuilderAccess.ready(level, doorPos)) {
+                continue;
+            }
+            if (!(level.getBlockState(doorPos).getBlock() instanceof PhaseBlock)) {
+                problems.add(new Problem(Severity.ERROR, Component.translatable("message.arenas_ld.instance.door_missing",
+                    label, doorPos.toShortString()), roomPos, doorPos.immutable(), Kind.DOOR_MISSING));
+            }
+        }
+        if (room.getRespawnPositions().isEmpty()) {
+            problems.add(new Problem(Severity.ERROR, Component.translatableWithFallback(
+                "message.arenas_ld.instance.respawn_missing", "Room %s has no respawn point. Set one with the Dungeon Tool.", label),
+                roomPos, null, Kind.RESPAWN_MISSING));
+        }
+        if (room.getObjective().type() == net.ledok.arenas_ld.dungeon.room.RoomObjectiveConfig.Type.REACH_ZONE
+            && !room.getObjective().hasZone()) {
+            problems.add(new Problem(Severity.ERROR, Component.translatableWithFallback(
+                "message.arenas_ld.instance.zone_missing", "Room %s needs both corners of its goal zone.", label),
+                roomPos, null, Kind.ZONE_MISSING));
+        }
+        for (BlockPos respawn : room.getRespawnPositions()) {
+            if (loadedOnly && (!net.ledok.arenas_ld.dungeon.build.BuilderAccess.ready(level, respawn) || !net.ledok.arenas_ld.dungeon.build.BuilderAccess.ready(level, respawn.above()))) {
+                continue;
+            }
+            if (!isFree(level, respawn)) {
+                problems.add(new Problem(Severity.WARNING, Component.translatable("message.arenas_ld.instance.respawn_blocked",
+                    label, respawn.toShortString()), roomPos, respawn.immutable(), Kind.RESPAWN_BLOCKED));
+            }
+        }
     }
 
     private static void checkArenaWaves(ServerLevel level, ArenaSpawnerBlockEntity arena, List<Problem> problems) {
@@ -238,9 +290,32 @@ public final class InstanceCheck {
         return SafeSpot.fits(level, feet);
     }
 
+    /** A block whose save failed to load and is kept unchanged (see {@link BrokenSave}): what it holds now isn't saved. */
+    private static void checkBrokenSave(BlockEntity be, List<Problem> problems) {
+        if (be instanceof BrokenSave.Holder holder && holder.brokenSave().has()) {
+            BlockPos room = be instanceof RoomControllerBlockEntity ? be.getBlockPos().immutable() : null;
+            problems.add(new Problem(Severity.ERROR, Component.translatableWithFallback("message.arenas_ld.instance.broken_save",
+                "%s at %s: its save failed to load (%s). The original data is kept and saved unchanged, so changes made"
+                    + " since the restart are not saved. Fix the cause and restart, or keep what it holds now with"
+                    + " /arenasld instance accept_loaded.",
+                be.getBlockState().getBlock().getName(), be.getBlockPos().toShortString(), holder.brokenSave().error()),
+                room, be.getBlockPos().immutable(), Kind.BROKEN_SAVE));
+        }
+    }
+
     private static Report report(ServerLevel level, BlockPos pos, BlockEntity be, Component summary, List<Problem> problems) {
         List<ResourceLocation> owners = linkedTo(level.getServer(), level.dimension(), pos);
         List<Problem> sorted = new ArrayList<>(problems);
+        checkBrokenSave(be, sorted);
+        if (owners.isEmpty()) {
+            // A controller whose save failed to load may have lost its instance list, this one included.
+            for (ResourceLocation id : brokenControllers(level.getServer())) {
+                sorted.add(new Problem(Severity.WARNING, Component.translatableWithFallback(
+                    "message.arenas_ld.instance.broken_controller",
+                    "The controller of %s failed to load its save, so its instance list may be incomplete. See /arenasld instance check %s.",
+                    id.toString(), id.toString())));
+            }
+        }
         if (owners.size() > 1) {
             sorted.add(new Problem(Severity.ERROR, Component.translatableWithFallback(
                 "message.arenas_ld.instance.shared", "Several activities link this instance. Give each activity its own copy.")));
@@ -271,6 +346,19 @@ public final class InstanceCheck {
                 case null, default -> false;
             };
             if (listed) {
+                ids.add(entry.id());
+            }
+        }
+        return ids;
+    }
+
+    /** The loaded activity controllers holding a save that failed to load (see {@link BrokenSave}). */
+    public static List<ResourceLocation> brokenControllers(MinecraftServer server) {
+        List<ResourceLocation> ids = new ArrayList<>();
+        for (var entry : ActivityRegistry.knownControllers(server)) {
+            ServerLevel level = server.getLevel(entry.dimension());
+            if (level != null && level.isLoaded(entry.pos())
+                && level.getBlockEntity(entry.pos()) instanceof BrokenSave.Holder holder && holder.brokenSave().has()) {
                 ids.add(entry.id());
             }
         }

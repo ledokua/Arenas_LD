@@ -52,6 +52,19 @@ public record DungeonToolDataComponent(
         return new DungeonToolDataComponent(mode, sourcePos, sourceDimension, spawnerPos);
     }
 
+    /**
+     * A mode switch from the mode keys or the tool screen. Copy-settings mode pastes onto the next
+     * block of the source's type with no undo, so a source picked in another mode (a room for its
+     * doors, a spawner for linking) must never become the copy source: switching into or out of
+     * copy mode drops the selection. {@code copyMode} is that mode's index.
+     */
+    public DungeonToolDataComponent switchMode(int newMode, int copyMode) {
+        if (newMode != mode && (newMode == copyMode || mode == copyMode)) {
+            return new DungeonToolDataComponent(newMode, Optional.empty(), Optional.empty(), Optional.empty());
+        }
+        return withMode(newMode);
+    }
+
     /** Selecting a new source drops any picked spawner — it belonged to the old room. */
     public DungeonToolDataComponent withSource(BlockPos pos, ResourceKey<Level> dimension) {
         return new DungeonToolDataComponent(mode, Optional.of(pos), Optional.of(dimension), Optional.empty());

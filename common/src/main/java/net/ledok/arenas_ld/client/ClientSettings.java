@@ -18,6 +18,7 @@ public final class ClientSettings {
         ArenasClientConfig c = ArenasClientConfig.get();
         return List.of(
             setting("run_hud_style", () -> c.run_hud_style, v -> c.run_hud_style = v, "new", "classic"),
+            setting("run_timer_tick", () -> c.run_timer_tick, v -> c.run_timer_tick = v, "off", "on"),
             setting("loot_reveal_style", () -> c.loot_reveal_style, v -> c.loot_reveal_style = v, "new", "classic"),
             setting("ally_sidebar", () -> c.ally_sidebar, v -> c.ally_sidebar = v, "left", "right", "hidden"),
             setting("lobby_badge", () -> c.lobby_badge, v -> c.lobby_badge = v, "top_left", "top_right", "hidden"));

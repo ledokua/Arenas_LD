@@ -54,14 +54,6 @@ public final class ControllerChunks {
         }
     }
 
-    /**
-     * Un-forces a chunk Arenas_LD force-loaded for something else (a run before 4.7.0), unless a
-     * controller lives in it: that controller's hold must stay.
-     */
-    public static void unforceUnlessController(ServerLevel level, ChunkPos chunk) {
-        unforce(level, chunk, null);
-    }
-
     private static void unforce(ServerLevel level, ChunkPos chunk, @Nullable BlockPos ignoredController) {
         if (!level.getForcedChunks().contains(chunk.toLong())) {
             return; // nothing to do, and a no-op setChunkForced would reset the dirty flag

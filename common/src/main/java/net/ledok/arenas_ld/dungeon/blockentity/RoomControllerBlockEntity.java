@@ -42,10 +42,13 @@ import java.util.UUID;
 import java.util.Iterator;
 import net.ledok.arenas_ld.platform.ExtendedMenuProvider;
 
-public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMenuProvider<RoomControllerData> {
+public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMenuProvider<RoomControllerData>,
+    net.ledok.arenas_ld.util.BrokenSave.Holder {
 
     // ---- Fields ----
 
+    /** The State tag that failed to parse at the last load, written back unchanged until dealt with (see BrokenSave). */
+    private final transient net.ledok.arenas_ld.util.BrokenSave brokenSave = new net.ledok.arenas_ld.util.BrokenSave();
     private final List<BlockPos> spawnerOffsets = new ArrayList<>();
     /** Doors: PhaseBlock groups by canonical anchor, direction-free. A door linked by this room
      *  and another room connects them in the {@code RoomGraph}; a door linked only here is a
@@ -74,6 +77,12 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
     /** Set for one poll when a between-wave countdown begins, so the lifecycle can telegraph
      *  the next wave's spawn positions to clients. Transient — not persisted. */
     private boolean waveCountdownJustStarted = false;
+    /** Transient: the last activation found nothing that could ever spawn (see {@link #activateOrClearIfEmpty}). */
+    private boolean lastActivationEmpty = false;
+    /** Transient: the "activation deferred" warning was logged since the last reset. */
+    private boolean deferredWarned = false;
+    /** NBT key of the absolute position the room was saved at, to tell a pasted copy from the original. */
+    private static final String SAVED_POS_KEY = "SavedPos";
     private boolean activated = false;
     private boolean cleared = false;
     private String roomName = "";
@@ -270,6 +279,43 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
         }
     }
 
+    /**
+     * Takes another room's setup (Dungeon Tool copy-settings mode): the objective (type, timings, protect mob and
+     * its attributes, mob cap), the door lock-in share and the clear reward. Left alone: everything positional
+     * (linked spawners, doors, respawn points, the protect position, the goal zone corners) and all runtime state
+     * (alive mobs, waves, activation, timers). The room name is copied only with {@code withName} (sneak-click).
+     * Live instances are not refused (LeDok 2026-11-28): this does not reset or re-arm a live room, so a paste
+     * onto a room with a run on it takes effect from its next wave, like any other edit.
+     */
+    public net.ledok.arenas_ld.util.ConfigCopy copyConfigFrom(RoomControllerBlockEntity source, boolean withName) {
+        net.ledok.arenas_ld.util.ConfigCopy copy = new net.ledok.arenas_ld.util.ConfigCopy();
+        RoomObjectiveConfig from = source.objective;
+        copy.compare("objective", withoutPlaceAndEntry(objective), withoutPlaceAndEntry(from));
+        copy.compare("entry_percent", objective.entryPercent(), from.entryPercent());
+        RoomObjectiveConfig merged = new RoomObjectiveConfig(from.type(), from.surviveSeconds(),
+            from.surviveWaveIntervalSeconds(), from.protectMobId(), from.protectStationary(), objective.protectOffset(),
+            List.copyOf(from.protectAttributes()), from.entryPercent(), objective.zoneCornerA(), objective.zoneCornerB(),
+            from.maxAliveMobs());
+        copy.compare("reward", roomReward, source.roomReward);
+        this.objective = merged;
+        this.roomReward = source.roomReward;
+        if (withName) {
+            copy.compare("name", roomName, source.roomName);
+            this.roomName = source.roomName;
+        }
+        if (copy.any()) {
+            markDirtyAndSync();
+        }
+        return copy;
+    }
+
+    /** An objective with its positions and entry share blanked, to compare only the copied settings. */
+    private static RoomObjectiveConfig withoutPlaceAndEntry(RoomObjectiveConfig cfg) {
+        return new RoomObjectiveConfig(cfg.type(), cfg.surviveSeconds(), cfg.surviveWaveIntervalSeconds(),
+            cfg.protectMobId(), cfg.protectStationary(), Optional.empty(), cfg.protectAttributes(),
+            RoomObjectiveConfig.DEFAULT_ENTRY_PERCENT, Optional.empty(), Optional.empty(), cfg.maxAliveMobs());
+    }
+
     /** Absolute PROTECT target spawn position, or {@code null} if none is configured. */
     @Nullable
     public BlockPos getProtectPos() {
@@ -422,6 +468,21 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
         }
     }
 
+    /**
+     * Replaces all respawn points with {@code offsets} (offsets from this controller, duplicates dropped) in one
+     * sync: the room copy/paste and its undo (4.48.0).
+     */
+    public void setRespawnPointOffsets(List<BlockPos> offsets) {
+        List<BlockPos> unique = new ArrayList<>(new java.util.LinkedHashSet<>(offsets));
+        if (!respawnOffsets.equals(unique)) {
+            respawnOffsets.clear();
+            for (BlockPos offset : unique) {
+                respawnOffsets.add(offset.immutable());
+            }
+            markDirtyAndSync();
+        }
+    }
+
     // ---- Runtime operations (called by PC-3 methods + Phase E controller) ----
     // Package-private so only same-package code can flip activated/cleared flags.
 
@@ -436,7 +497,15 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
     }
 
     void clearRuntimeState() {
+        resetRuntimeFields();
+        setChanged();
+    }
+
+    /** {@link #clearRuntimeState()} without {@code setChanged}, so a load can use it too. */
+    private void resetRuntimeFields() {
         activated = false;
+        lastActivationEmpty = false;
+        deferredWarned = false;
         cleared = false;
         aliveMobs.clear();
         bossMobs.clear();
@@ -451,7 +520,6 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
         zoneRequired = 1;
         protectTargetUuid = null;
         protectTargetDied = false;
-        setChanged();
     }
 
     public void trackSpawnedMob(UUID uuid) {
@@ -511,20 +579,17 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
             markActivated();
             return spawned;
         }
+        lastActivationEmpty = false;
         if (spawnerOffsets.isEmpty()) {
-            ArenasLdMod.LOGGER.warn(
-                "RoomController at {} has no linked spawners; activation deferred",
-                worldPosition
-            );
+            lastActivationEmpty = true;
+            warnDeferredOnce("RoomController at {} has no linked spawners; activation deferred");
             return 0;
         }
 
         List<Integer> waves = collectWaveNumbers(world);
         if (waves.isEmpty()) {
-            ArenasLdMod.LOGGER.warn(
-                "RoomController at {} has no linked spawners; activation deferred",
-                worldPosition
-            );
+            // No spawner block entity at any linked position (a broken link): kept deferred, as before.
+            warnDeferredOnce("RoomController at {} has no linked spawners; activation deferred");
             return 0;
         }
 
@@ -552,12 +617,37 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
                 return spawned;
             }
         }
-        ArenasLdMod.LOGGER.warn(
-            "RoomController at {} linked {} spawners but spawned 0 mobs; activation deferred",
-            worldPosition,
-            spawnerOffsets.size()
-        );
+        // The spawners are there but none produced a mob (a mob id a pack update removed, all broken).
+        lastActivationEmpty = true;
+        warnDeferredOnce("RoomController at {} linked spawners but spawned 0 mobs; activation deferred");
         return 0;
+    }
+
+    /**
+     * The "activation deferred" warning, once per run: linear runs retry activation every tick, which logged
+     * it 20 times a second for the whole timer.
+     */
+    private void warnDeferredOnce(String message) {
+        if (!deferredWarned) {
+            deferredWarned = true;
+            ArenasLdMod.LOGGER.warn(message, worldPosition);
+        }
+    }
+
+    /**
+     * Linear runs: like {@link #activate(ServerLevel, TierConfig, double)}, but a room that can never spawn
+     * anything (no spawners linked, or its spawners yield 0 mobs) is marked activated + cleared, so its door
+     * opens instead of the run waiting out its timer. A linked position with no spawner block entity still
+     * defers.
+     */
+    public int activateOrClearIfEmpty(ServerLevel world, TierConfig tier, double partyHealthMultiplier) {
+        int spawned = activate(world, tier, partyHealthMultiplier);
+        if (spawned == 0 && !activated && lastActivationEmpty) {
+            markActivated();
+            markCleared();
+            ArenasLdMod.LOGGER.warn("RoomController at {} auto-cleared (0 mobs spawned)", worldPosition);
+        }
+        return spawned;
     }
 
     /**
@@ -866,9 +956,27 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
             : -1;
     }
 
+    /**
+     * Whether {@code uuid} is a live mob of another dungeon instance's run. A room pasted from a live instance
+     * (before 4.46.0 nothing dropped its copied runtime state) holds that instance's mob UUIDs; resetting the
+     * copy must not despawn or unregister the original's mobs.
+     */
+    private boolean belongsToOtherRun(ServerLevel world, UUID uuid) {
+        net.ledok.arenas_ld.dungeon.run.DungeonRun run = ArenasLdMod.DUNGEON_MANAGER.getRunForEntity(uuid);
+        if (run == null) {
+            return false;
+        }
+        return !(run.dbsDimension().equals(world.dimension())
+            && world.getBlockEntity(run.dbsPos()) instanceof DungeonBossSpawnerBlockEntity dbs
+            && dbs.getRooms().contains(worldPosition));
+    }
+
     /** Discards every tracked mob and unregisters it from the run. */
     private void discardAliveMobs(ServerLevel world) {
         for (UUID uuid : new ArrayList<>(aliveMobs)) {
+            if (belongsToOtherRun(world, uuid)) {
+                continue;
+            }
             Entity entity = world.getEntity(uuid);
             if (entity != null && entity.isAlive()) {
                 entity.discard();
@@ -937,6 +1045,9 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
      */
     public void reset(ServerLevel world) {
         for (UUID uuid : new ArrayList<>(aliveMobs)) {
+            if (belongsToOtherRun(world, uuid)) {
+                continue;
+            }
             Entity entity = world.getEntity(uuid);
             if (entity != null && entity.isAlive()) {
                 entity.discard();
@@ -1012,13 +1123,23 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
      *                        it would clear the room, or lose it, with the mobs still there.
      */
     public void refreshAliveMobs(ServerLevel world, boolean entitiesSettled) {
+        refreshAliveMobs(world, () -> entitiesSettled);
+    }
+
+    /**
+     * Like {@link #refreshAliveMobs(ServerLevel, boolean)}, but asks whether the entities are
+     * settled only when a lookup misses (at most once per call), so a tick where every mob is found
+     * doesn't walk the run's held chunks.
+     */
+    public void refreshAliveMobs(ServerLevel world, java.util.function.BooleanSupplier entitiesSettledCheck) {
+        Boolean settledAnswer = null;
         // PROTECT: notice the target dying before anything else this tick.
         LivingEntity protectTarget = null;
         if (protectTargetUuid != null && activated && !cleared) {
             Entity targetEntity = world.getEntity(protectTargetUuid);
             if (targetEntity instanceof LivingEntity livingTarget && livingTarget.isAlive() && !livingTarget.isRemoved()) {
                 protectTarget = livingTarget;
-            } else if (targetEntity == null && !entitiesSettled) {
+            } else if (targetEntity == null && !(settledAnswer = entitiesSettledCheck.getAsBoolean())) {
                 // Not loaded yet; decide once it could be.
             } else {
                 protectTargetUuid = null;
@@ -1032,8 +1153,13 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
         while (it.hasNext()) {
             UUID uuid = it.next();
             Entity entity = world.getEntity(uuid);
-            if (entity == null && !entitiesSettled) {
-                continue; // not loaded yet, see above
+            if (entity == null) {
+                if (settledAnswer == null) {
+                    settledAnswer = entitiesSettledCheck.getAsBoolean();
+                }
+                if (!settledAnswer) {
+                    continue; // not loaded yet, see above
+                }
             }
             // A run slime that died but hasn't split yet still holds the room: its parts come when it's removed.
             if (entity == null || (!entity.isAlive() && !net.ledok.arenas_ld.util.RunSplits.pendingSplit(entity))
@@ -1094,6 +1220,8 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
         RoomObjectiveConfig objective,
         ObjectiveRuntime objectiveRuntime
     ) {
+        // Number and on/off knobs are lenient: a bad value falls back to its default instead of failing the whole
+        // State. Lists, maps and ids stay strict, since a silent default there loses data (BrokenSave keeps those).
         static final Codec<State> CODEC = RecordCodecBuilder.create(i -> i.group(
             BlockPos.CODEC.listOf().fieldOf("spawnerOffsets").forGetter(State::spawnerOffsets),
             BlockPos.CODEC.listOf().optionalFieldOf("doorOffsets", List.of()).forGetter(State::doorOffsets),
@@ -1110,9 +1238,9 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
             Codec.BOOL.fieldOf("cleared").forGetter(State::cleared),
             Codec.STRING.optionalFieldOf("roomName", "").forGetter(State::roomName),
             Codec.INT.listOf().optionalFieldOf("waveNumbers", List.of()).forGetter(State::waveNumbers),
-            Codec.INT.optionalFieldOf("currentWaveIndex", 0).forGetter(State::currentWaveIndex),
-            Codec.INT.optionalFieldOf("nextWaveDelayTicks", -1).forGetter(State::nextWaveDelayTicks),
-            Codec.BOOL.optionalFieldOf("bossInCurrentWave", false).forGetter(State::bossInCurrentWave),
+            Codec.INT.lenientOptionalFieldOf("currentWaveIndex", 0).forGetter(State::currentWaveIndex),
+            Codec.INT.lenientOptionalFieldOf("nextWaveDelayTicks", -1).forGetter(State::nextWaveDelayTicks),
+            Codec.BOOL.lenientOptionalFieldOf("bossInCurrentWave", false).forGetter(State::bossInCurrentWave),
             RoomRewardConfig.CODEC.optionalFieldOf("roomReward", RoomRewardConfig.EMPTY).forGetter(State::roomReward),
             BlockPos.CODEC.listOf().optionalFieldOf("entranceOffsets", List.of()).forGetter(State::entranceOffsets),
             RoomObjectiveConfig.CODEC.optionalFieldOf("objective", RoomObjectiveConfig.DEFAULT).forGetter(State::objective),
@@ -1135,11 +1263,20 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
                                     int currentWaveSize, int zoneTicksElapsed) {
         static final ObjectiveRuntime EMPTY = new ObjectiveRuntime(-1, Optional.empty(), 0, 0);
         static final Codec<ObjectiveRuntime> CODEC = RecordCodecBuilder.create(i -> i.group(
-            Codec.INT.optionalFieldOf("surviveTicksRemaining", -1).forGetter(ObjectiveRuntime::surviveTicksRemaining),
+            Codec.INT.lenientOptionalFieldOf("surviveTicksRemaining", -1).forGetter(ObjectiveRuntime::surviveTicksRemaining),
             UUIDUtil.CODEC.optionalFieldOf("protectTargetUuid").forGetter(ObjectiveRuntime::protectTargetUuid),
-            Codec.INT.optionalFieldOf("currentWaveSize", 0).forGetter(ObjectiveRuntime::currentWaveSize),
-            Codec.INT.optionalFieldOf("zoneTicksElapsed", 0).forGetter(ObjectiveRuntime::zoneTicksElapsed)
+            Codec.INT.lenientOptionalFieldOf("currentWaveSize", 0).forGetter(ObjectiveRuntime::currentWaveSize),
+            Codec.INT.lenientOptionalFieldOf("zoneTicksElapsed", 0).forGetter(ObjectiveRuntime::zoneTicksElapsed)
         ).apply(i, ObjectiveRuntime::new));
+    }
+
+    /** The State keys holding the room's progress rather than its setup (see BrokenSave): saved from memory. */
+    private static final List<String> RUNTIME_STATE_KEYS = List.of("aliveMobs", "bossMobs", "activated", "cleared",
+        "currentWaveIndex", "nextWaveDelayTicks", "bossInCurrentWave", "objectiveRuntime");
+
+    @Override
+    public net.ledok.arenas_ld.util.BrokenSave brokenSave() {
+        return brokenSave;
     }
 
     @Override
@@ -1151,20 +1288,29 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
             List.of() /* legacy entranceOffsets — merged into doorOffsets since the undirected-door rework */,
             objective, new ObjectiveRuntime(surviveTicksRemaining, Optional.ofNullable(protectTargetUuid),
                 currentWaveSize, zoneTicksElapsed));
-        State.CODEC.encodeStart(NbtOps.INSTANCE, state)
+        java.util.Optional<net.minecraft.nbt.Tag> encoded = State.CODEC.encodeStart(NbtOps.INSTANCE, state)
             .resultOrPartial(err -> ArenasLdMod.LOGGER.error(
-                "Failed to save RoomController at {}: {}", worldPosition, err))
-            .ifPresent(tag -> nbt.put("State", tag));
+                "Failed to save RoomController at {}: {}", worldPosition, err));
+        // A save that failed to load keeps its settings; the room's progress is saved from memory, so it agrees with
+        // the controller's run after a restart.
+        if (!brokenSave.writeTo(nbt, "State", encoded, RUNTIME_STATE_KEYS, null)) {
+            encoded.ifPresent(tag -> nbt.put("State", tag));
+        }
+        nbt.putLong(SAVED_POS_KEY, worldPosition.asLong());
     }
 
     @Override
     protected void loadAdditional(CompoundTag nbt, HolderLookup.Provider registries) {
         super.loadAdditional(nbt, registries);
+        brokenSave.clear();
         if (nbt.contains("State")) {
             State.CODEC.parse(NbtOps.INSTANCE, nbt.get("State"))
-                .resultOrPartial(err -> ArenasLdMod.LOGGER.error(
-                    "Failed to load RoomController at {}: {}", worldPosition, err))
+                .resultOrPartial(err -> {
+                    brokenSave.keep(this, nbt.get("State"), err);
+                    ArenasLdMod.LOGGER.error("Failed to load RoomController at {}: {}", worldPosition, err);
+                })
                 .ifPresent(state -> {
+                    brokenSave.markApplied();
                     spawnerOffsets.clear();
                     spawnerOffsets.addAll(state.spawnerOffsets());
                     doorOffsets.clear();
@@ -1203,6 +1349,12 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
                     currentWaveSize = state.objectiveRuntime().currentWaveSize();
                     zoneTicksElapsed = state.objectiveRuntime().zoneTicksElapsed();
                 });
+            // Saved somewhere else: a WorldEdit/Axiom paste of a live instance. Its mobs, protect target and
+            // progress are the source room's, so the copy starts idle (nothing discarded: they aren't ours).
+            if (nbt.contains(SAVED_POS_KEY, net.minecraft.nbt.Tag.TAG_LONG)
+                    && nbt.getLong(SAVED_POS_KEY) != worldPosition.asLong()) {
+                resetRuntimeFields();
+            }
         }
     }
 
@@ -1229,22 +1381,40 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
 
     @Override
     public RoomControllerData getScreenOpeningData(ServerPlayer player) {
+        return screenData(enumerateLootTables());
+    }
+
+    /**
+     * The room screen's data without the loot table list (4.48.0): snapshots after an edit leave it out, and the
+     * client keeps the list it got when the screen opened.
+     */
+    public RoomControllerData getSnapshotData() {
+        return screenData(List.of());
+    }
+
+    private RoomControllerData screenData(List<String> lootTableIds) {
         List<RoomControllerData.SpawnerEntry> entries = new ArrayList<>();
         for (BlockPos absolutePos : getSpawnerPositions()) {
-            BlockEntity be = level != null ? level.getBlockEntity(absolutePos) : null;
+            // Never loads a chunk: the screen can be opened from anywhere (4.48.0), so a spawner in an unloaded
+            // chunk is sent as "not loaded" instead of being loaded on the server thread (and not as a broken link).
+            if (level == null || !net.ledok.arenas_ld.dungeon.build.BuilderAccess.ready(level, absolutePos)) {
+                entries.add(new RoomControllerData.SpawnerEntry(absolutePos, 1, false, false, true));
+                continue;
+            }
+            BlockEntity be = level.getBlockEntity(absolutePos);
             if (be instanceof MobSpawnerBlockEntity mobSpawner) {
                 entries.add(new RoomControllerData.SpawnerEntry(
-                    absolutePos, Math.max(1, mobSpawner.getEntityDefinition().wave()), false, false));
+                    absolutePos, Math.max(1, mobSpawner.getEntityDefinition().wave()), false, false, false));
             } else if (be instanceof DungeonBossSpawnerBlockEntity bossSpawner) {
                 entries.add(new RoomControllerData.SpawnerEntry(
-                    absolutePos, Math.max(1, bossSpawner.getEntityDefinition().wave()), true, false));
+                    absolutePos, Math.max(1, bossSpawner.getEntityDefinition().wave()), true, false, false));
             } else {
-                // Linked position without a spawner BE (broken link or unloaded chunk).
-                entries.add(new RoomControllerData.SpawnerEntry(absolutePos, 1, false, true));
+                // Loaded position without a spawner BE: a broken link.
+                entries.add(new RoomControllerData.SpawnerEntry(absolutePos, 1, false, true, false));
             }
         }
         return new RoomControllerData(worldPosition, entries, getDoorPositions(),
-            roomName, getRespawnPositions(), roomReward, objective, enumerateLootTables());
+            roomName, getRespawnPositions(), roomReward, objective, lootTableIds);
     }
 
     @Override

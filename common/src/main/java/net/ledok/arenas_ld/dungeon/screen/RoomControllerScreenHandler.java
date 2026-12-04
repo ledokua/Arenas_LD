@@ -22,6 +22,12 @@ public class RoomControllerScreenHandler extends AbstractContainerMenu {
     private RoomRewardConfig roomReward;
     private RoomObjectiveConfig objective;
     private List<String> knownLootTableIds;
+    /**
+     * Client side only: the Dungeon Boss Spawner whose room list opened this screen (4.48.0), so closing the room
+     * screen brings that boss spawner screen back. Kept on the menu because the rewards sub-screen rebuilds the
+     * room screen.
+     */
+    private @org.jetbrains.annotations.Nullable BlockPos returnTo;
 
     public RoomControllerScreenHandler(int syncId, Inventory playerInventory, RoomControllerData data) {
         super(ModScreenHandlers.ROOM_CONTROLLER_SCREEN_HANDLER, syncId);
@@ -31,6 +37,14 @@ public class RoomControllerScreenHandler extends AbstractContainerMenu {
 
     public RoomControllerScreenHandler(int syncId, Inventory playerInventory, RoomControllerBlockEntity blockEntity) {
         this(syncId, playerInventory, blockEntity.getScreenOpeningData(null));
+    }
+
+    public @org.jetbrains.annotations.Nullable BlockPos getReturnTo() {
+        return returnTo;
+    }
+
+    public void setReturnTo(@org.jetbrains.annotations.Nullable BlockPos returnTo) {
+        this.returnTo = returnTo;
     }
 
     public BlockPos getBlockPos() {
@@ -72,7 +86,10 @@ public class RoomControllerScreenHandler extends AbstractContainerMenu {
         this.respawnPositions = List.copyOf(data.respawnPositions());
         this.roomReward = data.roomReward();
         this.objective = data.objective();
-        this.knownLootTableIds = List.copyOf(data.knownLootTableIds());
+        // Snapshots after an edit carry no loot table list (4.48.0): keep the one sent when the screen opened.
+        if (knownLootTableIds == null || !data.knownLootTableIds().isEmpty()) {
+            this.knownLootTableIds = List.copyOf(data.knownLootTableIds());
+        }
     }
 
     @Override
@@ -82,7 +99,9 @@ public class RoomControllerScreenHandler extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return player.level().getBlockEntity(blockPos) instanceof RoomControllerBlockEntity
-            && player.distanceToSqr(blockPos.getX() + 0.5, blockPos.getY() + 0.5, blockPos.getZ() + 0.5) <= 64;
+        // No distance clause since 4.48.0: the screen opens remotely (Dungeon Tool, boss spawner room list), like
+        // the spawner screens. Edits are op-gated server-side; the block going away or its chunk unloading (no
+        // getBlockEntity on an unloaded position) closes it.
+        return net.ledok.arenas_ld.dungeon.build.BuilderAccess.stillThere(player, blockPos, RoomControllerBlockEntity.class);
     }
 }

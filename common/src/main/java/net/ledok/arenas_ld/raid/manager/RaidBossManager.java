@@ -1,27 +1,29 @@
 package net.ledok.arenas_ld.raid.manager;
 
 import net.ledok.arenas_ld.dungeon.run.PlayerReturnPoint;
-import net.ledok.arenas_ld.raid.blockentity.RaidBossSpawnerBlockEntity;
+import net.ledok.arenas_ld.raid.run.RaidRunLifecycle;
 import net.ledok.arenas_ld.util.PendingRestoreStore;
+import net.ledok.arenas_ld.util.RunIndex;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
-import java.util.Collections;
-import java.util.Set;
 import java.util.UUID;
-import java.util.WeakHashMap;
 import net.ledok.arenas_ld.platform.ArenasEvents;
 
 public class RaidBossManager {
-    private final Set<RaidBossSpawnerBlockEntity> activeSpawners = Collections.newSetFromMap(new WeakHashMap<>());
 
+    /**
+     * Raid disconnects and reconnects. The run is found through {@link RunIndex} (4.47.0); it used to be
+     * a weak set of spawner blocks, registered when a battle started and on the raid's next tick, so
+     * after a restart, or with the spawner's chunk unloaded, a raid player was briefly "in no raid":
+     * killable, unscaled, and not sent back in on reconnect.
+     */
     public void initialize() {
         ArenasEvents.PLAYER_DISCONNECT.add((player, server) -> {
-            RaidBossSpawnerBlockEntity spawner = getSpawnerForPlayer(player);
-            if (spawner != null) {
-                spawner.handlePlayerDisconnect(player);
+            RunIndex.RaidRef raid = RunIndex.raid(server, player.getUUID(), false);
+            if (raid != null) {
+                RaidRunLifecycle.handlePlayerDisconnect(raid.runLevel(), raid.controller(), raid.run(), player);
             }
         });
 
@@ -34,59 +36,15 @@ public class RaidBossManager {
                 if (player == null) {
                     return;
                 }
-                RaidBossSpawnerBlockEntity spawner = getSpawnerForOfflinePlayer(uuid);
-                if (spawner != null) {
-                    spawner.handlePlayerReconnect(player);
+                // Participants who already left are included, so the lifecycle can send them home.
+                RunIndex.RaidRef raid = RunIndex.raid(s, uuid, true);
+                if (raid != null) {
+                    RaidRunLifecycle.handlePlayerReconnect(raid.runLevel(), raid.controller(), raid.run(), player);
                     return;
                 }
                 handlePostBattleReconnect(player);
             });
         });
-    }
-
-    public void registerSpawner(RaidBossSpawnerBlockEntity spawner) {
-        if (spawner != null) {
-            activeSpawners.add(spawner);
-        }
-    }
-
-    public void unregisterSpawner(RaidBossSpawnerBlockEntity spawner) {
-        if (spawner != null) {
-            activeSpawners.remove(spawner);
-        }
-    }
-
-    /**
-     * The raid an online player is still taking part in. Participants who already left it (exit,
-     * hardcore death, grace expiry) stay in the run's roster until it ends, but must not have their
-     * deaths intercepted (they'd be unkillable), their damage scaled or their items restricted.
-     */
-    public RaidBossSpawnerBlockEntity getSpawnerForPlayer(ServerPlayer player) {
-        if (player == null) {
-            return null;
-        }
-        for (RaidBossSpawnerBlockEntity spawner : activeSpawners) {
-            if (spawner.isActiveParticipant(player.getUUID())) {
-                return spawner;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * The running raid that lists this player at all, including participants who already left it —
-     * reconnect handling needs those to send them home.
-     */
-    public RaidBossSpawnerBlockEntity getSpawnerForOfflinePlayer(UUID uuid) {
-        if (uuid == null) {
-            return null;
-        }
-        for (RaidBossSpawnerBlockEntity spawner : activeSpawners) {
-            if (spawner.isTracked(uuid) && spawner.isRaidRunning()) {
-                return spawner;
-            }
-        }
-        return null;
     }
 
     /**
@@ -101,9 +59,9 @@ public class RaidBossManager {
         if (rp == null) {
             return;
         }
-        // A pending restore from any run (the store is shared): sent home with every effect wiped.
+        // A pending restore from any run (the store is shared, so the line is mode-neutral): sent home with every effect wiped.
         net.ledok.arenas_ld.util.ReturnPoints.apply(player.server, player, rp);
-        player.sendSystemMessage(Component.translatable("message.arenas_ld.raid.run_ended_while_away")
+        player.sendSystemMessage(Component.translatable("message.arenas_ld.sent_home_while_away")
             .withStyle(ChatFormatting.YELLOW));
     }
 }

@@ -45,7 +45,7 @@ public final class ArenasClientApi {
 
     /**
      * Arenas' player-facing client settings, in display order: {@code run_hud_style} (new / classic),
-     * {@code loot_reveal_style} (new / classic), {@code ally_sidebar} (left / right / hidden) and {@code lobby_badge}
+     * {@code run_timer_tick} (off / on, 4.47.0), {@code loot_reveal_style} (new / classic), {@code ally_sidebar} (left / right / hidden) and {@code lobby_badge}
      * (top_left / top_right / hidden). Ids and values stay stable.
      */
     public static java.util.List<Setting> settings() {

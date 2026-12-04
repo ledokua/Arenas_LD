@@ -41,8 +41,14 @@ public class CommandRegistry {
                         return 0;
                     }
                     context.getSource().sendSuccess(() -> Component.translatable("message.arenas_ld.config_reloaded"), true);
+                    // The reload itself only fails on unreadable JSON; typos and dead ids show up here instead.
+                    net.ledok.arenas_ld.config.ConfigCheck.report(context.getSource());
                     return 1;
                 }))
+            .then(literal("config")
+                .requires(source -> source.hasPermission(2))
+                .then(literal("check")
+                    .executes(context -> net.ledok.arenas_ld.config.ConfigCheck.report(context.getSource()))))
             .then(literal("admin")
                 .requires(source -> source.hasPermission(2))
                 .executes(context -> {
@@ -71,6 +77,11 @@ public class CommandRegistry {
             .then(literal("run")
                 .then(literal("details").executes(CommandRegistry::openRunDetails))
                 .then(literal("last").executes(CommandRegistry::openLastRun))
+                // Players: their own recent runs, and opening one of them (never with the staff numbers).
+                .then(literal("mine").executes(CommandRegistry::myRuns))
+                .then(literal("open-own")
+                    .then(argument("runId", com.mojang.brigadier.arguments.StringArgumentType.word())
+                        .executes(CommandRegistry::openOwnRun)))
                 .then(literal("history").requires(source -> source.hasPermission(2))
                     .executes(ctx -> runHistory(ctx, null))
                     .then(argument("player", net.minecraft.commands.arguments.GameProfileArgument.gameProfile())
@@ -85,7 +96,8 @@ public class CommandRegistry {
                 .then(literal("release")
                     .then(argument("player", net.minecraft.commands.arguments.GameProfileArgument.gameProfile())
                         .executes(CommandRegistry::releaseRunTeam))))
-            .then(net.ledok.arenas_ld.activity.InstanceCommands.node());
+            .then(net.ledok.arenas_ld.activity.InstanceCommands.node())
+            .then(net.ledok.arenas_ld.activity.InstanceOverview.roomNode());
 
         dispatcher.register(arenasLdNode);
         // Convenience top-level alias so players can simply type /exit.
@@ -159,6 +171,22 @@ public class CommandRegistry {
         return literal("activity")
             .requires(source -> source.hasPermission(2))
             .then(literal("list").executes(CommandRegistry::listActivities))
+            // Live state: instances, runs, lobbies, warnings, why the queue waits and the last refused start.
+            .then(net.ledok.arenas_ld.activity.ActivityStatusCommand.node())
+            // Typed read/write of general and tier settings (replaces data modify block on live controllers).
+            .then(net.ledok.arenas_ld.activity.SettingsCommands.showNode())
+            .then(net.ledok.arenas_ld.activity.SettingsCommands.setNode())
+            .then(net.ledok.arenas_ld.activity.SettingsCommands.tierNode())
+            // Settings as reviewable JSON presets in config/arenas_ld/presets/: export, import (preview first), tier copy.
+            .then(net.ledok.arenas_ld.activity.SettingsPreset.node())
+            // Automatic per-activity snapshot (world/arenas_ld/snapshots/) put back onto a lost or broken controller.
+            .then(net.ledok.arenas_ld.activity.SettingsSnapshots.node())
+            // Content check: loot tables, run levels, reward commands, mob ids, SNBT, untouched spawners.
+            .then(net.ledok.arenas_ld.activity.ActivityCheck.node())
+            // Persistent admin change log: who changed what, with old and new values.
+            .then(net.ledok.arenas_ld.activity.AdminLogCommand.node())
+            // Reward dry run: what a tier's completion pays now, and a simulated item spread (nothing is delivered).
+            .then(net.ledok.arenas_ld.activity.RewardDryRun.node())
             .then(literal("open")
                 .then(argument("id", ResourceLocationArgument.id())
                     .suggests(ACTIVITY_IDS)
@@ -187,6 +215,10 @@ public class CommandRegistry {
                             .executes(ctx -> resetCooldowns(ctx, new ArenasApi.InstanceRef(
                                 DimensionArgument.getDimension(ctx, "dimension").dimension(),
                                 BlockPosArgument.getBlockPos(ctx, "pos"))))))))
+            .then(literal("season")
+                .then(literal("reset")
+                    .then(seasonResetNode("leaderboards", false))
+                    .then(seasonResetNode("stats", true))))
             .then(literal("forget")
                 .then(argument("id", ResourceLocationArgument.id())
                     .suggests(ACTIVITY_IDS)
@@ -219,21 +251,78 @@ public class CommandRegistry {
                     .then(literal("clear")
                         .executes(ctx -> editBreakable(ctx, b -> net.ledok.arenas_ld.util.BreakableBlocks.DEFAULT)))))
             .then(literal("settings")
-                .then(argument("id", ResourceLocationArgument.id())
-                    .suggests(ACTIVITY_IDS)
-                    .executes(CommandRegistry::showRunSettings)
-                    .then(literal("rental")
-                        .then(literal(net.ledok.arenas_ld.util.RunSettings.OPTIONAL)
-                            .executes(ctx -> editRunSettings(ctx, s -> s.withRentalMode(net.ledok.arenas_ld.util.RunSettings.OPTIONAL))))
-                        .then(literal(net.ledok.arenas_ld.util.RunSettings.REQUIRED)
-                            .executes(ctx -> editRunSettings(ctx, s -> s.withRentalMode(net.ledok.arenas_ld.util.RunSettings.REQUIRED)))))
-                    .then(literal("loot_rolls")
-                        .then(literal("default")
-                            .executes(ctx -> editRunSettings(ctx, s -> s.withBaseLootRolls(-1))))
-                        .then(argument("rolls", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0,
-                                net.ledok.arenas_ld.util.RunSettings.MAX_ROLLS))
-                            .executes(ctx -> editRunSettings(ctx, s -> s.withBaseLootRolls(
-                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(ctx, "rolls"))))))));
+                .then(settingsIdNode()));
+    }
+
+    /**
+     * {@code settings <id> ...}: the run-settings shortcuts plus the keyed table ({@code set <key> <value>},
+     * {@code get <key>}, {@code keys}) that reaches every controller knob with one command shape.
+     */
+    private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, net.minecraft.resources.ResourceLocation> settingsIdNode() {
+        var node = argument("id", ResourceLocationArgument.id()).suggests(ACTIVITY_IDS);
+        net.ledok.arenas_ld.activity.SettingsCommands.keyedNodes().forEach(node::then);
+        return node
+            .executes(CommandRegistry::showRunSettings)
+            .then(literal("rental")
+                .then(literal(net.ledok.arenas_ld.util.RunSettings.OPTIONAL)
+                    .executes(ctx -> editRunSettings(ctx, s -> s.withRentalMode(net.ledok.arenas_ld.util.RunSettings.OPTIONAL))))
+                .then(literal(net.ledok.arenas_ld.util.RunSettings.REQUIRED)
+                    .executes(ctx -> editRunSettings(ctx, s -> s.withRentalMode(net.ledok.arenas_ld.util.RunSettings.REQUIRED)))))
+            .then(literal("tier_health")
+                .then(literal("show")
+                    .executes(ctx -> editRunSettings(ctx, s -> s.withShowTierHealth(true))))
+                .then(literal("hide")
+                    .executes(ctx -> editRunSettings(ctx, s -> s.withShowTierHealth(false)))))
+            .then(literal("loot_rolls")
+                .then(literal("default")
+                    .executes(ctx -> editRunSettings(ctx, s -> s.withBaseLootRolls(-1))))
+                .then(argument("rolls", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0,
+                        net.ledok.arenas_ld.util.RunSettings.MAX_ROLLS))
+                    .executes(ctx -> editRunSettings(ctx, s -> s.withBaseLootRolls(
+                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(ctx, "rolls"))))))
+            // Per tier, stored on the tier (not RunSettings): an explicit run level instead of level_N parsing.
+            .then(net.ledok.arenas_ld.activity.SettingsCommands.runLevelNode());
+    }
+
+    /** {@code season reset leaderboards|stats [preview|confirm]}: no argument is a preview, so a typo clears nothing. */
+    private static LiteralArgumentBuilder<CommandSourceStack> seasonResetNode(String name, boolean stats) {
+        return literal(name)
+            .executes(ctx -> seasonReset(ctx, stats, false))
+            .then(literal("preview").executes(ctx -> seasonReset(ctx, stats, false)))
+            .then(literal("confirm").executes(ctx -> seasonReset(ctx, stats, true)));
+    }
+
+    private static int seasonReset(CommandContext<CommandSourceStack> ctx, boolean stats, boolean confirm) {
+        CommandSourceStack source = ctx.getSource();
+        var result = net.ledok.arenas_ld.activity.ActivityAdmin.seasonReset(source.getServer(), stats, confirm,
+            source.getTextName());
+        if (confirm && !result.busy().isEmpty()) {
+            source.sendFailure(Component.translatable("message.arenas_ld.admin.season.busy", joinIds(result.busy())));
+            return 0;
+        }
+        String what = stats ? "stats" : "leaderboards";
+        Component line = result.done()
+            ? (stats ? Component.translatable("message.arenas_ld.admin.season.stats_done", result.players())
+                : Component.translatable("message.arenas_ld.admin.season.leaderboards_done", result.entries(), result.controllers()))
+            : (stats ? Component.translatable("message.arenas_ld.admin.season.stats_preview", result.players(), what)
+                : Component.translatable("message.arenas_ld.admin.season.leaderboards_preview", result.entries(),
+                    result.controllers(), what));
+        // Done is broadcast to ops (as /data does), so a wipe shows up in the other admins' chat and the log.
+        source.sendSuccess(() -> line, result.done());
+        if (!result.done() && !result.busy().isEmpty()) {
+            source.sendSuccess(() -> Component.translatable("message.arenas_ld.admin.season.busy",
+                joinIds(result.busy())), false);
+        }
+        if (!stats && !result.missing().isEmpty()) {
+            source.sendSuccess(() -> Component.translatable("message.arenas_ld.admin.season.missing",
+                joinIds(result.missing())), false);
+        }
+        return result.done() ? Math.max(1, stats ? result.players() : result.entries()) : 1;
+    }
+
+    private static String joinIds(java.util.List<net.minecraft.resources.ResourceLocation> ids) {
+        return ids.stream().map(net.minecraft.resources.ResourceLocation::toString)
+            .collect(java.util.stream.Collectors.joining(", "));
     }
 
     /** {@code /arenasld activity breakable <id>}: the controller's list and what its runs allow with it. */
@@ -268,7 +357,7 @@ public class CommandRegistry {
         return showBreakable(ctx);
     }
 
-    /** {@code /arenasld activity settings <id>}: the controller's rental mode and base loot rolls. */
+    /** {@code /arenasld activity settings <id>}: the controller's rental mode, base loot rolls and tier-health line. */
     private static int showRunSettings(CommandContext<CommandSourceStack> ctx) {
         net.minecraft.resources.ResourceLocation id = ResourceLocationArgument.getId(ctx, "id");
         var settings = net.ledok.arenas_ld.activity.ActivityAdmin.runSettings(ctx.getSource().getServer(), id).orElse(null);
@@ -280,6 +369,9 @@ public class CommandRegistry {
         ctx.getSource().sendSuccess(() -> Component.translatable("message.arenas_ld.admin.run_settings_show", id.toString(),
             settings.rentalMode(), settings.hasOwnLootRolls() ? Component.literal(rolls)
                 : Component.translatable("message.arenas_ld.admin.run_settings_global_rolls", rolls)), false);
+        ctx.getSource().sendSuccess(() -> Component.translatable(settings.showTierHealth()
+            ? "message.arenas_ld.admin.run_settings_tier_health_shown"
+            : "message.arenas_ld.admin.run_settings_tier_health_hidden"), false);
         return 1;
     }
 
@@ -387,7 +479,8 @@ public class CommandRegistry {
 
     private static int stopActivity(CommandContext<CommandSourceStack> ctx, @Nullable ArenasApi.InstanceRef instance) {
         net.minecraft.resources.ResourceLocation id = ResourceLocationArgument.getId(ctx, "id");
-        Component refusal = ArenasApi.forceEnd(ctx.getSource().getServer(), id, instance);
+        Component refusal = net.ledok.arenas_ld.activity.ActivityAdmin.forceEnd(ctx.getSource().getServer(), id, instance,
+            ctx.getSource().getTextName());
         if (refusal != null) {
             ctx.getSource().sendFailure(refusal);
             return 0;
@@ -433,9 +526,38 @@ public class CommandRegistry {
 
     /** {@code /arenasld run history [player]}: the last 10 finished runs, each with an [Open] button. */
     private static int runHistory(CommandContext<CommandSourceStack> ctx, @Nullable UUID player) {
+        return listRuns(ctx, player, "/arenasld run open ", "message.arenas_ld.run_stats.history_empty");
+    }
+
+    /** {@code /arenasld run mine}: the player's own last 10 finished runs, each opening the player view. */
+    private static int myRuns(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        if (!net.ledok.arenas_ld.stats.RunRecords.history(null, player.getUUID(), 1).isEmpty()) {
+            ctx.getSource().sendSuccess(() -> Component.translatable("message.arenas_ld.run_stats.mine_header"), false);
+        }
+        return listRuns(ctx, player.getUUID(), "/arenasld run open-own ", "message.arenas_ld.run_stats.mine_empty");
+    }
+
+    /**
+     * {@code /arenasld run open-own <runId>}: a finished run the player was in, without the staff numbers. Unknown
+     * runs and runs of others get the same answer, so the command can't be used to probe other players' run ids.
+     */
+    private static int openOwnRun(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        String runId = com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "runId");
+        if (!net.ledok.arenas_ld.stats.RunRecords.wasIn(runId, player.getUUID())
+            || !net.ledok.arenas_ld.stats.RunRecords.open(player, runId, false)) {
+            ctx.getSource().sendFailure(Component.translatable("message.arenas_ld.run_stats.not_yours", runId));
+            return 0;
+        }
+        return 1;
+    }
+
+    /** Lists the last 10 finished runs (one player's, or anyone's), each with an [Open] button running {@code openCommand + runId}. */
+    private static int listRuns(CommandContext<CommandSourceStack> ctx, @Nullable UUID player, String openCommand, String emptyKey) {
         var runs = ArenasApi.runHistory(ctx.getSource().getServer(), null, player, 10);
         if (runs.isEmpty()) {
-            ctx.getSource().sendSuccess(() -> Component.translatable("message.arenas_ld.run_stats.history_empty"), false);
+            ctx.getSource().sendSuccess(() -> Component.translatable(emptyKey), false);
             return 0;
         }
         var format = java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(java.time.ZoneId.systemDefault());
@@ -449,7 +571,7 @@ public class CommandRegistry {
                 .append(Component.translatable("message.arenas_ld.run_stats.open").withStyle(style -> style
                     .withColor(net.minecraft.ChatFormatting.AQUA).withUnderlined(true)
                     .withClickEvent(new net.minecraft.network.chat.ClickEvent(
-                        net.minecraft.network.chat.ClickEvent.Action.RUN_COMMAND, "/arenasld run open " + run.runId()))));
+                        net.minecraft.network.chat.ClickEvent.Action.RUN_COMMAND, openCommand + run.runId()))));
             ctx.getSource().sendSuccess(() -> line, false);
         }
         return runs.size();
@@ -479,6 +601,13 @@ public class CommandRegistry {
         ServerLevel level = DimensionArgument.getDimension(ctx, "dim");
         BlockPos pos = BlockPosArgument.getBlockPos(ctx, "pos");
         UUID lobbyId = needsLobbyId ? UuidArgument.getUuid(ctx, "lobbyId") : null;
+        // These subcommands need no permission (chat buttons run them), so never let a typed
+        // position load or generate a chunk on the main thread. Real controllers stay loaded
+        // through ControllerChunks, so the buttons keep working.
+        if (!level.isLoaded(pos)) {
+            ctx.getSource().sendFailure(Component.translatable("message.arenas_ld.lobby_action.no_controller"));
+            return 0;
+        }
         var be = level.getBlockEntity(pos);
         if (be instanceof DungeonControllerBlockEntity controller) {
             switch (action) {

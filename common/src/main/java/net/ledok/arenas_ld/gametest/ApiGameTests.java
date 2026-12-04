@@ -211,6 +211,22 @@ public final class ApiGameTests {
         net.ledok.arenas_ld.util.RunMinions.actingAs(boss, () -> level.addFreshEntity(theirVex));
         helper.assertTrue(!net.ledok.arenas_ld.util.RunMinions.isMinion(theirVex), "someone else's mob is left alone");
 
+        // The per-tick wrap: a run mob and its projectile act for it; a dropped item never does, even
+        // one the run mob threw (turned away by type before any owner lookup).
+        var bossFrame = net.ledok.arenas_ld.util.RunMinions.push(boss);
+        helper.assertTrue(bossFrame != null && bossFrame.acting() == boss, "a run mob ticks acting for itself");
+        net.ledok.arenas_ld.util.RunMinions.pop(bossFrame);
+        var arrow = net.minecraft.world.entity.EntityType.ARROW.create(level);
+        arrow.moveTo(at.getX() + 0.5, at.getY() + 2, at.getZ() + 0.5);
+        arrow.setOwner(boss);
+        var arrowFrame = net.ledok.arenas_ld.util.RunMinions.push(arrow);
+        helper.assertTrue(arrowFrame != null && arrowFrame.acting() == boss, "a run mob's projectile acts for it");
+        net.ledok.arenas_ld.util.RunMinions.pop(arrowFrame);
+        var dropped = new net.minecraft.world.entity.item.ItemEntity(level, at.getX() + 0.5, at.getY() + 1, at.getZ() + 0.5,
+            new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STICK));
+        dropped.setThrower(boss);
+        helper.assertTrue(net.ledok.arenas_ld.util.RunMinions.push(dropped) == null, "a dropped item never acts for a run mob");
+
         // A spawner with "Scale minions" off: its boss's minions are adopted but not scaled.
         BlockPos spawnerRel = new BlockPos(1, 1, 5);
         helper.setBlock(spawnerRel, net.ledok.arenas_ld.registry.BlockRegistry.MOB_SPAWNER_BLOCK);
@@ -375,6 +391,11 @@ public final class ApiGameTests {
                     && made.access() == ArenasApi.LobbyAccess.REQUEST && made.difficulty().equals(tier),
                     "the lobby has the settings: " + made);
 
+                // 4.46.0: friends-only is enforced; with no relations provider nobody may ask.
+                ArenasApi.setLevelProvider(player -> 50);
+                helper.assertTrue(ArenasApi.joinOpenLobby(low, id, made.lobbyId()) != null, "a non-friend can't ask");
+                ArenasApi.setPlayerRelations((viewer, other) -> viewer == owner && other.equals(low.getUUID())
+                    ? ArenasApi.PlayerRelation.FRIEND : ArenasApi.PlayerRelation.NONE);
                 ArenasApi.setLevelProvider(player -> player == low ? 5 : 50);
                 helper.assertTrue(ArenasApi.joinOpenLobby(low, id, made.lobbyId()) != null, "level 5 can't ask to join a Lv 10 lobby");
                 ArenasApi.setLevelProvider(player -> 50);
@@ -407,6 +428,7 @@ public final class ApiGameTests {
                 helper.assertTrue(ArenasApi.lobbySettings(low).isEmpty(), "a member who doesn't own it gets nothing");
             } finally {
                 ArenasApi.setLevelProvider(null);
+                ArenasApi.setPlayerRelations(null);
                 server.getPlayerList().remove(owner);
                 server.getPlayerList().remove(low);
             }
@@ -2136,6 +2158,20 @@ public final class ApiGameTests {
                 } finally {
                     net.ledok.arenas_ld.api.ArenasApi.setPlayerRelations(null);
                 }
+                // 4.45.2: the visibility hook (vanished staff): hidden pairs, self always visible, a throwing filter dropped.
+                var hidden = helper.makeMockServerPlayerInLevel();
+                try {
+                    net.ledok.arenas_ld.api.ArenasApi.setPlayerVisibility((viewer, candidate) -> candidate != hidden);
+                    helper.assertTrue(!net.ledok.arenas_ld.util.InviteCandidates.visibleTo(player, hidden)
+                        && net.ledok.arenas_ld.util.InviteCandidates.visibleTo(hidden, player)
+                        && net.ledok.arenas_ld.util.InviteCandidates.visibleTo(hidden, hidden), "the filter hides a candidate from others");
+                    net.ledok.arenas_ld.api.ArenasApi.setPlayerVisibility((viewer, candidate) -> { throw new IllegalStateException("broken"); });
+                    helper.assertTrue(net.ledok.arenas_ld.util.InviteCandidates.visibleTo(player, hidden)
+                        && net.ledok.arenas_ld.util.InviteCandidates.visibility == null, "a failing filter is dropped: everyone visible");
+                } finally {
+                    net.ledok.arenas_ld.api.ArenasApi.setPlayerVisibility(null);
+                    helper.getLevel().getServer().getPlayerList().remove(hidden);
+                }
                 var candidates = new net.ledok.arenas_ld.packet.InviteCandidatesPayload(net.minecraft.core.BlockPos.ZERO, List.of(
                     new net.ledok.arenas_ld.packet.InviteCandidatesPayload.Entry(other, "Bob", 0, false, true,
                         java.util.Optional.of(net.minecraft.network.chat.Component.literal("no"))),
@@ -3260,7 +3296,9 @@ public final class ApiGameTests {
             net.ledok.arenas_ld.util.RunChunkTickets.Owner owner;
             net.minecraft.world.level.ChunkPos moved;
             try {
-                helper.assertTrue(controller.createLobby(player) && controller.startRaid(player), "the raid starts");
+                // 4.46.0: a raid starts only with everyone ready (the server checks it now, not just the client).
+                helper.assertTrue(controller.createLobby(player) && controller.toggleReady(player) && controller.startRaid(player),
+                    "the raid starts");
                 helper.assertTrue(stray.isRemoved(), "the stray tagged golem left by an earlier run was discarded");
                 helper.assertTrue(legacy.isRemoved(), "the stray boss from before the ownership tag was discarded");
                 helper.assertTrue(!wild.isRemoved(), "an untagged golem is left alone");

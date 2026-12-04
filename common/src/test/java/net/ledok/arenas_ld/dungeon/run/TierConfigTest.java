@@ -68,4 +68,21 @@ class TierConfigTest {
         assertEquals(List.of(), decoded.rewardCommands());
         assertEquals(TierConfig.HARD_DEFAULT, decoded);
     }
+
+    @Test
+    void oldDataWithoutRunLevelParsesTheTable() {
+        CompoundTag tag = (CompoundTag) TierConfig.CODEC.encodeStart(NbtOps.INSTANCE, TierConfig.HARD_DEFAULT).getOrThrow();
+        tag.remove("runLevel");
+        assertEquals(-1, TierConfig.CODEC.parse(NbtOps.INSTANCE, tag).getOrThrow().runLevel());
+    }
+
+    @Test
+    void runLevelSurvivesTheCodecAndTheWithers() {
+        TierConfig set = TierConfig.NORMAL_DEFAULT.withRunLevel(35);
+        Tag encoded = TierConfig.CODEC.encodeStart(NbtOps.INSTANCE, set).getOrThrow();
+        assertEquals(35, TierConfig.CODEC.parse(NbtOps.INSTANCE, encoded).getOrThrow().runLevel());
+        // A screen or command that changes another field must not reset the explicit level.
+        assertEquals(35, set.withRewardCommands(List.of("say hi")).withAllowBlockBreaking(true).runLevel());
+        assertEquals(-1, set.withRunLevel(-5).runLevel());
+    }
 }

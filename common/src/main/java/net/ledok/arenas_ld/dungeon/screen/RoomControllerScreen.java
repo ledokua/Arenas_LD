@@ -1,5 +1,6 @@
 package net.ledok.arenas_ld.dungeon.screen;
 
+import net.ledok.arenas_ld.dungeon.packet.SetupPayloads;
 import net.ledok.arenas_ld.dungeon.packet.RoomClearDoorPayload;
 import net.ledok.arenas_ld.dungeon.packet.RoomClearProtectPosPayload;
 import net.ledok.arenas_ld.dungeon.packet.RoomClearRespawnPayload;
@@ -105,12 +106,49 @@ public class RoomControllerScreen extends FitCanvasHandledScreen<RoomControllerS
     private Flex footerActions;
     private Label footerLabel;
 
+    /**
+     * The boss spawner screen's ⚙ click, waiting for the room menu it asked for: {room, boss spawner}. The room
+     * screen built for that room takes it as its way back; any room screen clears it, so a refused open (room not
+     * loaded) never leaks into a later, unrelated room screen. Client thread only.
+     */
+    private static @org.jetbrains.annotations.Nullable BlockPos[] pendingReturn;
+
+    /** Called by the boss spawner screen right before it asks the server for {@code room}'s menu (4.48.0). */
+    public static void expectReturn(BlockPos room, BlockPos bossSpawner) {
+        pendingReturn = new BlockPos[] {room, bossSpawner};
+    }
+
+    /** Forgets a pending way back (the boss spawner screen closed without the room screen opening). */
+    public static void clearPendingReturn() {
+        pendingReturn = null;
+    }
+
     public RoomControllerScreen(RoomControllerScreenHandler handler, Inventory inventory, Component title) {
         super(handler, inventory, title, VectorCanvas.create(600, 340), Placement.Screen.center());
+        if (pendingReturn != null && pendingReturn[0].equals(handler.getBlockPos()) && handler.getReturnTo() == null) {
+            handler.setReturnTo(pendingReturn[1]);
+        }
+        pendingReturn = null;
         canvas.theme(ArenasUi.THEME);
         minLogicalWidth(464);
         minLogicalHeight(220);
         fillWindow();
+    }
+
+    /**
+     * × and Esc: opened from a boss spawner's room list, go back to that boss spawner screen (4.48.0). The room
+     * menu is closed first, then the boss spawner menu is asked for, so a refusal (boss spawner unloaded) just
+     * leaves the builder in the world with the action-bar note.
+     */
+    @Override
+    public void onClose() {
+        BlockPos back = menu.getReturnTo();
+        super.onClose();
+        if (back != null) {
+            ArenasNetwork.sendToServer(new net.ledok.arenas_ld.networking.ModPackets.OpenBlockMenuPayload(back));
+        } else {
+            InstanceOverviewScreen.editorClosed(menu.getBlockPos()); // opened from the Instance Overview (4.48.0)
+        }
     }
 
     @Override
@@ -174,6 +212,14 @@ public class RoomControllerScreen extends FitCanvasHandledScreen<RoomControllerS
         header.item(info);
 
         header.spacer();
+        // Copy / paste with undo (4.48.0): the clipboard is on the server; Paste… shows a preview first.
+        if (net.minecraft.client.Minecraft.getInstance().player != null) {
+            header.item(SetupClipboard.copyButton(Component.translatable("screen.arenas_ld.setup.copy"),
+                net.minecraft.client.Minecraft.getInstance().player.level().dimension(), menu.getBlockPos()));
+        }
+        header.item(SetupClipboard.pasteButton(Component.translatable("screen.arenas_ld.setup.paste"), menu.getBlockPos(),
+            SetupPayloads.State.ROOM));
+        header.item(SetupClipboard.undoButton());
         header.item(ArenasUi.closeButton(this::onClose));
         return header;
     }
@@ -632,8 +678,14 @@ public class RoomControllerScreen extends FitCanvasHandledScreen<RoomControllerS
         row.sizing(Sizing.fill(), Sizing.fixed(20));
         row.backgroundFill(index % 2 == 0 ? ROW_BG : ROW_BG_ALT);
 
-        row.item(ArenasUi.text(Component.literal(entry.pos().toShortString()), entry.missing() ? INK_DIM : INK));
+        row.item(ArenasUi.text(Component.literal(entry.pos().toShortString()),
+            entry.missing() || entry.notLoaded() ? INK_DIM : INK));
 
+        if (entry.notLoaded()) {
+            // Far away, not broken: dimmed, and no Remove so a valid link isn't dropped by mistake (4.48.0).
+            row.item(ArenasUi.text(Component.translatable("gui.arenas_ld.room_controller.spawner_not_loaded"), INK_DIM));
+            return row;
+        }
         if (entry.missing()) {
             row.item(ArenasUi.text(Component.translatable("gui.arenas_ld.room_controller.spawner_missing"), DANGER));
         } else {

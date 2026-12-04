@@ -91,6 +91,17 @@ public class DungeonControllerScreen extends LobbyScreen<DungeonControllerScreen
 
     @Override public @Nullable Component tierLock(DifficultyTier tier) { return menu.getLockedTiers().get(tier); }
     @Override public @Nullable Component tierMet(DifficultyTier tier) { return menu.getMetRequirements().get(tier); }
+
+    /** Built here from the full tier configs the dungeon snapshot already carries. */
+    @Override
+    public net.ledok.arenas_ld.activity.@Nullable TierSummary tierSummary(DifficultyTier tier) {
+        net.ledok.arenas_ld.dungeon.run.TierConfig config = menu.getTiers().get(tier);
+        if (config == null) {
+            return null;
+        }
+        var summary = net.ledok.arenas_ld.activity.TierSummary.of(config, menu.getHpScalePerPlayer());
+        return menu.getRunSettings().showTierHealth() ? summary : summary.withoutHealth();
+    }
     @Override public List<RunModifierOption> modifierOptions() { return menu.getModifierOptions(); }
     @Override public Component runModifiersLine() { return menu.getRunModifiers(); }
 

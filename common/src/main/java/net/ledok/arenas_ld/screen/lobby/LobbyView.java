@@ -6,6 +6,7 @@ import net.ledok.arenas_ld.dungeon.lobby.PendingInvite;
 import net.ledok.arenas_ld.dungeon.lobby.PendingJoinRequest;
 import net.ledok.arenas_ld.dungeon.run.DifficultyTier;
 import net.ledok.arenas_ld.dungeon.run.LeaderboardEntry;
+import net.ledok.arenas_ld.packet.LobbyNoticePayload;
 import net.ledok.arenas_ld.platform.ArenasNetwork;
 import net.ledok.arenas_ld.rewards.RunModifierOption;
 import net.ledok.arenas_ld.screen.InstancePills;
@@ -86,8 +87,15 @@ public final class LobbyView {
     /** Set by {@link #openOnLeaderboard}: the own lobby's snapshot doesn't switch the tab until the player does. */
     private boolean stayOnTab;
     private Sub sub = Sub.PARTY;
+    /** The '?' tab: the "how runs work" briefing shown instead of the selected tab's content (4.47.0). */
+    private boolean briefingShown;
     private DifficultyTier leaderboardTier = DifficultyTier.NORMAL;
-    private @Nullable String footerError;
+    /** The footer's message instead of the status line: a client pre-check in {@link #start} or a server notice. */
+    private @Nullable Component footerError;
+    /** Set when {@link #footerError} came from the server ({@code LobbyNoticePayload}); null for a client check. */
+    private @Nullable LobbyNoticePayload.Severity footerSeverity;
+    /** When the server notice arrived ({@code Util.getMillis()}). */
+    private long footerNoticeAt;
     private boolean hadOwnLobby;
     private boolean opened;
 
@@ -147,20 +155,43 @@ public final class LobbyView {
             leaderboardAsked = true;
             tab = Tab.LEADERBOARD;
             stayOnTab = true;
+            briefingShown = false;
         }
     }
 
     /** A new snapshot: follow the own lobby (joined → My lobby, lost → the list), then rebuild. */
     public void dataChanged() {
+        // The snapshot that follows a refusal comes right behind its notice; a later one means things moved on.
+        if (footerSeverity != null && net.minecraft.Util.getMillis() - footerNoticeAt > NOTICE_SNAPSHOT_GRACE_MS) {
+            footerError = null;
+            footerSeverity = null;
+        }
         boolean has = host.ownLobby().isPresent();
         if (has && !hadOwnLobby && !stayOnTab) {
             tab = Tab.MY_LOBBY;
             sub = Sub.PARTY;
+            briefingShown = false; // joined: show the party
         }
         if (!has && hadOwnLobby) {
             InvitePicker.close(); // the lobby is gone: nothing left to invite to
         }
         hadOwnLobby = has;
+        build();
+    }
+
+    /** How long a server notice outlives the snapshots that come right after it. */
+    private static final long NOTICE_SNAPSHOT_GRACE_MS = 1500L;
+    /** A server notice goes back to the status line after this long without any action or snapshot. */
+    private static final long NOTICE_MAX_MS = 30_000L;
+
+    /**
+     * A server refusal or queue notice for the own lobby (4.47.0, {@code LobbyNoticePayload}): the footer shows its
+     * first line (the whole text on hover) until the next action, a later snapshot, or {@link #NOTICE_MAX_MS}.
+     */
+    public void serverNotice(Component message, LobbyNoticePayload.Severity severity) {
+        footerError = message;
+        footerSeverity = severity;
+        footerNoticeAt = net.minecraft.Util.getMillis();
         build();
     }
 
@@ -177,6 +208,12 @@ public final class LobbyView {
         long second = host.serverTick() / 20L;
         if (second != lastSecond) {
             lastSecond = second;
+            if (footerSeverity != null && net.minecraft.Util.getMillis() - footerNoticeAt > NOTICE_MAX_MS) {
+                footerError = null;
+                footerSeverity = null;
+                build();
+                return;
+            }
             instancePills.refresh(host.serverTick() - host.snapshotTick());
             long now = host.serverTick();
             for (Countdown countdown : countdowns) {
@@ -229,7 +266,9 @@ public final class LobbyView {
         body.sizing(Sizing.fill(), Sizing.expand());
         body.backgroundFill(p.panel());
         shell.item(body);
-        switch (tab) {
+        if (briefingShown) {
+            body.item(scroll("briefing", briefingContent(column())));
+        } else switch (tab) {
             case MY_LOBBY -> myLobby(body);
             case LEADERBOARD -> body.item(scroll("leaderboard", leaderboardContent()));
             case INVITES -> body.item(scroll("invites", invitesContent()));
@@ -290,7 +329,8 @@ public final class LobbyView {
             tabButton(Tab.MY_LOBBY, tr("gui.arenas_ld.lobby.tab.my_lobby").copy()
                 .append(own.map(l -> count(l.members().size())).orElse(Component.empty()))),
             tabButton(Tab.LEADERBOARD, tr("gui.arenas_ld.lobby.tab.leaderboard")),
-            tabButton(Tab.INVITES, tr("gui.arenas_ld.lobby.tab.invites").copy().append(count(host.invites().size())))
+            tabButton(Tab.INVITES, tr("gui.arenas_ld.lobby.tab.invites").copy().append(count(host.invites().size()))),
+            briefingTab()
         );
         float available = builtWidth - (hosted ? 0 : 16);
         Flex row = null;
@@ -319,13 +359,52 @@ public final class LobbyView {
     }
 
     private RunWidgets.Tab tabButton(Tab target, Component label) {
-        return new RunWidgets.Tab(p, label, () -> tab == target, () -> {
+        return new RunWidgets.Tab(p, label, () -> !briefingShown && tab == target, () -> {
             tab = target;
+            briefingShown = false;
             stayOnTab = false;
             footerError = null;
+            footerSeverity = null;
             savedScroll.clear();
             build();
         });
+    }
+
+    /** '?': the briefing, until another tab is picked. */
+    private RunWidgets.Tab briefingTab() {
+        RunWidgets.Tab help = new RunWidgets.Tab(p, Component.literal("?"), () -> briefingShown, () -> {
+            briefingShown = true;
+            footerError = null;
+            footerSeverity = null;
+            savedScroll.clear();
+            build();
+        });
+        help.tooltip(tr("gui.arenas_ld.lobby.briefing.title"));
+        return help;
+    }
+
+    /**
+     * How a run of this kind works, for players new to it: the empty "My lobby" and the '?' tab show it. Client text
+     * without numbers (the death penalty and hardcore are per controller and lobby: the run-start chat line has them).
+     */
+    private Flex briefingContent(Flex col) {
+        String kind = host.kind().name().toLowerCase(Locale.ROOT);
+        col.item(RunWidgets.section(p, tr("gui.arenas_ld.lobby.briefing.title"), null, null));
+        col.item(wrapped(tr("gui.arenas_ld.lobby.briefing.goal." + kind), p.ink()));
+        col.item(briefingPoint(tr("gui.arenas_ld.lobby.briefing.lobby")));
+        col.item(briefingPoint(tr("gui.arenas_ld.lobby.briefing.downed." + kind)));
+        if (host.kind() != LobbyHost.Kind.ARENA) {
+            // Arenas keep no run details (RunDetails covers dungeons and raids).
+            col.item(briefingPoint(Component.translatable("gui.arenas_ld.lobby.briefing.details",
+                Component.keybind("key.arenas_ld.run_details").withStyle(style -> style.withColor(p.accent())))));
+        }
+        col.item(briefingPoint(tr("gui.arenas_ld.lobby.briefing.exit")));
+        col.item(briefingPoint(tr("gui.arenas_ld.lobby.briefing.hardcore")));
+        return col;
+    }
+
+    private TextNode briefingPoint(Component text) {
+        return wrapped(Component.literal("• ").append(text), p.inkMid());
     }
 
     /** The instances: a pill each when the strip is wide, else one summary pill with the list on hover. */
@@ -369,9 +448,17 @@ public final class LobbyView {
         Optional<Lobby> own = host.ownLobby();
         Component status;
         int statusColor;
+        Component fullNotice = null;
         if (footerError != null) {
-            status = Component.literal(footerError);
-            statusColor = p.danger();
+            status = firstLine(footerError);
+            if (status != footerError) {
+                fullNotice = footerError; // a several-line notice: the footer has room for one
+            }
+            statusColor = footerSeverity == null ? p.danger() : switch (footerSeverity) {
+                case INFO -> p.info();
+                case WARN -> p.warn();
+                case ERROR -> p.danger();
+            };
         } else if (own.isPresent()) {
             status = statusLine(own.get());
             statusColor = p.inkMid();
@@ -385,16 +472,17 @@ public final class LobbyView {
             footer.sizing(Sizing.fill(), Sizing.content());
             Flex message = footer.item(Flex.row().padding(Insets.of(3, 6, 0, 6)));
             message.sizing(Sizing.fill(), Sizing.content());
-            message.item(RunWidgets.grow(status, statusColor));
+            message.item(statusLabel(status, statusColor, fullNotice));
             footer.item(bar);
         } else {
-            bar.item(RunWidgets.grow(status, statusColor));
+            bar.item(statusLabel(status, statusColor, fullNotice));
         }
 
         if (own.isEmpty()) {
             if (tab != Tab.MY_LOBBY) {
                 bar.item(RunWidgets.button(tr("gui.arenas_ld.lobby.tab.my_lobby"), () -> {
                     tab = Tab.MY_LOBBY;
+                    briefingShown = false;
                     build();
                 }));
             }
@@ -415,6 +503,7 @@ public final class LobbyView {
         bar.item(RunWidgets.button(tr(ready ? "gui.arenas_ld.dungeon_controller.button.unready"
             : "gui.arenas_ld.dungeon_controller.button.ready"), () -> {
             footerError = null;
+            footerSeverity = null;
             host.toggleReady();
         }));
         Component startLabel = tr(host.kind() == LobbyHost.Kind.RAID
@@ -428,6 +517,22 @@ public final class LobbyView {
         }
         bar.item(start);
         return footer;
+    }
+
+    /** The footer's status label; a cut notice shows itself on hover (grow's tooltip), a several-line one too. */
+    private static Label statusLabel(Component status, int color, @Nullable Component full) {
+        Label label = RunWidgets.grow(status, color);
+        if (full != null) {
+            label.tooltip(full);
+        }
+        return label;
+    }
+
+    /** {@code text} up to its first line break (as plain text then), or {@code text} itself when it has none. */
+    private static Component firstLine(Component text) {
+        String plain = text.getString();
+        int cut = plain.indexOf('\n');
+        return cut < 0 ? text : Component.literal(plain.substring(0, cut) + " …");
     }
 
     private Component statusLine(Lobby lobby) {
@@ -458,15 +563,16 @@ public final class LobbyView {
 
     private void start() {
         footerError = null;
+        footerSeverity = null;
         Lobby lobby = host.ownLobby().orElse(null);
         if (lobby == null) {
-            footerError = tr("gui.arenas_ld.dungeon_controller.no_own_lobby").getString();
+            footerError = tr("gui.arenas_ld.dungeon_controller.no_own_lobby");
         } else if (!lobby.ownerUuid().equals(self())) {
-            footerError = tr(errorKey("only_owner")).getString();
+            footerError = tr(errorKey("only_owner"));
         } else if (!lobby.allReady()) {
-            footerError = tr(errorKey("all_ready_required")).getString();
+            footerError = tr(errorKey("all_ready_required"));
         } else if (!allOnline(lobby)) {
-            footerError = tr(errorKey("all_online_required")).getString();
+            footerError = tr(errorKey("all_online_required"));
         } else {
             host.start();
             return;
@@ -480,6 +586,7 @@ public final class LobbyView {
 
     private void create() {
         footerError = null;
+        footerSeverity = null;
         host.create();
     }
 
@@ -522,6 +629,8 @@ public final class LobbyView {
         if (own.isEmpty()) {
             Flex col = column();
             col.item(RunWidgets.text(tr("gui.arenas_ld.dungeon_controller.no_own_lobby"), p.inkDim()));
+            col.item(RunWidgets.spacer(4));
+            briefingContent(col);
             body.item(scroll("my_empty", col));
             return;
         }
@@ -597,6 +706,7 @@ public final class LobbyView {
      */
     private void leave() {
         footerError = null;
+        footerSeverity = null;
         host.leave();
         if (hosted) {
             host.close();
@@ -665,6 +775,7 @@ public final class LobbyView {
         if (viewerOwns && !isOwner) {
             Button kick = new Button(16, 16, Component.literal("✕"), () -> {
                 footerError = null;
+                footerSeverity = null;
                 host.kick(member);
             });
             kick.style(RunWidgets.dangerStyle(p));
@@ -678,6 +789,7 @@ public final class LobbyView {
         EmptySlot[] slot = new EmptySlot[1];
         slot[0] = new EmptySlot(p, tr("gui.arenas_ld.lobby.invite_slot"), () -> {
             footerError = null;
+            footerSeverity = null;
             if (slot[0].canvas() != null) {
                 InvitePicker.show(slot[0].canvas(), host); // 4.40.3: a picker like the Eden hub's Friends tab
             }
@@ -760,6 +872,15 @@ public final class LobbyView {
                 Label metLabel = RunWidgets.label(100, met, p.good());
                 metLabel.sizing(Sizing.fill(), Sizing.content());
                 col.item(metLabel);
+            }
+            Component card = tierCard(host.tierSummary(lobby.selectedTier()));
+            if (card != null) {
+                col.item(RunWidgets.text(card, p.inkMid()).maxWidth(settingsWrapWidth()));
+            }
+            // 4.49.0: the viewer's XP level window on this tier ("Your level is 7 above this tier: XP ×0.25").
+            Component xpNote = net.ledok.arenas_ld.client.XpWindowClient.note(host.controllerPos(), lobby.selectedTier());
+            if (xpNote != null) {
+                col.item(RunWidgets.text(xpNote, p.warn()).maxWidth(settingsWrapWidth()));
             }
             col.item(RunWidgets.spacer(2));
         }
@@ -947,8 +1068,9 @@ public final class LobbyView {
             col.item(RunWidgets.segmented(segments.toArray(RunWidgets.Segment[]::new)));
             entries.addAll(host.leaderboard(leaderboardTier));
             entries.sort(Comparator.comparingInt(LeaderboardEntry::timeSeconds));
+            // The tier's translated name: the raw enum name showed English in every language.
             col.item(wrapped(Component.translatable("gui.arenas_ld.dungeon_controller.ui.leaderboard.banner_desc",
-                titleCase(leaderboardTier.name())), p.inkMid()));
+                tierName(leaderboardTier)), p.inkMid()));
         }
         col.item(RunWidgets.section(p, tr("gui.arenas_ld.dungeon_controller.ui.section.top_runs"),
             Component.literal("· " + entries.size()), null));
@@ -956,6 +1078,18 @@ public final class LobbyView {
             col.item(RunWidgets.text(tr("gui.arenas_ld.dungeon_controller.ui.leaderboard.no_runs"), p.inkDim()));
         }
         int accent = byWave ? p.accent() : tierColor(leaderboardTier);
+        // The viewer's own place (4.47.0). Boards keep each player's best only, keyed by name, so this is their best
+        // while it stays in the top list; a best that fell off the board isn't kept anywhere.
+        String selfName = selfName();
+        for (int i = 0; i < entries.size(); i++) {
+            LeaderboardEntry entry = entries.get(i);
+            if (entry.playerName().equals(selfName)) {
+                Component score = byWave ? Component.translatable("gui.arenas_ld.arena.wave_n", entry.timeSeconds())
+                    : Component.literal(clock(entry.timeSeconds()));
+                col.item(RunWidgets.text(Component.translatable("gui.arenas_ld.lobby.leaderboard.your_best", i + 1, score), accent));
+                break;
+            }
+        }
         for (int i = 0; i < entries.size(); i++) {
             LeaderboardEntry entry = entries.get(i);
             boolean top = i == 0;
@@ -963,7 +1097,7 @@ public final class LobbyView {
             row.sizing(Sizing.fill(), Sizing.fixed(20));
             row.backgroundFill(top ? (accent & 0x00FFFFFF) | 0x22000000 : (i % 2 == 0 ? p.row() : p.rowAlt()));
             row.item(fixed(Component.literal(top ? "★1" : "#" + (i + 1)), 30, top ? accent : p.inkMid(), TextNode.Align.LEFT));
-            row.item(RunWidgets.grow(Component.literal(entry.playerName()), p.ink()));
+            row.item(RunWidgets.grow(Component.literal(entry.playerName()), entry.playerName().equals(selfName) ? accent : p.ink()));
             row.item(fixed(Component.literal(RelativeTime.ago(entry.recordedAtEpochMillis())), 44, p.inkDim(), TextNode.Align.RIGHT));
             Component score = byWave ? Component.translatable("gui.arenas_ld.arena.wave_n", entry.timeSeconds())
                 : Component.literal(clock(entry.timeSeconds()));
@@ -1029,6 +1163,7 @@ public final class LobbyView {
         Button accept = RunWidgets.button(lock != null ? tr("gui.arenas_ld.lobby.locked")
             : tr("gui.arenas_ld.dungeon_controller.button.accept"), 56, () -> {
             footerError = null;
+            footerSeverity = null;
             host.acceptInvite(invite.lobbyId());
         });
         accept.enabled(lock == null);
@@ -1038,6 +1173,7 @@ public final class LobbyView {
         row.item(accept);
         row.item(RunWidgets.button(tr("gui.arenas_ld.dungeon_controller.button.decline"), 56, () -> {
             footerError = null;
+            footerSeverity = null;
             host.declineInvite(invite.lobbyId());
         }));
         return row;
@@ -1059,10 +1195,12 @@ public final class LobbyView {
         UUID requester = request.requesterUuid();
         row.item(RunWidgets.button(tr("gui.arenas_ld.dungeon_controller.button.accept"), 56, () -> {
             footerError = null;
+            footerSeverity = null;
             host.acceptRequest(requester);
         }));
         row.item(RunWidgets.button(tr("gui.arenas_ld.dungeon_controller.button.decline"), 56, () -> {
             footerError = null;
+            footerSeverity = null;
             host.declineRequest(requester);
         }));
         return row;
@@ -1078,6 +1216,47 @@ public final class LobbyView {
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
+
+    /**
+     * The difficulty card (4.47.0): what the picked tier means, as one line that wraps ("Mob health ×2.5 · Damage taken
+     * ×2.5 · Time limit 10:00 · Run level 40"). Null for no card. What a win pays is left out on purpose: it joins
+     * the card with the reward rework, which changes how tier rewards are set up.
+     */
+    private static @Nullable Component tierCard(net.ledok.arenas_ld.activity.@Nullable TierSummary summary) {
+        if (summary == null) {
+            return null;
+        }
+        List<Component> parts = new ArrayList<>();
+        if (summary.showsHealth()) {
+            String health = net.ledok.arenas_ld.rewards.RewardMath.number(summary.healthMultiplier());
+            parts.add(summary.hpPerPlayer() > 0
+                ? Component.translatable("gui.arenas_ld.lobby.tier_card.health_per_player", health,
+                    net.ledok.arenas_ld.rewards.RewardMath.number(summary.hpPerPlayer() * 100))
+                : Component.translatable("gui.arenas_ld.lobby.tier_card.health", health));
+        }
+        parts.add(Component.translatable("gui.arenas_ld.lobby.tier_card.damage",
+            net.ledok.arenas_ld.rewards.RewardMath.number(summary.damageMultiplier())));
+        if (summary.timeSeconds() > 0) {
+            parts.add(Component.translatable("gui.arenas_ld.lobby.tier_card.time", clock(summary.timeSeconds())));
+        }
+        if (summary.runLevel() >= 0) {
+            parts.add(Component.translatable("gui.arenas_ld.lobby.tier_card.level", summary.runLevel()));
+        }
+        net.minecraft.network.chat.MutableComponent line = Component.empty();
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) {
+                line.append(" · ");
+            }
+            line.append(parts.get(i));
+        }
+        return line;
+    }
+
+    /** The wrap width for text in the settings column: beside the party column when wide, else the whole body. */
+    private int settingsWrapWidth() {
+        float column = wide ? builtWidth - PARTY_COLUMN_W - 1 : builtWidth;
+        return Math.max(80, (int) column - 30);
+    }
 
     private Label fixed(Component text, float width, int color, TextNode.Align align) {
         Label label = RunWidgets.label(width, text, color);
@@ -1137,8 +1316,9 @@ public final class LobbyView {
         return (s / 60) + ":" + String.format(Locale.ROOT, "%02d", s % 60);
     }
 
-    private static String titleCase(String value) {
-        return value.isEmpty() ? value : value.charAt(0) + value.substring(1).toLowerCase(Locale.ROOT);
+    private static String selfName() {
+        var player = Minecraft.getInstance().player;
+        return player != null ? player.getGameProfile().getName() : "";
     }
 
     private static Component tierName(DifficultyTier tier) {

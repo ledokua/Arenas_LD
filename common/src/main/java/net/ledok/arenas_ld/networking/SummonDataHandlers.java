@@ -21,9 +21,10 @@ public final class SummonDataHandlers {
 
     public static void register() {
         ArenasNetwork.registerServerReceiver(SummonDataPayloads.Set.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
-                if (!permitted(player)) {
+                if (!net.ledok.arenas_ld.dungeon.build.BuilderAccess.canBuild(player)) {
+                    player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
                     return;
                 }
                 String problem = RunSplits.nbtProblem(payload.nbt());
@@ -32,19 +33,13 @@ public final class SummonDataHandlers {
                         .withStyle(ChatFormatting.RED));
                     return;
                 }
-                if (save(player.level().getBlockEntity(payload.pos()), payload.pos(), payload.nbt().trim(), payload.splitStrength())) {
+                // BuilderAccess: never loads the chunk of a client-sent position, and logs the edit (4.48.0).
+                BlockEntity be = net.ledok.arenas_ld.dungeon.build.BuilderAccess.editable(player, payload.pos());
+                if (be != null && save(be, payload.pos(), payload.nbt().trim(), payload.splitStrength())) {
                     player.sendSystemMessage(Component.translatable("message.arenas_ld.summon_data.saved")
                         .withStyle(ChatFormatting.GREEN));
                 }
             }));
-    }
-
-    private static boolean permitted(ServerPlayer player) {
-        if (!player.hasPermissions(2)) {
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission"));
-            return false;
-        }
-        return true;
     }
 
     /** The summon definition of a dungeon mob spawner, dungeon boss spawner or raid boss spawner; null for others. */

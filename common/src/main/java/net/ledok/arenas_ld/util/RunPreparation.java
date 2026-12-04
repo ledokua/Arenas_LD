@@ -214,7 +214,8 @@ public final class RunPreparation {
 
     /**
      * The usual reasons a waiting start can't go ahead: the lobby is gone or already running, its members changed
-     * from {@code party}, one is offline, or (with {@code needReady}) one isn't ready any more. Null: none.
+     * from {@code party}, one is offline, (with {@code needReady}) one isn't ready any more, or one is busy in another
+     * activity. Null: none.
      */
     public static @Nullable Component partyProblem(MinecraftServer server,
                                                    net.ledok.arenas_ld.dungeon.lobby.@Nullable Lobby lobby,
@@ -233,6 +234,25 @@ public final class RunPreparation {
             }
             if (needReady && !lobby.readyMembers().contains(member)) {
                 return Component.translatableWithFallback("message.arenas_ld.run.prepare.unready", "%s isn't ready", name);
+            }
+            // Busy in something else (a duel, the tutorial): the start would pull them out of it mid-way. Our own
+            // run marks the party busy only after the countdown, so this never trips on the run being prepared.
+            if (BusyStateCompat.isBusy(member)) {
+                return Component.translatableWithFallback("message.arenas_ld.run.prepare.busy",
+                    "%s is busy with another activity", name);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The name of the first member of {@code lobby} who is busy in another activity (BusyLib), or null. Start
+     * buttons check it before queueing or holding an instance, so a member in a duel isn't teleported out of it.
+     */
+    public static @Nullable String busyMember(net.ledok.arenas_ld.dungeon.lobby.Lobby lobby) {
+        for (UUID member : lobby.members()) {
+            if (BusyStateCompat.isBusy(member)) {
+                return lobby.memberNames().getOrDefault(member, member.toString());
             }
         }
         return null;

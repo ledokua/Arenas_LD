@@ -36,15 +36,17 @@ public final class DevRunDetails {
         var stateA = end ? RunDetailsPayload.State.WON : RunDetailsPayload.State.ALIVE;
         List<RunDetailsPayload.Row> rows = List.of(
             new RunDetailsPayload.Row(mc.player.getScoreboardName(), stateA, 0, -1, end ? -1 : 31, end ? -1 : 40,
-                12_400, 3_100, 820, 420, 37, Component.empty(), self, "wizards:arcane_spell_book", 42, 120, rewards, ItemStack.EMPTY),
+                12_400, 3_100, 820, 420, 37, Component.empty(), self, "wizards:arcane_spell_book", 42, 120, rewards, ItemStack.EMPTY,
+                end ? List.of("2x minecraft:diamond", "1x minecraft:netherite_sword", "16x minecraft:gold_ingot",
+                    "1x minecraft:diamond", "3x not_a_mod:missing_item") : List.of()),
             new RunDetailsPayload.Row("Tend1tnuy", end ? RunDetailsPayload.State.WON : RunDetailsPayload.State.ALIVE, 1, -1,
                 end ? -1 : 6, end ? -1 : 36, 9_800, 5_600, 1_900, 0, 21, Component.empty(),
                 UUID.fromString("00000000-0000-0000-0000-000000000002"), "skills:warrior", 38, 0,
-                end ? List.of(Component.literal("3 loot rolls · 600 currency · 1,000 XP")) : List.of(), ItemStack.EMPTY),
+                end ? List.of(Component.literal("3 loot rolls · 600 currency · 1,000 XP")) : List.of(), ItemStack.EMPTY, List.of()),
             new RunDetailsPayload.Row("LunarApostle", end ? RunDetailsPayload.State.FORFEITED : RunDetailsPayload.State.DOWNED,
                 2, end ? -1 : 7, -1, -1, 1_200, 900, 150, 6_300, 3, Component.empty(),
                 UUID.fromString("00000000-0000-0000-0000-000000000003"), "paladins:holy_book", 40, 5_100, List.of(),
-                new ItemStack(net.minecraft.world.item.Items.ENCHANTED_BOOK)));
+                new ItemStack(net.minecraft.world.item.Items.ENCHANTED_BOOK), List.of()));
         RunDetailsScreen.onPayload(new RunDetailsPayload(Component.literal("Wither"), Component.literal("Hard"), true,
             List.of(Component.literal("Prime"), Component.literal("Glass cannon")),
             Component.literal("Room 3 · Kill the boss"), end ? 0 : 9_240, 12_000, 378, end ? RunHudPayload.NO_BOSS_HP : 63,

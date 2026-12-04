@@ -26,7 +26,10 @@ public class EquipmentMenuProvider implements ExtendedMenuProvider<EquipmentScre
 
     @Override
     public EquipmentScreenData getScreenOpeningData(ServerPlayer player) {
-        return new EquipmentScreenData(blockEntity.getBlockPos());
+        // Send the server's templates so the client never reads its own (possibly missing) block entity.
+        var equipment = ((net.ledok.arenas_ld.util.EquipmentProvider) blockEntity).getEquipment();
+        return new EquipmentScreenData(blockEntity.getBlockPos(), new net.ledok.arenas_ld.util.EquipmentData(
+            equipment.items, equipment.chances, equipment.dropChance));
     }
 
     @Override

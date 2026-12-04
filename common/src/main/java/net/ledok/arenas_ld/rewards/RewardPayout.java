@@ -54,6 +54,36 @@ public record RewardPayout(double baseRolls, double expectedRolls, int rolls, lo
             baseCurrency, currency, baseXp, xp, List.copyOf(effective), lootConverted, currencyConverted);
     }
 
+    /**
+     * This payout with its XP at most {@code cap} (4.49.0; raid XP pacing). The cut shows as a "Raid XP cap" XP modifier;
+     * loot and currency stay the same.
+     */
+    public RewardPayout withXpCap(int cap) {
+        if (xp <= cap) {
+            return this;
+        }
+        return withXpShare(xp <= 0 ? 0 : (double) cap / xp, "raid_xp_cap", "message.arenas_ld.reward.source.raid_xp_cap",
+            Math.max(0, cap));
+    }
+
+    /**
+     * This payout with its XP × {@code share} (4.49.0; the XP level window). The cut shows as an XP modifier named
+     * {@code name}; loot and currency stay the same. A share of 1 or more changes nothing.
+     */
+    public RewardPayout withXpShare(double share, String source, String name) {
+        if (share >= 1.0 || xp <= 0) {
+            return this;
+        }
+        return withXpShare(share, source, name, (int) Math.floor(xp * Math.max(0, share)));
+    }
+
+    private RewardPayout withXpShare(double share, String source, String name, int newXp) {
+        List<RewardModifier> all = new ArrayList<>(modifiers);
+        all.add(RewardModifier.more(Stat.XP, Math.max(0, share), source, name));
+        return new RewardPayout(baseRolls, expectedRolls, rolls, baseCurrency, currency, baseXp, newXp, List.copyOf(all),
+            lootConverted, currencyConverted);
+    }
+
     private static String convertName(List<RewardModifier> modifiers, Stat stat) {
         for (RewardModifier modifier : modifiers) {
             if (modifier.stat() == stat && modifier.kind() == RewardModifier.Kind.CONVERT) {

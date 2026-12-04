@@ -38,6 +38,7 @@ public class DungeonControllerScreenHandler extends net.ledok.arenas_ld.activity
     private net.minecraft.network.chat.Component runModifiers = net.minecraft.network.chat.Component.empty();
     private net.ledok.arenas_ld.util.RunSettings runSettings = net.ledok.arenas_ld.util.RunSettings.DEFAULT;
     private java.util.List<net.ledok.arenas_ld.rewards.RunModifierOption> modifierOptions = java.util.List.of();
+    private double hpScalePerPlayer;
 
     public DungeonControllerScreenHandler(int syncId, Inventory inventory, DungeonControllerData data) {
         this(syncId, inventory, data.blockPos(), data.visibleLobbies(), data.ownLobby(), data.myInvites(), data.myJoinRequests(), data.maxPartySize(), data.tiers(), data.serverGameTick(), data.busyPlayers(), data.topLeaderboards(), data.queuePosition(), data.estimatedWaitSeconds(), data.lockedTiers());
@@ -45,6 +46,7 @@ public class DungeonControllerScreenHandler extends net.ledok.arenas_ld.activity
         this.runModifiers = data.runModifiers();
         this.runSettings = data.runSettings();
         this.modifierOptions = java.util.List.copyOf(data.modifierOptions());
+        this.hpScalePerPlayer = data.hpScalePerPlayer();
     }
 
     public DungeonControllerScreenHandler(int syncId, Inventory inventory, DungeonControllerBlockEntity blockEntity) {
@@ -154,6 +156,11 @@ public class DungeonControllerScreenHandler extends net.ledok.arenas_ld.activity
         return modifierOptions;
     }
 
+    /** The General tab's mob HP per extra player (0 = off). */
+    public double getHpScalePerPlayer() {
+        return hpScalePerPlayer;
+    }
+
     public void applyData(DungeonControllerData data) {
         this.visibleLobbies = List.copyOf(data.visibleLobbies());
         this.ownLobby = data.ownLobby();
@@ -171,6 +178,7 @@ public class DungeonControllerScreenHandler extends net.ledok.arenas_ld.activity
         this.runModifiers = data.runModifiers();
         this.runSettings = data.runSettings();
         this.modifierOptions = java.util.List.copyOf(data.modifierOptions());
+        this.hpScalePerPlayer = data.hpScalePerPlayer();
     }
 
     @Override

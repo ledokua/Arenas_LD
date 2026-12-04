@@ -59,7 +59,7 @@ public final class RaidPacketHandlers {
 
         // ── Create Lobby ──────────────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidCreateLobbyPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (isPlayerBusy(player)) {
                     player.sendSystemMessage(Component.translatable("message.arenas_ld.already_in_party").withStyle(ChatFormatting.RED));
@@ -74,7 +74,7 @@ public final class RaidPacketHandlers {
 
         // ── Leave Lobby ───────────────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidLeaveLobbyPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 RaidControllerBlockEntity controller = findController(player, payload.blockPos());
                 if (controller == null) return;
@@ -85,7 +85,7 @@ public final class RaidPacketHandlers {
 
         // ── Start Raid ────────────────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidStartRunPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (isPlayerBusy(player)) {
                     player.sendSystemMessage(Component.translatable("message.arenas_ld.already_in_party").withStyle(ChatFormatting.RED));
@@ -100,7 +100,7 @@ public final class RaidPacketHandlers {
 
         // ── Invite Player ─────────────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidInvitePlayerPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 RaidControllerBlockEntity controller = findController(player, payload.blockPos());
                 if (controller == null) return;
@@ -118,7 +118,7 @@ public final class RaidPacketHandlers {
 
         // ── Accept Invite ─────────────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidAcceptInvitePayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (isPlayerBusy(player)) {
                     player.sendSystemMessage(Component.translatable("message.arenas_ld.already_in_party").withStyle(ChatFormatting.RED));
@@ -134,7 +134,7 @@ public final class RaidPacketHandlers {
 
         // ── Decline Invite ────────────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidDeclineInvitePayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 RaidControllerBlockEntity controller = findControllerByLobbyId(player.server, payload.lobbyId());
                 if (controller == null) return;
@@ -145,7 +145,7 @@ public final class RaidPacketHandlers {
 
         // ── Kick Player ───────────────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidKickFromLobbyPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 RaidControllerBlockEntity controller = findController(player, payload.blockPos());
                 if (controller == null) return;
@@ -156,7 +156,7 @@ public final class RaidPacketHandlers {
 
         // ── Set Tier ──────────────────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidSetLobbyTierPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 RaidControllerBlockEntity controller = findController(player, payload.blockPos());
                 if (controller == null) return;
@@ -167,7 +167,7 @@ public final class RaidPacketHandlers {
 
         // ── Set Hardcore ──────────────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidSetLobbyHardcorePayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 RaidControllerBlockEntity controller = findController(player, payload.blockPos());
                 if (controller == null) return;
@@ -178,7 +178,7 @@ public final class RaidPacketHandlers {
 
         // ── Set Visibility ────────────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidSetLobbyVisibilityPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 RaidControllerBlockEntity controller = findController(player, payload.blockPos());
                 if (controller == null) return;
@@ -189,7 +189,7 @@ public final class RaidPacketHandlers {
 
         // ── Toggle Ready ──────────────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidToggleReadyPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 RaidControllerBlockEntity controller = findController(player, payload.blockPos());
                 if (controller == null) return;
@@ -199,7 +199,7 @@ public final class RaidPacketHandlers {
 
         // ── Join Lobby (PUBLIC) ───────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidJoinLobbyPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (isPlayerBusy(player)) {
                     player.sendSystemMessage(Component.translatable("message.arenas_ld.already_in_party").withStyle(ChatFormatting.RED));
@@ -214,7 +214,7 @@ public final class RaidPacketHandlers {
 
         // ── Request Join (FRIENDS) ────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidRequestJoinPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (isPlayerBusy(player)) {
                     player.sendSystemMessage(Component.translatable("message.arenas_ld.already_in_party").withStyle(ChatFormatting.RED));
@@ -229,7 +229,7 @@ public final class RaidPacketHandlers {
 
         // ── Accept Join Request ───────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidAcceptJoinRequestPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 RaidControllerBlockEntity controller = findController(player, payload.blockPos());
                 if (controller == null) return;
@@ -240,7 +240,7 @@ public final class RaidPacketHandlers {
 
         // ── Decline Join Request ──────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidDeclineJoinRequestPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 RaidControllerBlockEntity controller = findController(player, payload.blockPos());
                 if (controller == null) return;
@@ -251,11 +251,13 @@ public final class RaidPacketHandlers {
 
         // ── Admin: Set Respawn Time ───────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidSetRespawnTimeTicksPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) return;
                 RaidControllerBlockEntity controller = findAdminController(player, payload.controllerPos());
                 if (controller == null) return;
+                // The raid setter clamps negatives to 0: answer like the dungeon's refusal instead of saying nothing.
+                if (payload.ticks() < 0) net.ledok.arenas_ld.activity.AdminScreens.invalidValue(player);
                 controller.setRespawnTimeTicks(payload.ticks());
                 broadcastRaidControllerSnapshot(player, controller);
             })
@@ -263,11 +265,13 @@ public final class RaidPacketHandlers {
 
         // ── Admin: Set Max Party Size ─────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidSetMaxPartySizePayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) return;
                 RaidControllerBlockEntity controller = findAdminController(player, payload.controllerPos());
                 if (controller == null) return;
+                // Clamped to 1-20 by the setter; a value outside that is reported, as the dungeon screen does.
+                if (payload.size() < 1 || payload.size() > 20) net.ledok.arenas_ld.activity.AdminScreens.invalidValue(player);
                 controller.setMaxPartySize(payload.size());
                 broadcastRaidControllerSnapshot(player, controller);
             })
@@ -275,7 +279,7 @@ public final class RaidPacketHandlers {
 
         // ── Admin: Remove Instance ────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidRemoveInstancePayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) return;
                 RaidControllerBlockEntity controller = findAdminController(player, payload.controllerPos());
@@ -289,7 +293,7 @@ public final class RaidPacketHandlers {
 
         // ── Admin: Move Instance ──────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidMoveInstancePayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) return;
                 RaidControllerBlockEntity controller = findAdminController(player, payload.controllerPos());
@@ -303,43 +307,43 @@ public final class RaidPacketHandlers {
 
         // ── Admin: Set Cooldown ───────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidSetCooldownTicksPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) return;
                 RaidControllerBlockEntity controller = findAdminController(player, payload.controllerPos());
                 if (controller == null) return;
-                controller.setCooldownTicks(payload.cooldownTicks());
+                if (!controller.setCooldownTicks(payload.cooldownTicks())) net.ledok.arenas_ld.activity.AdminScreens.invalidValue(player);
                 broadcastRaidControllerSnapshot(player, controller);
             })
         );
 
         // ── Admin: Set Close Timer ────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidSetCloseTimerSecondsPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) return;
                 RaidControllerBlockEntity controller = findAdminController(player, payload.controllerPos());
                 if (controller == null) return;
-                controller.setCloseTimerSeconds(payload.closeTimerSeconds());
+                if (!controller.setCloseTimerSeconds(payload.closeTimerSeconds())) net.ledok.arenas_ld.activity.AdminScreens.invalidValue(player);
                 broadcastRaidControllerSnapshot(player, controller);
             })
         );
 
         // ── Admin: Set Invite Expiry ──────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidSetInviteExpiryTicksPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) return;
                 RaidControllerBlockEntity controller = findAdminController(player, payload.controllerPos());
                 if (controller == null) return;
-                controller.setInviteExpiryTicks(payload.inviteExpiryTicks());
+                if (!controller.setInviteExpiryTicks(payload.inviteExpiryTicks())) net.ledok.arenas_ld.activity.AdminScreens.invalidValue(player);
                 broadcastRaidControllerSnapshot(player, controller);
             })
         );
 
         // ── Admin: Set Tier Config ────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidSetTierConfigPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) return;
                 RaidControllerBlockEntity controller = findAdminController(player, payload.controllerPos());
@@ -353,12 +357,12 @@ public final class RaidPacketHandlers {
 
         // ── Admin: Set Death Time Penalty ─────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidSetDeathTimePenaltyPayload.TYPE, (payload, context) ->
-            context.server().execute(() -> {
+            context.execute(() -> {
                 ServerPlayer player = context.player();
                 if (!player.hasPermissions(2)) return;
                 RaidControllerBlockEntity controller = findAdminController(player, payload.controllerPos());
                 if (controller == null) return;
-                controller.setDeathTimePenaltyTicks(payload.ticks());
+                if (!controller.setDeathTimePenaltyTicks(payload.ticks())) net.ledok.arenas_ld.activity.AdminScreens.invalidValue(player);
                 broadcastRaidControllerSnapshot(player, controller);
             })
         );
@@ -559,6 +563,10 @@ public final class RaidPacketHandlers {
             }
             if (lobby.visibility() == net.ledok.arenas_ld.dungeon.lobby.LobbyVisibility.PRIVATE) {
                 continue;
+            }
+            if (lobby.visibility() == net.ledok.arenas_ld.dungeon.lobby.LobbyVisibility.FRIENDS
+                    && !net.ledok.arenas_ld.util.InviteCandidates.friendsLobbyAdmits(player, lobby, controller.pendingInvites())) {
+                continue; // friends-only: not this player's friend
             }
             // Determine legacy status
             String lStatus;

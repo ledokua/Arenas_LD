@@ -1,10 +1,7 @@
 package net.ledok.arenas_ld.arena.run;
 
-import net.ledok.arenas_ld.arena.blockentity.ArenaControllerBlockEntity;
-import net.ledok.arenas_ld.dungeon.run.RunParticipant;
+import net.ledok.arenas_ld.util.RunIndex;
 import net.ledok.arenas_ld.util.ServerTaskScheduler;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.util.UUID;
@@ -13,8 +10,8 @@ import net.ledok.arenas_ld.platform.ArenasEvents;
 /**
  * Routes player logout/login events into the arena run lifecycle, which owns the disconnect
  * grace, downed handling, and return-point restore logic. Mirrors
- * {@link net.ledok.arenas_ld.dungeon.run.DungeonConnectionListener}; the run lookup scans the
- * registered arena controllers the same way {@code LivingEntityMixin} does for arena deaths.
+ * {@link net.ledok.arenas_ld.dungeon.run.DungeonConnectionListener}; the run is found through
+ * {@link RunIndex}, as for arena deaths.
  */
 public final class ArenaConnectionListener {
     private ArenaConnectionListener() {
@@ -22,9 +19,9 @@ public final class ArenaConnectionListener {
 
     public static void register() {
         ArenasEvents.PLAYER_DISCONNECT.add((disconnecting, server) -> {
-            RunRef ref = findRun(server, disconnecting.getUUID(), false);
+            RunIndex.ArenaRef ref = RunIndex.arena(server, disconnecting.getUUID(), false);
             if (ref != null) {
-                ArenaRunLifecycle.handlePlayerDisconnect(ref.world(), ref.controller(), ref.run(), disconnecting);
+                ArenaRunLifecycle.handlePlayerDisconnect(ref.runLevel(), ref.controller(), ref.run(), disconnecting);
             }
         });
 
@@ -37,30 +34,11 @@ public final class ArenaConnectionListener {
             ServerTaskScheduler.nextTick(s -> {
                 ServerPlayer player = s.getPlayerList().getPlayer(uuid);
                 if (player == null) return;
-                RunRef ref = findRun(s, uuid, true);
+                RunIndex.ArenaRef ref = RunIndex.arena(s, uuid, true);
                 if (ref != null) {
-                    ArenaRunLifecycle.handlePlayerReconnect(ref.world(), ref.controller(), ref.run(), player);
+                    ArenaRunLifecycle.handlePlayerReconnect(ref.runLevel(), ref.controller(), ref.run(), player);
                 }
             });
         });
-    }
-
-    private record RunRef(ServerLevel world, ArenaControllerBlockEntity controller, ArenaRun run) {
-    }
-
-    private static RunRef findRun(MinecraftServer server, UUID uuid, boolean includeRemoved) {
-        for (ArenaControllerBlockEntity.ControllerKey key : ArenaControllerBlockEntity.getControllers()) {
-            ServerLevel controllerLevel = server.getLevel(key.dimension());
-            if (controllerLevel == null) continue;
-            if (!(controllerLevel.getBlockEntity(key.pos()) instanceof ArenaControllerBlockEntity controller)) continue;
-            for (ArenaRun run : controller.getActiveRuns().values()) {
-                RunParticipant p = run.participants().get(uuid);
-                if (p == null) continue;
-                if (!includeRemoved && p.status() == RunParticipant.ParticipantStatus.REMOVED) continue;
-                ServerLevel runLevel = server.getLevel(run.spawnerDimension());
-                return new RunRef(runLevel != null ? runLevel : controllerLevel, controller, run);
-            }
-        }
-        return null;
     }
 }

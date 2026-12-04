@@ -36,6 +36,8 @@ public final class RunTimerHud {
     private static final float BAR_X = 8;
     private static final float BOSS_Y = TOP_H + 3;
     private static final float BAR_H = 6;
+    /** Room under the panel for the "−0:30" timer-jump flash (4.47.0); empty canvas space otherwise. */
+    private static final float FLASH_H = 12;
     private static final int BG = 0xC40E1218;
     private static final int INK = 0xFFE8EEF5;
     private static final int DIM = 0xFFB4C0CE;
@@ -56,11 +58,30 @@ public final class RunTimerHud {
     private static ShapeNode bossTrack;
     private static ShapeNode bossFill;
     private static TextNode bossText;
+    private static TextNode flashText;
+    /** The border color the last payload set (accent / CLOSE red), before any low-time tint. */
+    private static int baseBorder;
+    private static float panelH = TOP_H;
+    // Last values written to the nodes (4.47.0). VectorLib's setters do not skip equal values: text() drops the
+    // layout cache and path() the flattened contours, and stroke() allocates, so the per-frame driver only writes
+    // what changed. -1 / null mean "write on the next frame".
+    private static int shownSeconds = -1;
+    private static int shownBorder;
+    private static @Nullable String shownFlash;
+    /** True once the slide-in finished and its final transform is set, so frames stop rewriting it. */
+    private static boolean settled;
 
     private RunTimerHud() {
     }
 
     public static void onPayload(RunHudPayload payload) {
+        // Measured once here for both looks, so a jump flash is computed once whichever look shows it.
+        Minecraft client = Minecraft.getInstance();
+        if (client.level != null) {
+            RunTimerAlerts.onPayload(payload, client.level.getGameTime());
+        } else {
+            RunTimerAlerts.clear();
+        }
         // The client setting picks the look; switching hides the other one.
         if (net.ledok.arenas_ld.client.ArenasClientConfig.get().classicRunHud()) {
             hide();
@@ -78,6 +99,9 @@ public final class RunTimerHud {
         receivedAtTick = mc.level.getGameTime();
         if (wasHidden) {
             shownAtTick = receivedAtTick;
+            settled = false;
+            shownSeconds = -1;
+            shownFlash = null;
             ensureCanvas();
             handle = CanvasOverlay.show(canvas, Placement.Screen.top(4));
         }
@@ -87,6 +111,7 @@ public final class RunTimerHud {
     public static void clear() {
         hide();
         ClassicRunTimerHud.clear();
+        RunTimerAlerts.clear();
     }
 
     /** True while the run timer bar is on screen — vanilla boss bars are suppressed then. */
@@ -119,18 +144,47 @@ public final class RunTimerHud {
 
         float remainingF = Math.max(0, data.remainingTicks() - (sinceUpdate + partialTick));
         int secondsLeft = Math.max(0, (int) Math.ceil(remainingF / 20.0f));
-        timeText.text(String.format("%02d:%02d", secondsLeft / 60, secondsLeft % 60));
-
-        if (data.bossHpPercent() >= 0) {
-            float hpFrac = data.bossHpPercent() / 100.0f;
-            bossFill.path(net.ledok.vectorlib.client.canvas.Path2D.create().roundRect(
-                BAR_X, BOSS_Y, Math.max(2, barW() * hpFrac), BAR_H, 2));
+        if (secondsLeft != shownSeconds) {
+            shownSeconds = secondsLeft;
+            timeText.text(clock(secondsLeft));
         }
 
-        // Slide + settle on first show.
-        float t = Mth.clamp((now - shownAtTick + partialTick) / SLIDE_TICKS, 0, 1);
-        float ease = 1 - (1 - t) * (1 - t);
-        canvas.transform.pivot(width / 2, 0).translate(0, -(1 - ease) * (CANVAS_H * 0.6f));
+        // Low-time tint + pulse, the optional tick, and the jump flash under the panel.
+        RunTimerAlerts.Level level = RunTimerAlerts.level(data, remainingF);
+        timeText.color(RunTimerAlerts.timerColor(INK, level, now, partialTick));
+        int border = RunTimerAlerts.borderColor(baseBorder, level);
+        if (border != shownBorder) {
+            shownBorder = border;
+            panel.stroke(border, 1);
+        }
+        RunTimerAlerts.tickSound(level, secondsLeft);
+        float flash = RunTimerAlerts.flashProgress(now, partialTick);
+        flashText.visible(flash >= 0);
+        if (flash >= 0) {
+            String flashLabel = RunTimerAlerts.flashText();
+            if (!flashLabel.equals(shownFlash)) {
+                shownFlash = flashLabel;
+                flashText.text(flashLabel);
+            }
+            flashText.color(RunTimerAlerts.flashColor());
+            flashText.opacity(RunTimerAlerts.flashOpacity(flash));
+            flashText.at(BAR_X, panelH + 2);
+        }
+
+        // Slide + settle on first show; once settled the last write (offset 0) stays put.
+        if (!settled) {
+            float t = Mth.clamp((now - shownAtTick + partialTick) / SLIDE_TICKS, 0, 1);
+            float ease = 1 - (1 - t) * (1 - t);
+            canvas.transform.pivot(width / 2, 0).translate(0, -(1 - ease) * (CANVAS_H * 0.6f));
+            settled = t >= 1;
+        }
+    }
+
+    /** "mm:ss" without String.format; only built when the shown second changes. */
+    private static String clock(int seconds) {
+        int m = seconds / 60;
+        int s = seconds % 60;
+        return (m < 10 ? "0" : "") + m + (s < 10 ? ":0" : ":") + s;
     }
 
     private static float barW() {
@@ -149,7 +203,7 @@ public final class RunTimerHud {
         if (canvas != null) {
             return;
         }
-        canvas = VectorCanvas.create(CANVAS_W, CANVAS_H);
+        canvas = VectorCanvas.create(CANVAS_W, CANVAS_H + FLASH_H);
         canvas.theme(ArenasUi.THEME);
 
         panel = canvas.add(Shapes.roundRect(0, 0, CANVAS_W, TOP_H, 3).fill(BG));
@@ -167,6 +221,8 @@ public final class RunTimerHud {
         bossTrack = canvas.add(Shapes.roundRect(BAR_X, BOSS_Y, barW(), BAR_H, 2).fill(HP_TRACK));
         bossFill = canvas.add(Shapes.roundRect(BAR_X, BOSS_Y, 2, BAR_H, 2).fill(HP));
         bossText = canvas.add(TextNode.of("").color(INK).shadow(true).align(TextNode.Align.RIGHT));
+        flashText = canvas.add(TextNode.of("").color(INK).shadow(true));
+        flashText.visible(false);
     }
 
     /** Applies the parts that only change when a payload arrives (label, colors, rows). */
@@ -184,9 +240,12 @@ public final class RunTimerHud {
         float labelW = hasLabel ? Minecraft.getInstance().font.width(payload.label()) : 0;
         // Wide enough for the whole objective ("Returning home — /exit to leave now"), within the window.
         width = Math.max(CANVAS_W, Math.min(Math.min(MAX_W, guiW - 16), LABEL_X + labelW + 10 + hardcoreW + 8));
-        canvas.size(width, CANVAS_H);
+        canvas.size(width, CANVAS_H + FLASH_H);
+        panelH = height;
         panel.path(net.ledok.vectorlib.client.canvas.Path2D.create().roundRect(0, 0, width, height, 3));
-        panel.stroke(close ? 0xFFFF7A6A : accent, 1);
+        baseBorder = close ? 0xFFFF7A6A : accent;
+        panel.stroke(baseBorder, 1);
+        shownBorder = baseBorder;
         hardcoreTag.at(width - 8, 8);
         bossTrack.path(net.ledok.vectorlib.client.canvas.Path2D.create().roundRect(BAR_X, BOSS_Y, barW(), BAR_H, 2));
 
@@ -200,6 +259,9 @@ public final class RunTimerHud {
         bossFill.visible(hasBoss);
         bossText.visible(hasBoss);
         if (hasBoss) {
+            // The boss HP only changes with a payload (~1/s), so the fill is rebuilt here, not every frame.
+            bossFill.path(net.ledok.vectorlib.client.canvas.Path2D.create().roundRect(
+                BAR_X, BOSS_Y, Math.max(2, barW() * (payload.bossHpPercent() / 100.0f)), BAR_H, 2));
             bossText.text(Component.literal(payload.bossHpPercent() + "%").withStyle(net.minecraft.ChatFormatting.BOLD));
             bossText.at(width - 8, BOSS_Y - 1);
         }

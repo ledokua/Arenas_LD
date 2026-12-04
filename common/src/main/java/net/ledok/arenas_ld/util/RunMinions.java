@@ -5,6 +5,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.OwnableEntity;
@@ -12,6 +13,8 @@ import net.minecraft.world.entity.TraceableEntity;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.scores.PlayerTeam;
 import org.jetbrains.annotations.Nullable;
@@ -129,8 +132,18 @@ public final class RunMinions {
         return entity != null && entity.getTags().contains(EntityEquipmentHelper.RUN_MOB_TAG);
     }
 
-    /** The run mob an entity acts for: itself, or the run mob that shot it or owns it. */
+    /**
+     * The run mob an entity acts for: itself, or the run mob that shot it or owns it.
+     *
+     * <p>This runs for every entity tick on the server, so the common entities that can never act
+     * for a run mob are turned away by type first, before any tag or owner lookup: players (never
+     * marked), dropped items (an {@link ItemEntity} is a {@link TraceableEntity}, and a thrower
+     * who is offline costs an entity lookup on every tick) and experience orbs.
+     */
     private static @Nullable LivingEntity actingFor(Entity entity) {
+        if (entity instanceof Player || entity instanceof ItemEntity || entity instanceof ExperienceOrb) {
+            return null;
+        }
         if (entity instanceof LivingEntity living && isRunMob(living)) {
             return living;
         }
@@ -356,7 +369,8 @@ public final class RunMinions {
      * @return true when the minion was removed (skip its tick)
      */
     public static boolean vanishIfOrphaned(ServerLevel level, Entity entity) {
-        if (entity.tickCount % CHECK_INTERVAL != 0 || !isMinion(entity)) {
+        // Only mobs are ever adopted as minions, so everything else skips the tag lookup
+        if (entity.tickCount % CHECK_INTERVAL != 0 || !(entity instanceof Mob) || !isMinion(entity)) {
             return false;
         }
         UUID root = summonerOf(entity);

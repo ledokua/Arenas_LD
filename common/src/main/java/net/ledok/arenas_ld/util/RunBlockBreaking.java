@@ -1,20 +1,12 @@
 package net.ledok.arenas_ld.util;
 
 import net.ledok.arenas_ld.ArenasLdMod;
-import net.ledok.arenas_ld.arena.blockentity.ArenaControllerBlockEntity;
 import net.ledok.arenas_ld.arena.blockentity.ArenaSpawnerBlockEntity;
-import net.ledok.arenas_ld.dungeon.run.RunParticipant;
-import net.ledok.arenas_ld.activity.InstanceKey;
+import net.ledok.arenas_ld.arena.run.ArenaRun;
 import net.ledok.arenas_ld.config.ArenasLdConfig;
-import net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity;
-import net.ledok.arenas_ld.dungeon.run.DungeonRun;
 import net.ledok.arenas_ld.packet.RunBreakableBlocksPayload;
 import net.ledok.arenas_ld.platform.ArenasEvents;
 import net.ledok.arenas_ld.platform.ArenasNetwork;
-import net.ledok.arenas_ld.raid.blockentity.RaidBossSpawnerBlockEntity;
-import net.ledok.arenas_ld.raid.blockentity.RaidControllerBlockEntity;
-import net.ledok.arenas_ld.raid.run.RaidRun;
-import net.ledok.arenas_ld.raid.run.RaidRunLifecycle;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -158,37 +150,26 @@ public final class RunBlockBreaking {
         return id != null && BuiltInRegistries.BLOCK.containsKey(id);
     }
 
-    /** The block entries the player's dungeon or raid run allows; null if they aren't in one. */
+    /** The block entries the player's run allows; null if they aren't in one (or in a survival-mode arena). */
     public static @Nullable List<String> entriesFor(ServerPlayer player) {
         MinecraftServer server = player.server;
-        DungeonRun dungeonRun = ArenasLdMod.DUNGEON_MANAGER.getRunForPlayer(player.getUUID());
-        if (dungeonRun != null) {
-            DungeonControllerBlockEntity controller = ArenasLdMod.DUNGEON_MANAGER.findControllerForRun(server, dungeonRun);
-            return entries(dungeonRun.resolvedTierConfig().allowBlockBreaking(), controller);
-        }
-        RaidBossSpawnerBlockEntity spawner = ArenasLdMod.RAID_BOSS_MANAGER.getSpawnerForPlayer(player);
-        if (spawner != null && spawner.getLevel() instanceof ServerLevel spawnerLevel) {
-            InstanceKey key = new InstanceKey(spawnerLevel.dimension(), spawner.getBlockPos());
-            RaidControllerBlockEntity controller = RaidRunLifecycle.findOwningController(server, key);
-            RaidRun raidRun = controller == null ? null : controller.getActiveRuns().get(key);
-            return raidRun == null ? List.of() : entries(raidRun.resolvedTierConfig().allowBlockBreaking(), controller);
-        }
-        if (!RunLeftovers.isInRun(player.getUUID())) return null;
-        for (var key : ArenaControllerBlockEntity.getControllers()) {
-            ServerLevel level = server.getLevel(key.dimension());
-            if (level == null || !level.isLoaded(key.pos())
-                || !(level.getBlockEntity(key.pos()) instanceof ArenaControllerBlockEntity controller)) continue;
-            for (var run : controller.getActiveRuns().values()) {
-                var member = run.participants().get(player.getUUID());
-                if (member == null || member.status() == RunParticipant.ParticipantStatus.REMOVED || run.survivalMode()) continue;
-                ServerLevel arena = server.getLevel(run.spawnerDimension());
-                boolean allowed = arena == player.level() && arena.isLoaded(run.spawnerPos())
-                    && arena.getBlockEntity(run.spawnerPos()) instanceof ArenaSpawnerBlockEntity arenaSpawner
+        return switch (RunIndex.active(server, player.getUUID())) {
+            case RunIndex.DungeonRef dungeon -> entries(dungeon.run().resolvedTierConfig().allowBlockBreaking(),
+                ArenasLdMod.DUNGEON_MANAGER.findControllerForRun(server, dungeon.run()));
+            case RunIndex.RaidRef raid -> entries(raid.run().resolvedTierConfig().allowBlockBreaking(), raid.controller());
+            case RunIndex.ArenaRef arena -> {
+                ArenaRun run = arena.run();
+                if (run.survivalMode()) {
+                    yield null; // vanilla rules: a survival arena doesn't restrict breaking
+                }
+                ServerLevel arenaLevel = server.getLevel(run.spawnerDimension());
+                boolean allowed = arenaLevel == player.level() && arenaLevel.isLoaded(run.spawnerPos())
+                    && arenaLevel.getBlockEntity(run.spawnerPos()) instanceof ArenaSpawnerBlockEntity arenaSpawner
                     && arenaSpawner.allowsBlockBreaking();
-                return entries(allowed, controller);
+                yield entries(allowed, arena.controller());
             }
-        }
-        return null;
+            case null -> null;
+        };
     }
 
     private static List<String> entries(boolean allowed, @Nullable BreakableBlocks.Holder controller) {

@@ -96,6 +96,16 @@ public class RaidControllerScreen extends LobbyScreen<RaidControllerScreenHandle
     @Override public boolean tierEnabled(DifficultyTier tier) { return menu.getEnabledTiers().contains(tier); }
     @Override public @Nullable Component tierLock(DifficultyTier tier) { return menu.getLockedTiers().get(tier); }
     @Override public @Nullable Component tierMet(DifficultyTier tier) { return menu.getMetRequirements().get(tier); }
+
+    /** The raid snapshot carries a summary per tier (not the full tier config: it holds reward commands). */
+    @Override
+    public net.ledok.arenas_ld.activity.@Nullable TierSummary tierSummary(DifficultyTier tier) {
+        var summary = menu.getTierSummaries().get(tier);
+        if (summary == null) {
+            return null;
+        }
+        return menu.getRunSettings().showTierHealth() ? summary : summary.withoutHealth();
+    }
     @Override public List<RunModifierOption> modifierOptions() { return menu.getModifierOptions(); }
     @Override public Component runModifiersLine() { return menu.getRunModifiers(); }
 

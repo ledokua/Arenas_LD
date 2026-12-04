@@ -39,6 +39,7 @@ public class RaidControllerScreenHandler extends net.ledok.arenas_ld.activity.Lo
     private net.minecraft.network.chat.Component runModifiers = net.minecraft.network.chat.Component.empty();
     private net.ledok.arenas_ld.util.RunSettings runSettings = net.ledok.arenas_ld.util.RunSettings.DEFAULT;
     private java.util.List<net.ledok.arenas_ld.rewards.RunModifierOption> modifierOptions = java.util.List.of();
+    private Map<DifficultyTier, net.ledok.arenas_ld.activity.TierSummary> tierSummaries = Map.of();
 
     /** Client-side constructor — called when opening screen from packet data. */
     public RaidControllerScreenHandler(int syncId, Inventory playerInventory, RaidControllerData data) {
@@ -151,6 +152,11 @@ public class RaidControllerScreenHandler extends net.ledok.arenas_ld.activity.Lo
         return modifierOptions;
     }
 
+    /** What each tier means, for the lobby's difficulty card. */
+    public Map<DifficultyTier, net.ledok.arenas_ld.activity.TierSummary> getTierSummaries() {
+        return tierSummaries;
+    }
+
     public void applyData(RaidControllerData data) {
         this.visibleLobbies = List.copyOf(data.visibleLobbies());
         this.ownLobby = data.ownLobby();
@@ -170,6 +176,7 @@ public class RaidControllerScreenHandler extends net.ledok.arenas_ld.activity.Lo
         this.runModifiers = data.runModifiers();
         this.runSettings = data.runSettings();
         this.modifierOptions = java.util.List.copyOf(data.modifierOptions());
+        this.tierSummaries = Map.copyOf(data.tierSummaries());
     }
 
     @Override

@@ -34,6 +34,18 @@ public final class ArenasEvents {
     public static final List<Consumer<CommandDispatcher<CommandSourceStack>>> REGISTER_COMMANDS = new CopyOnWriteArrayList<>();
 
     /**
+     * A server data-pack reload listener (loaded with the world and on {@code /reload}). The factory gets that
+     * load's registries, so the listener can decode registry-backed data (item components, enchantments).
+     */
+    public record DataReloadListener(net.minecraft.resources.ResourceLocation id,
+                                     java.util.function.Function<net.minecraft.core.HolderLookup.Provider,
+                                         net.minecraft.server.packs.resources.PreparableReloadListener> factory) {
+    }
+
+    /** Data-pack listeners; each loader's glue registers them once, so add them during common init. */
+    public static final List<DataReloadListener> SERVER_DATA_RELOAD = new CopyOnWriteArrayList<>();
+
+    /**
      * Returns true to cancel a right-click with {@code hand} — using the item in the air, on a
      * block, or on an entity. Fired on both sides; check for a server player yourself.
      */

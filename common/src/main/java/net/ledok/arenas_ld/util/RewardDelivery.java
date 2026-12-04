@@ -2,6 +2,8 @@ package net.ledok.arenas_ld.util;
 
 import net.ledok.arenas_ld.ArenasLdMod;
 import net.ledok.arenas_ld.packet.LootRewardPayload;
+import net.ledok.arenas_ld.rewards.RunLootCondition;
+import net.ledok.arenas_ld.rewards.RunRewardContext;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -49,6 +51,16 @@ public final class RewardDelivery {
      */
     public static List<ItemStack> rollLoot(ServerLevel world, String lootTableId,
                                            @Nullable ServerPlayer player, Vec3 origin) {
+        return rollLoot(world, lootTableId, player, origin, (RunRewardContext) null);
+    }
+
+    /**
+     * As {@link #rollLoot(ServerLevel, String, ServerPlayer, Vec3)}, with {@code run} as the run the
+     * {@code arenas_ld:run} loot condition checks during the roll (4.47.0). A null {@code run} keeps whatever
+     * run an outer payout set ({@link RunLootCondition#with}), or none.
+     */
+    public static List<ItemStack> rollLoot(ServerLevel world, String lootTableId,
+                                           @Nullable ServerPlayer player, Vec3 origin, @Nullable RunRewardContext run) {
         if (lootTableId == null || lootTableId.isEmpty()) {
             return List.of();
         }
@@ -71,7 +83,9 @@ public final class RewardDelivery {
                 params = builder.create(LootContextParamSets.CHEST);
             }
             List<ItemStack> rolled = new ArrayList<>();
-            for (ItemStack stack : table.getRandomItems(params)) {
+            // Set around the roll itself (try/finally inside with), so the condition sees this run and nothing leaks
+            // into the next table rolled on the server thread.
+            for (ItemStack stack : RunLootCondition.with(run, () -> table.getRandomItems(params))) {
                 if (!stack.isEmpty()) {
                     rolled.add(stack);
                 }
@@ -87,9 +101,15 @@ public final class RewardDelivery {
     /** Rolls {@code lootTableId} {@code rolls} times (at least once) and returns all the results together. */
     public static List<ItemStack> rollLoot(ServerLevel world, String lootTableId,
                                            @Nullable ServerPlayer player, Vec3 origin, int rolls) {
+        return rollLoot(world, lootTableId, player, origin, rolls, null);
+    }
+
+    /** As {@link #rollLoot(ServerLevel, String, ServerPlayer, Vec3, int)}, rolled for {@code run} (the run condition). */
+    public static List<ItemStack> rollLoot(ServerLevel world, String lootTableId, @Nullable ServerPlayer player,
+                                           Vec3 origin, int rolls, @Nullable RunRewardContext run) {
         List<ItemStack> all = new ArrayList<>();
         for (int i = 0; i < Math.max(1, rolls); i++) {
-            all.addAll(rollLoot(world, lootTableId, player, origin));
+            all.addAll(rollLoot(world, lootTableId, player, origin, run));
         }
         return all;
     }

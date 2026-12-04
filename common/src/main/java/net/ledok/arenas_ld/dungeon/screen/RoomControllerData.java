@@ -21,14 +21,19 @@ public record RoomControllerData(
     RoomObjectiveConfig objective,
     List<String> knownLootTableIds
 ) {
-    /** One linked spawner as shown in the room screen. {@code missing} = no spawner BE at the position. */
-    public record SpawnerEntry(BlockPos pos, int wave, boolean isBoss, boolean missing) {
+    /**
+     * One linked spawner as shown in the room screen. {@code missing} = the chunk is loaded and has no spawner BE
+     * at the position (a broken link); {@code notLoaded} = the chunk is not loaded, so the server could not look
+     * (4.48.0: the screen opens from far away, and a valid link must not look broken).
+     */
+    public record SpawnerEntry(BlockPos pos, int wave, boolean isBoss, boolean missing, boolean notLoaded) {
         public static final StreamCodec<RegistryFriendlyByteBuf, SpawnerEntry> STREAM_CODEC =
             StreamCodec.composite(
                 BlockPos.STREAM_CODEC, SpawnerEntry::pos,
                 ByteBufCodecs.VAR_INT, SpawnerEntry::wave,
                 ByteBufCodecs.BOOL, SpawnerEntry::isBoss,
                 ByteBufCodecs.BOOL, SpawnerEntry::missing,
+                ByteBufCodecs.BOOL, SpawnerEntry::notLoaded,
                 SpawnerEntry::new
             );
     }

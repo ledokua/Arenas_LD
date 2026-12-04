@@ -1049,6 +1049,8 @@ public final class SelectionOverlayRenderer {
             case RESPAWN_POSITION -> kind == Kind.RESPAWN;
             case PROTECT_POSITION -> kind == Kind.PROTECT;
             case GOAL_ZONE -> kind == Kind.ZONE;
+            // Copying settings touches no link or position: everything the source owns stays dimmed.
+            case COPY_SETTINGS -> false;
         };
     }
 

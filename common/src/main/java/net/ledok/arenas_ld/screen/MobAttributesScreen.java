@@ -51,6 +51,8 @@ public class MobAttributesScreen extends FitCanvasHandledScreen<MobAttributesScr
 
     /** The screen that opened this editor; × and Esc return to it instead of closing everything. */
     @Nullable private Screen returnTo;
+    /** Told what was saved, so the opening screen's copy of the server's list isn't stale on the next open. */
+    @Nullable private java.util.function.Consumer<List<AttributeData>> onSaved;
 
     // One attribute-ID dropdown open at a time across the rows.
     private final IdSuggestionDropdown.Group idDropdowns = new IdSuggestionDropdown.Group();
@@ -61,6 +63,12 @@ public class MobAttributesScreen extends FitCanvasHandledScreen<MobAttributesScr
         minLogicalWidth(464);
         minLogicalHeight(220);
         fillWindow();
+    }
+
+    /** Fluent: {@code listener} gets the list each time Save sends it. */
+    public MobAttributesScreen onSaved(java.util.function.Consumer<List<AttributeData>> listener) {
+        this.onSaved = listener;
+        return this;
     }
 
     /** Fluent: closing this editor (× or Esc) goes back to the given screen. */
@@ -160,13 +168,16 @@ public class MobAttributesScreen extends FitCanvasHandledScreen<MobAttributesScr
         footerLabel.sizing(Sizing.expand(), Sizing.content());
         footer.item(footerLabel);
 
-        footer.item(ArenasUi.button(Component.translatable("gui.arenas_ld.add"), 90, 18, () -> {
+        var add = footer.item(ArenasUi.button(Component.translatable("gui.arenas_ld.add"), 90, 18, () -> {
+            if (!menu.available()) return;
             ids.add("minecraft:generic.max_health");
             values.add("20.0");
             maxValues.add(Double.MAX_VALUE);
             rebuildUi();
         }));
-        footer.item(ArenasUi.button(Component.translatable("gui.arenas_ld.save"), 90, 18, this::onSave));
+        var save = footer.item(ArenasUi.button(Component.translatable("gui.arenas_ld.save"), 90, 18, this::onSave));
+        add.enabled(menu.available());
+        save.enabled(menu.available());
         return footer;
     }
 
@@ -178,7 +189,10 @@ public class MobAttributesScreen extends FitCanvasHandledScreen<MobAttributesScr
         contentArea.item(ArenasUi.sectionHeader(Component.translatable("gui.arenas_ld.attributes")));
         contentArea.item(ArenasUi.spacer(2));
 
-        if (ids.isEmpty()) {
+        if (!menu.available()) {
+            // The client has no copy of this spawner (opened from far away): nothing to edit.
+            contentArea.item(ArenasUi.text(Component.translatable("gui.arenas_ld.attributes.not_loaded"), DANGER));
+        } else if (ids.isEmpty()) {
             contentArea.item(ArenasUi.text(Component.translatable("gui.arenas_ld.no_attributes"), INK_DIM));
         }
         for (int i = 0; i < ids.size(); i++) {
@@ -231,6 +245,8 @@ public class MobAttributesScreen extends FitCanvasHandledScreen<MobAttributesScr
     }
 
     private void onSave() {
+        // Saving an empty list for a spawner the client never had would wipe its real attributes.
+        if (!menu.available()) return;
         List<AttributeData> updated = new ArrayList<>();
         for (int i = 0; i < ids.size(); i++) {
             String id = ids.get(i).trim();
@@ -247,7 +263,8 @@ public class MobAttributesScreen extends FitCanvasHandledScreen<MobAttributesScr
         }
 
         ArenasNetwork.sendToServer(new ModPackets.UpdateAttributesPayload(
-            menu.blockEntity.getBlockPos(), updated));
+            menu.pos, updated));
+        if (onSaved != null) onSaved.accept(List.copyOf(updated));
         // Stays open for further edits; × or Esc goes back. The notice clears on the next rebuild.
         footerError = null;
         rebuildUi();

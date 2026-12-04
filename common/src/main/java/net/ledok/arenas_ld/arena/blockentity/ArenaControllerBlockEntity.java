@@ -67,7 +67,8 @@ import net.ledok.arenas_ld.platform.ExtendedMenuProvider;
  */
 public class ArenaControllerBlockEntity extends BlockEntity
     implements ExtendedMenuProvider<net.ledok.arenas_ld.arena.screen.ArenaControllerData>,
-    net.ledok.arenas_ld.activity.ActivityHost, net.ledok.arenas_ld.util.BreakableBlocks.Holder {
+    net.ledok.arenas_ld.activity.ActivityHost, net.ledok.arenas_ld.util.BreakableBlocks.Holder,
+    net.ledok.arenas_ld.util.BrokenSave.Holder {
 
     public record ControllerKey(BlockPos pos, ResourceKey<Level> dimension) {}
 
@@ -144,6 +145,10 @@ public class ArenaControllerBlockEntity extends BlockEntity
     private transient boolean activityAttached = false;
     /** Loaded from a save without an activity id (pre-API controller). Transient. */
     private transient boolean loadedWithoutId = false;
+    /** The saved State failed to parse at the last load: settings snapshots skip it (see SettingsSnapshots). */
+    private transient boolean settingsLoadFailed = false;
+    /** The State tag that failed to parse at the last load, written back unchanged until dealt with (see BrokenSave). */
+    private final transient net.ledok.arenas_ld.util.BrokenSave brokenSave = new net.ledok.arenas_ld.util.BrokenSave();
     /** State changed since the open lobby and admin screens last got a snapshot. Transient. */
     private transient boolean viewersDirty = false;
     private transient long lastViewerPushTick = -1000L;
@@ -159,6 +164,13 @@ public class ArenaControllerBlockEntity extends BlockEntity
         super.setLevel(level);
         if (level != null && !level.isClientSide) {
             CONTROLLERS.add(new ControllerKey(worldPosition, level.dimension()));
+            // A chunk load runs loadAdditional before setLevel: the saved runs are here now, so a
+            // reconnect after a restart finds its run (RunIndex) before this controller first ticks.
+            // A pasted copy of a live controller carries that controller's runs until attach clears
+            // them on its first tick: indexing them would point the players' hints at the copy.
+            if (!net.ledok.arenas_ld.activity.ActivityRegistry.isUnclaimedCopy(this)) {
+                net.ledok.arenas_ld.util.RunIndex.indexRuns(this);
+            }
         }
     }
 
@@ -205,6 +217,7 @@ public class ArenaControllerBlockEntity extends BlockEntity
         be.tickLobbies(serverLevel);
         be.tickActiveRuns(serverLevel);
         if (!be.queuedLobbyIds.isEmpty() && serverLevel.getGameTime() % 20 == 0) be.promoteNextQueuedLobby();
+        if (serverLevel.getGameTime() % 20 == 0) be.tickQueueDiagnostics(serverLevel);
         be.pushViewersIfDirty(serverLevel);
     }
 
@@ -334,12 +347,22 @@ public class ArenaControllerBlockEntity extends BlockEntity
     }
     @Override public @Nullable ResourceLocation activityId() { return activityId; }
     @Override public boolean loadedWithoutId() { return loadedWithoutId; }
+    @Override public boolean settingsLoadFailed() { return settingsLoadFailed; }
+    @Override public void clearSettingsLoadFailed() {
+        settingsLoadFailed = false;
+        brokenSave.clear(); // what it holds now is the truth: save it from here on
+    }
     @Override public void storeActivityId(ResourceLocation id) { activityId = id; markDirtyAndSync(); }
     @Override public String activityName() { return arenaName; }
     @Override public void setActivityName(String name) { setArenaName(name); }
     @Override
     public void clearCopiedState(@Nullable net.ledok.arenas_ld.activity.ActivityHost original) {
         activeRuns.clear();
+        // A copy never indexes its copied runs (ActivityRegistry.isUnclaimedCopy), but a hint set before that
+        // check (an older entry, a manual index) may still name this block: point the players back at the original.
+        if (original instanceof ArenaControllerBlockEntity originalController) {
+            net.ledok.arenas_ld.util.RunIndex.indexRuns(originalController);
+        }
         instances.clear();
         pendingInstanceRemovals.clear();
         leaderboard.clear();
@@ -401,6 +424,7 @@ public class ArenaControllerBlockEntity extends BlockEntity
             }
         }
         if (reset > 0) {
+            cooldownResetPending = true;
             setChanged();
         }
         return reset;
@@ -418,6 +442,19 @@ public class ArenaControllerBlockEntity extends BlockEntity
             if (ArenaRunLifecycle.forceEnd(serverLevel, this, run)) ended++;
         }
         return ended;
+    }
+
+    @Override
+    public int leaderboardEntryCount() {
+        return leaderboard.size();
+    }
+
+    @Override
+    public int clearLeaderboards() {
+        int removed = leaderboard.size();
+        leaderboard.clear();
+        syncViewers();
+        return removed;
     }
 
     @Override
@@ -460,6 +497,7 @@ public class ArenaControllerBlockEntity extends BlockEntity
         }
         instances.add(new ArenaInstanceState(spawnerPos, dimension, InstanceStatus.FREE, 0));
         markDirtyAndSync();
+        net.ledok.arenas_ld.activity.SettingsSnapshots.changed(this); // instance links are part of the snapshot
         return true;
     }
 
@@ -476,6 +514,7 @@ public class ArenaControllerBlockEntity extends BlockEntity
                 activeRuns.remove(inst.key());
                 pendingInstanceRemovals.remove(inst.key());
                 markDirtyAndSync();
+                net.ledok.arenas_ld.activity.SettingsSnapshots.changed(this);
                 return true;
             }
         }
@@ -547,7 +586,8 @@ public class ArenaControllerBlockEntity extends BlockEntity
         for (int i = 0; i < instances.size(); i++) {
             ArenaInstanceState inst = instances.get(i);
             if (inst.key().equals(key) && inst.status() == InstanceStatus.RUNNING) {
-                int cooldown = Math.max(0, cooldownTicks);
+                int cooldown = net.ledok.arenas_ld.util.CooldownClock.aligned(Math.max(0, cooldownTicks), level,
+                    level != null && cooldownsCountedAt == level.getGameTime());
                 InstanceStatus next = cooldown > 0 ? InstanceStatus.COOLDOWN : InstanceStatus.FREE;
                 instances.set(i, inst.withStatus(next, cooldown));
                 return;
@@ -621,13 +661,14 @@ public class ArenaControllerBlockEntity extends BlockEntity
                 disbandLobby(lobby);
             } else {
                 UUID newOwner = lobby.members().stream().filter(m -> !m.equals(uuid)).findFirst().orElse(uuid);
-                Lobby updated = lobby.withMemberRemoved(uuid).withOwner(newOwner);
+                Lobby updated = withReadiness(lobby.withMemberRemoved(uuid).withOwner(newOwner));
                 replaceLobby(updated);
                 if (notify) notifyLobbyMembers(updated, Component.translatable("message.arenas_ld.lobby_owner_transferred"));
             }
         } else {
-            replaceLobby(lobby.withMemberRemoved(uuid));
+            replaceLobby(withReadiness(lobby.withMemberRemoved(uuid)));
         }
+        dropPendingForLobby(uuid, lobby.lobbyId());
         offlineSinceTick.remove(uuid);
         BusyStateCompat.clearBusy(uuid, BUSY_REASON);
         markDirtyAndSync();
@@ -641,6 +682,8 @@ public class ArenaControllerBlockEntity extends BlockEntity
         if (!(level instanceof ServerLevel sl)) return false;
         ServerPlayer target = sl.getServer().getPlayerList().getPlayer(inviteeUuid);
         if (target == null || target.getUUID().equals(inviter.getUUID())) return false;
+        // Busy elsewhere (a duel, the tutorial), as the dungeon and raid controllers check.
+        if (BusyStateCompat.isBusy(target.getUUID())) return false;
         if (lobby.isMember(target.getUUID())) return false;
         if (!net.ledok.arenas_ld.activity.EntryGates.inviteAllowed(inviter, inviteeUuid, this)) return false;
         if (!net.ledok.arenas_ld.activity.EntryGates.allowOther(sl.getServer(), inviter, inviteeUuid, this, null, false)) return false;
@@ -656,6 +699,11 @@ public class ArenaControllerBlockEntity extends BlockEntity
 
     public boolean acceptInvite(ServerPlayer player, UUID lobbyId) {
         UUID uuid = player.getUUID();
+        // Busy elsewhere (a duel, the tutorial): the chat "accept" command comes straight here.
+        if (BusyStateCompat.isBusy(uuid)) {
+            player.sendSystemMessage(Component.translatable("message.arenas_ld.already_in_party").withStyle(net.minecraft.ChatFormatting.RED));
+            return false;
+        }
         PendingInvite invite = findInvite(lobbyId, uuid);
         if (invite == null) {
             player.sendSystemMessage(Component.translatable("message.arenas_ld.invite_expired_or_not_found"));
@@ -677,9 +725,8 @@ public class ArenaControllerBlockEntity extends BlockEntity
         if (!net.ledok.arenas_ld.activity.LobbyMembership.leaveOthers(player.server, uuid, lobbyId)) return false;
         lobby = getLobbyById(lobbyId);
         if (lobby == null) return false;
-        pendingInvites.remove(invite);
-        pendingInvites.removeIf(i -> i.invitedUuid().equals(uuid));
-        replaceLobby(lobby.withMemberAdded(uuid, player.getGameProfile().getName()));
+        dropPendingOnJoin(uuid);
+        replaceLobby(withReadiness(lobby.withMemberAdded(uuid, player.getGameProfile().getName())));
         markDirtyAndSync();
         return true;
     }
@@ -697,7 +744,8 @@ public class ArenaControllerBlockEntity extends BlockEntity
         if (lobby == null || !lobby.isOwner(owner.getUUID())) return false;
         if (lobby.status() == LobbyStatus.IN_RUN || owner.getUUID().equals(targetUuid) || !lobby.isMember(targetUuid)) return false;
         net.ledok.arenas_ld.packet.LobbyRemovedPayload.kicked(owner.server, targetUuid, activityId(), lobby.lobbyId());
-        replaceLobby(lobby.withMemberRemoved(targetUuid));
+        replaceLobby(withReadiness(lobby.withMemberRemoved(targetUuid)));
+        dropPendingForLobby(targetUuid, lobby.lobbyId());
         offlineSinceTick.remove(targetUuid);
         BusyStateCompat.clearBusy(targetUuid, BUSY_REASON);
         markDirtyAndSync();
@@ -705,11 +753,8 @@ public class ArenaControllerBlockEntity extends BlockEntity
     }
 
     public boolean setHardcore(ServerPlayer player, boolean hardcore) {
-        Lobby lobby = getLobbyByMember(player.getUUID());
-        if (lobby == null || !lobby.isOwner(player.getUUID()) || lobby.status() == LobbyStatus.IN_RUN) return false;
-        replaceLobby(net.ledok.arenas_ld.activity.LobbySettingsChange.apply(player.server, lobby, lobby.withHardcore(hardcore)));
-        markDirtyAndSync();
-        return true;
+        // Hardcore is the hardcore_run modifier: through setLobbyModifier, so its selectable and refusePick checks apply.
+        return setLobbyModifier(player, net.ledok.arenas_ld.rewards.RunModifierCatalog.HARDCORE, hardcore);
     }
 
     /** The owner switches run modifier {@code id} on or off (one of its exclusive group goes off). */
@@ -746,6 +791,8 @@ public class ArenaControllerBlockEntity extends BlockEntity
 
     public boolean joinLobby(ServerPlayer player, UUID lobbyId) {
         UUID uuid = player.getUUID();
+        // Busy elsewhere (a duel, the tutorial), as the dungeon controller checks.
+        if (BusyStateCompat.isBusy(uuid)) return false;
         Lobby lobby = getLobbyById(lobbyId);
         if (lobby == null || lobby.isMember(uuid) || lobby.visibility() != LobbyVisibility.PUBLIC) return false;
         if (lobby.status() == LobbyStatus.IN_RUN || lobby.status() == LobbyStatus.DISBANDED) return false;
@@ -755,7 +802,8 @@ public class ArenaControllerBlockEntity extends BlockEntity
         if (!net.ledok.arenas_ld.activity.LobbyMembership.leaveOthers(player.server, uuid, lobbyId)) return false;
         lobby = getLobbyById(lobbyId);
         if (lobby == null) return false;
-        replaceLobby(lobby.withMemberAdded(uuid, player.getGameProfile().getName()));
+        replaceLobby(withReadiness(lobby.withMemberAdded(uuid, player.getGameProfile().getName())));
+        dropPendingOnJoin(uuid);
         markDirtyAndSync();
         return true;
     }
@@ -764,6 +812,8 @@ public class ArenaControllerBlockEntity extends BlockEntity
         UUID uuid = player.getUUID();
         Lobby lobby = getLobbyById(lobbyId);
         if (lobby == null || lobby.isMember(uuid) || lobby.visibility() != LobbyVisibility.FRIENDS) return false;
+        // Friends-only means friends only: a modified client can ask for any lobby id it saw or guessed.
+        if (!net.ledok.arenas_ld.util.InviteCandidates.friendsLobbyAdmits(player, lobby, pendingInvites)) return false;
         if (lobby.status() == LobbyStatus.IN_RUN || lobby.status() == LobbyStatus.DISBANDED) return false;
         if (lobby.isFull(getMaxPartySize())) return false;
         if (!net.ledok.arenas_ld.activity.EntryGates.allow(player, this, null)) return false;
@@ -783,7 +833,13 @@ public class ArenaControllerBlockEntity extends BlockEntity
         PendingJoinRequest req = findJoinRequest(lobby.lobbyId(), requesterUuid);
         if (req == null) return false;
         pendingJoinRequests.remove(req);
-        if (lobby.isMember(requesterUuid) || lobby.isFull(getMaxPartySize()) || lobby.status() == LobbyStatus.IN_RUN) return false;
+        if (lobby.isMember(requesterUuid) || lobby.isFull(getMaxPartySize())) return false;
+        if (lobby.status() == LobbyStatus.IN_RUN || lobby.status() == LobbyStatus.DISBANDED) return false;
+        // The requester got busy elsewhere (a duel, the tutorial) since asking, as the other controllers check.
+        if (BusyStateCompat.isBusy(requesterUuid)) {
+            markDirtyAndSync();
+            return false;
+        }
         if (!net.ledok.arenas_ld.activity.EntryGates.allowOther(owner.server, owner, requesterUuid, this, null, true)) {
             markDirtyAndSync();
             return false;
@@ -799,7 +855,8 @@ public class ArenaControllerBlockEntity extends BlockEntity
         }
         lobby = getLobbyById(lobby.lobbyId());
         if (lobby == null) return false;
-        replaceLobby(lobby.withMemberAdded(requesterUuid, requesterName));
+        replaceLobby(withReadiness(lobby.withMemberAdded(requesterUuid, requesterName)));
+        dropPendingOnJoin(requesterUuid);
         markDirtyAndSync();
         return true;
     }
@@ -822,9 +879,19 @@ public class ArenaControllerBlockEntity extends BlockEntity
         }
         if (lobby.status() == LobbyStatus.IN_RUN || !(level instanceof ServerLevel serverLevel)) return false;
         if (net.ledok.arenas_ld.util.RunPreparation.isPreparing(lobby.lobbyId())) return false;
+        // A member who got busy elsewhere after joining (a duel, the tutorial) would be teleported out of it.
+        String busy = net.ledok.arenas_ld.util.RunPreparation.busyMember(lobby);
+        if (busy != null) {
+            Component busyLine = Component.translatableWithFallback("message.arenas_ld.lobby.member_busy",
+                "Can't start: %s is busy with another activity.", busy);
+            net.ledok.arenas_ld.activity.StartDiagnostics.record(this, busyLine);
+            notifyLobbyMembers(lobby, busyLine, net.ledok.arenas_ld.packet.LobbyNoticePayload.Severity.ERROR);
+            return false;
+        }
         Component refusal = net.ledok.arenas_ld.activity.EntryGates.partyRefusal(serverLevel.getServer(), lobby, this, null);
         if (refusal != null) {
-            notifyLobbyMembers(lobby, refusal);
+            net.ledok.arenas_ld.activity.StartDiagnostics.record(this, refusal);
+            notifyLobbyMembers(lobby, refusal, net.ledok.arenas_ld.packet.LobbyNoticePayload.Severity.ERROR);
             return false;
         }
 
@@ -832,7 +899,7 @@ public class ArenaControllerBlockEntity extends BlockEntity
         if (freeInst == null) {
             if (!queuedLobbyIds.contains(lobby.lobbyId())) {
                 queuedLobbyIds.add(lobby.lobbyId());
-                notifyLobbyMembers(lobby, Component.translatable("message.arenas_ld.lobby_queued"));
+                notifyLobbyMembers(lobby, Component.translatable("message.arenas_ld.lobby_queued"), net.ledok.arenas_ld.packet.LobbyNoticePayload.Severity.INFO);
             }
             markDirtyAndSync();
             return false;
@@ -879,29 +946,43 @@ public class ArenaControllerBlockEntity extends BlockEntity
         if (pendingInstanceRemovals.remove(key)) {
             // This instance only: the same position in another dimension is another instance.
             instances.removeIf(inst -> inst.key().equals(key));
+            net.ledok.arenas_ld.activity.SettingsSnapshots.changed(this);
         } else if (endingRun != null && endingRun.practice()) {
             freeReservedInstance(key);
         } else {
             releaseInstance(key);
         }
         activeRuns.remove(key);
+        if (endingRun != null) {
+            net.ledok.arenas_ld.util.RunIndex.forgetRun(net.ledok.arenas_ld.util.RunIndex.Mode.ARENA, key, endingRun.participants().keySet());
+        }
         promoteNextQueuedLobby();
         markDirtyAndSync();
     }
 
     // ── Tick helpers ──────────────────────────────────────────────────────────
+    /** A staff reset cut a cooldown to one tick: count down on the next tick, not the next step. Transient. */
+    private transient boolean cooldownResetPending = false;
+    /** Game tick the cooldowns were last counted on (see {@link net.ledok.arenas_ld.util.CooldownClock#aligned}). Transient. */
+    private transient long cooldownsCountedAt = Long.MIN_VALUE;
+
     /**
      * Counts instance cooldowns down. Only an instance coming free is sent to clients as a block
      * update; open lobby screens get the countdown once a second (they show whole seconds), instead
      * of the whole controller being resent to every nearby player each tick.
      */
     private void tickCooldowns(ServerLevel level) {
+        // One-second steps (see CooldownClock): no record per cooling instance per tick.
+        boolean step = net.ledok.arenas_ld.util.CooldownClock.isStep(level);
+        cooldownsCountedAt = level.getGameTime();
+        if (!step && !cooldownResetPending) return;
+        cooldownResetPending = false;
         boolean counting = false;
         boolean freed = false;
         for (int i = 0; i < instances.size(); i++) {
             ArenaInstanceState inst = instances.get(i);
             if (inst.status() != InstanceStatus.COOLDOWN) continue;
-            int remaining = Math.max(0, inst.cooldownTicksRemaining() - 1);
+            int remaining = net.ledok.arenas_ld.util.CooldownClock.advance(inst.cooldownTicksRemaining(), step);
             InstanceStatus next = remaining > 0 ? InstanceStatus.COOLDOWN : InstanceStatus.FREE;
             instances.set(i, inst.withStatus(next, remaining));
             counting = true;
@@ -910,14 +991,13 @@ public class ArenaControllerBlockEntity extends BlockEntity
         if (!counting) {
             return;
         }
-        promoteNextQueuedLobby();
         if (freed) {
+            promoteNextQueuedLobby();
             markDirtyAndSync();
         } else {
-            setChanged();
-            if (level.getGameTime() % 20 == 0) {
-                viewersDirty = true;
-            }
+            // Not marked dirty: a save between steps keeps the older remaining time (at worst a
+            // little more cooldown after a crash) instead of a chunk rewrite while one cools.
+            viewersDirty = true;
         }
     }
 
@@ -960,6 +1040,31 @@ public class ArenaControllerBlockEntity extends BlockEntity
         if (changed) markDirtyAndSync();
     }
 
+    /**
+     * Once a second, after the queue had its chance to launch: why it still waits
+     * ({@link net.ledok.arenas_ld.activity.StartDiagnostics#queueTick}). An arena's queue launches on its own, so a free slot here is a
+     * countdown about to begin.
+     */
+    private void tickQueueDiagnostics(ServerLevel serverLevel) {
+        if (queuedLobbyIds.isEmpty()) {
+            // Nothing waits: skip building the slot list (a dungeon's free-instance check walks every
+            // controller), so an idle controller costs nothing here.
+            net.ledok.arenas_ld.activity.StartDiagnostics.queueCleared(this);
+            return;
+        }
+        List<Lobby> queued = queuedLobbyIds.stream().distinct().map(this::getLobbyById)
+            .filter(java.util.Objects::nonNull).toList();
+        List<net.ledok.arenas_ld.activity.StartDiagnostics.Slot> slots = new ArrayList<>(instances.size());
+        for (ArenaInstanceState inst : instances) {
+            slots.add(pendingInstanceRemovals.contains(inst.key()) ? net.ledok.arenas_ld.activity.StartDiagnostics.Slot.REMOVING
+                : inst.status() == InstanceStatus.RUNNING ? net.ledok.arenas_ld.activity.StartDiagnostics.Slot.RUNNING
+                : inst.status() == InstanceStatus.COOLDOWN ? net.ledok.arenas_ld.activity.StartDiagnostics.Slot.COOLDOWN
+                : isFree(inst) ? net.ledok.arenas_ld.activity.StartDiagnostics.Slot.FREE
+                : net.ledok.arenas_ld.activity.StartDiagnostics.Slot.HELD); // a countdown or another activity
+        }
+        net.ledok.arenas_ld.activity.StartDiagnostics.queueTick(this, serverLevel, queued, slots);
+    }
+
     private void promoteNextQueuedLobby() {
         if (queuedLobbyIds.isEmpty() || !hasAnyFreeInstance() || !(level instanceof ServerLevel serverLevel)) return;
         UUID nextLobbyId = queuedLobbyIds.get(0);
@@ -973,7 +1078,7 @@ public class ArenaControllerBlockEntity extends BlockEntity
         Component refusal = net.ledok.arenas_ld.activity.EntryGates.partyRefusal(serverLevel.getServer(), lobby, this, null);
         if (refusal != null) {
             queuedLobbyIds.remove(0);
-            notifyLobbyMembers(lobby, refusal);
+            notifyLobbyMembers(lobby, refusal, net.ledok.arenas_ld.packet.LobbyNoticePayload.Severity.ERROR);
             markDirtyAndSync();
             promoteNextQueuedLobby();
             return;
@@ -1025,7 +1130,7 @@ public class ArenaControllerBlockEntity extends BlockEntity
                     Component refusal = current == null ? null
                         : net.ledok.arenas_ld.activity.EntryGates.partyRefusal(server, current, ArenaControllerBlockEntity.this, null);
                     if (current == null || refusal != null) {
-                        if (current != null) notifyLobbyMembers(current, refusal);
+                        if (current != null) notifyLobbyMembers(current, refusal, net.ledok.arenas_ld.packet.LobbyNoticePayload.Severity.ERROR);
                         markDirtyAndSync();
                         return;
                     }
@@ -1035,7 +1140,7 @@ public class ArenaControllerBlockEntity extends BlockEntity
                     }
                     if (inst == null) {
                         notifyLobbyMembers(current, Component.translatableWithFallback("message.arenas_ld.run.prepare.no_instance",
-                            "No free instance any more; press start again."));
+                            "No free instance any more; press start again."), net.ledok.arenas_ld.packet.LobbyNoticePayload.Severity.ERROR);
                         markDirtyAndSync();
                         return;
                     }
@@ -1093,11 +1198,14 @@ public class ArenaControllerBlockEntity extends BlockEntity
         ServerLevel spawnerLevel = serverLevel.getServer().getLevel(instance.dimension());
         if (spawnerLevel == null || !(spawnerLevel.getBlockEntity(instance.spawnerPos()) instanceof ArenaSpawnerBlockEntity)) {
             freeReservedInstance(instance.key());
+            net.ledok.arenas_ld.activity.StartDiagnostics.refuse(this, lobby, lobby.members(), true, net.ledok.arenas_ld.activity.StartDiagnostics.Reason.SPAWNER_MISSING);
             return false;
         }
         List<ServerPlayer> players = resolveOnlinePlayers(lobby, serverLevel.getServer());
         if (players.isEmpty()) {
             freeReservedInstance(instance.key());
+            // Nobody to tell; kept for the status command.
+            net.ledok.arenas_ld.activity.StartDiagnostics.refuse(this, lobby, lobby.members(), false, net.ledok.arenas_ld.activity.StartDiagnostics.Reason.NOBODY_ONLINE);
             return false;
         }
 
@@ -1129,6 +1237,30 @@ public class ArenaControllerBlockEntity extends BlockEntity
     }
 
     // ── Utilities ──────────────────────────────────────────────────────────
+    /*
+     * Pending invites and join requests follow one rule on every controller (dungeon, raid, arena):
+     * joining a lobby drops all of the player's invites and join requests here, since they are in a party now and
+     * another owner accepting an old request would pull them out of it; leaving or being kicked drops only the
+     * ones for that lobby, so an old invite can't walk a kicked player straight back in while invites from other
+     * parties stay usable. Callers mark the controller dirty.
+     */
+    private void dropPendingOnJoin(UUID uuid) {
+        pendingInvites.removeIf(invite -> invite.invitedUuid().equals(uuid));
+        pendingJoinRequests.removeIf(req -> req.requesterUuid().equals(uuid));
+    }
+
+    private void dropPendingForLobby(UUID uuid, UUID lobbyId) {
+        pendingInvites.removeIf(invite -> invite.lobbyId().equals(lobbyId) && invite.invitedUuid().equals(uuid));
+        pendingJoinRequests.removeIf(req -> req.lobbyId().equals(lobbyId) && req.requesterUuid().equals(uuid));
+    }
+
+    /** The READY/FORMING badge after a member joins or goes, as the dungeon and raid controllers recompute it;
+     *  running and disbanded lobbies keep their status. */
+    private static Lobby withReadiness(Lobby lobby) {
+        if (lobby.status() == LobbyStatus.IN_RUN || lobby.status() == LobbyStatus.DISBANDED) return lobby;
+        return lobby.withStatus(lobby.allReady() ? LobbyStatus.READY : LobbyStatus.FORMING);
+    }
+
     private void disbandLobby(Lobby lobby) {
         for (UUID memberUuid : lobby.members()) offlineSinceTick.remove(memberUuid);
         pendingInvites.removeIf(inv -> inv.lobbyId().equals(lobby.lobbyId()));
@@ -1169,6 +1301,17 @@ public class ArenaControllerBlockEntity extends BlockEntity
         }
     }
 
+    /**
+     * {@link #notifyLobbyMembers(Lobby, Component)} plus the same line in the footer of the members' open lobby screen
+     * (4.47.0): a Start or Ready that didn't go through says why where it was clicked, not only in chat.
+     */
+    private void notifyLobbyMembers(Lobby lobby, Component message, net.ledok.arenas_ld.packet.LobbyNoticePayload.Severity severity) {
+        notifyLobbyMembers(lobby, message);
+        if (level instanceof ServerLevel sl) {
+            net.ledok.arenas_ld.packet.LobbyNoticePayload.toMembers(sl.getServer(), lobby, message, severity);
+        }
+    }
+
     public void markDirtyAndSync() {
         viewersDirty = true;
         setChanged();
@@ -1186,22 +1329,22 @@ public class ArenaControllerBlockEntity extends BlockEntity
             DEFAULT_RESPAWN_TIME_TICKS, DEFAULT_DEATH_TIME_PENALTY_TICKS,
             DEFAULT_HP_SCALE_PER_PLAYER, DEFAULT_HP_SCALE_PER_WAVE);
         static final Codec<LifecycleTimings> CODEC = RecordCodecBuilder.create(i -> i.group(
-            Codec.INT.optionalFieldOf("disconnectGraceTicks", DEFAULT_DISCONNECT_GRACE_TICKS).forGetter(LifecycleTimings::disconnectGraceTicks),
-            Codec.INT.optionalFieldOf("lobbyOfflineTimeoutTicks", DEFAULT_LOBBY_OFFLINE_TIMEOUT_TICKS).forGetter(LifecycleTimings::lobbyOfflineTimeoutTicks),
-            Codec.INT.optionalFieldOf("respawnTimeTicks", DEFAULT_RESPAWN_TIME_TICKS).forGetter(LifecycleTimings::respawnTimeTicks),
-            Codec.INT.optionalFieldOf("deathTimePenaltyTicks", DEFAULT_DEATH_TIME_PENALTY_TICKS).forGetter(LifecycleTimings::deathTimePenaltyTicks),
-            Codec.DOUBLE.optionalFieldOf("hpScalePerPlayer", DEFAULT_HP_SCALE_PER_PLAYER).forGetter(LifecycleTimings::hpScalePerPlayer),
-            Codec.DOUBLE.optionalFieldOf("hpScalePerWave", DEFAULT_HP_SCALE_PER_WAVE).forGetter(LifecycleTimings::hpScalePerWave)
+            Codec.INT.lenientOptionalFieldOf("disconnectGraceTicks", DEFAULT_DISCONNECT_GRACE_TICKS).forGetter(LifecycleTimings::disconnectGraceTicks),
+            Codec.INT.lenientOptionalFieldOf("lobbyOfflineTimeoutTicks", DEFAULT_LOBBY_OFFLINE_TIMEOUT_TICKS).forGetter(LifecycleTimings::lobbyOfflineTimeoutTicks),
+            Codec.INT.lenientOptionalFieldOf("respawnTimeTicks", DEFAULT_RESPAWN_TIME_TICKS).forGetter(LifecycleTimings::respawnTimeTicks),
+            Codec.INT.lenientOptionalFieldOf("deathTimePenaltyTicks", DEFAULT_DEATH_TIME_PENALTY_TICKS).forGetter(LifecycleTimings::deathTimePenaltyTicks),
+            Codec.DOUBLE.lenientOptionalFieldOf("hpScalePerPlayer", DEFAULT_HP_SCALE_PER_PLAYER).forGetter(LifecycleTimings::hpScalePerPlayer),
+            Codec.DOUBLE.lenientOptionalFieldOf("hpScalePerWave", DEFAULT_HP_SCALE_PER_WAVE).forGetter(LifecycleTimings::hpScalePerWave)
         ).apply(i, LifecycleTimings::new));
     }
 
     private record RewardCurve(double currencyBase, double currencyExp, double xpBase, double xpExp) {
         static final RewardCurve DEFAULT = new RewardCurve(DEFAULT_CURRENCY_BASE, DEFAULT_CURRENCY_EXP, DEFAULT_XP_BASE, DEFAULT_XP_EXP);
         static final Codec<RewardCurve> CODEC = RecordCodecBuilder.create(i -> i.group(
-            Codec.DOUBLE.optionalFieldOf("currencyBase", DEFAULT_CURRENCY_BASE).forGetter(RewardCurve::currencyBase),
-            Codec.DOUBLE.optionalFieldOf("currencyExp", DEFAULT_CURRENCY_EXP).forGetter(RewardCurve::currencyExp),
-            Codec.DOUBLE.optionalFieldOf("xpBase", DEFAULT_XP_BASE).forGetter(RewardCurve::xpBase),
-            Codec.DOUBLE.optionalFieldOf("xpExp", DEFAULT_XP_EXP).forGetter(RewardCurve::xpExp)
+            Codec.DOUBLE.lenientOptionalFieldOf("currencyBase", DEFAULT_CURRENCY_BASE).forGetter(RewardCurve::currencyBase),
+            Codec.DOUBLE.lenientOptionalFieldOf("currencyExp", DEFAULT_CURRENCY_EXP).forGetter(RewardCurve::currencyExp),
+            Codec.DOUBLE.lenientOptionalFieldOf("xpBase", DEFAULT_XP_BASE).forGetter(RewardCurve::xpBase),
+            Codec.DOUBLE.lenientOptionalFieldOf("xpExp", DEFAULT_XP_EXP).forGetter(RewardCurve::xpExp)
         ).apply(i, RewardCurve::new));
     }
 
@@ -1239,14 +1382,16 @@ public class ArenaControllerBlockEntity extends BlockEntity
         List<InstanceRunEntry> activeRuns,
         List<net.ledok.arenas_ld.activity.InstanceKey> pendingRemovalKeys
     ) {
+        // Number and on/off knobs are lenient: a bad value falls back to its default instead of failing the whole
+        // State. Lists, maps and ids stay strict, since a silent default there loses data (BrokenSave keeps those).
         static final Codec<State> CODEC = RecordCodecBuilder.create(i -> i.group(
-            LifecycleTimings.CODEC.optionalFieldOf("lifecycle", LifecycleTimings.DEFAULT).forGetter(State::lifecycle),
-            Codec.INT.optionalFieldOf("maxPartySize", DEFAULT_MAX_PARTY_SIZE).forGetter(State::maxPartySize),
-            Codec.INT.optionalFieldOf("inviteExpiryTicks", DEFAULT_INVITE_EXPIRY_TICKS).forGetter(State::inviteExpiryTicks),
-            Codec.INT.optionalFieldOf("cooldownTicks", DEFAULT_COOLDOWN_TICKS).forGetter(State::cooldownTicks),
-            Codec.INT.optionalFieldOf("closeTimerSeconds", DEFAULT_CLOSE_TIMER_SECONDS).forGetter(State::closeTimerSeconds),
-            Codec.INT.optionalFieldOf("maxWave", DEFAULT_MAX_WAVE).forGetter(State::maxWave),
-            RewardCurve.CODEC.optionalFieldOf("rewardCurve", RewardCurve.DEFAULT).forGetter(State::rewardCurve),
+            LifecycleTimings.CODEC.lenientOptionalFieldOf("lifecycle", LifecycleTimings.DEFAULT).forGetter(State::lifecycle),
+            Codec.INT.lenientOptionalFieldOf("maxPartySize", DEFAULT_MAX_PARTY_SIZE).forGetter(State::maxPartySize),
+            Codec.INT.lenientOptionalFieldOf("inviteExpiryTicks", DEFAULT_INVITE_EXPIRY_TICKS).forGetter(State::inviteExpiryTicks),
+            Codec.INT.lenientOptionalFieldOf("cooldownTicks", DEFAULT_COOLDOWN_TICKS).forGetter(State::cooldownTicks),
+            Codec.INT.lenientOptionalFieldOf("closeTimerSeconds", DEFAULT_CLOSE_TIMER_SECONDS).forGetter(State::closeTimerSeconds),
+            Codec.INT.lenientOptionalFieldOf("maxWave", DEFAULT_MAX_WAVE).forGetter(State::maxWave),
+            RewardCurve.CODEC.lenientOptionalFieldOf("rewardCurve", RewardCurve.DEFAULT).forGetter(State::rewardCurve),
             InstanceEntry.CODEC.listOf().optionalFieldOf("instances", List.of()).forGetter(State::instances),
             Lobby.CODEC.listOf().optionalFieldOf("lobbies", List.of()).forGetter(State::lobbies),
             UUIDUtil.CODEC.listOf().optionalFieldOf("queuedLobbyIds", List.of()).forGetter(State::queuedLobbyIds),
@@ -1259,15 +1404,30 @@ public class ArenaControllerBlockEntity extends BlockEntity
         ).apply(i, State::new));
     }
 
+
+    /**
+     * The State keys holding live run data rather than settings: while a failed save is kept (BrokenSave) these are
+     * still saved from memory, so a run that ended isn't restored at the next boot and one started since isn't lost.
+     * An instance entry's status and cooldown are runtime too (INSTANCE_RUNTIME).
+     */
+    private static final List<String> RUNTIME_STATE_KEYS = List.of("lobbies", "queuedLobbyIds", "pendingInvites", "pendingJoinRequests",
+        "leaderboard", "pendingInstanceRemovals", "activeRuns", "pendingRemovalKeys");
+    private static final java.util.function.BiConsumer<CompoundTag, CompoundTag> INSTANCE_RUNTIME =
+        net.ledok.arenas_ld.util.BrokenSave.liveListFields("instances", List.of("spawnerPos", "dimension"),
+            List.of("status", "cooldownTicksRemaining"),
+            Map.of("status", net.minecraft.nbt.StringTag.valueOf(InstanceStatus.FREE.name()),
+                "cooldownTicksRemaining", net.minecraft.nbt.IntTag.valueOf(0)));
+
+    @Override
+    public net.ledok.arenas_ld.util.BrokenSave brokenSave() {
+        return brokenSave;
+    }
+
     @Override
     protected void saveAdditional(CompoundTag nbt, HolderLookup.Provider registryLookup) {
         super.saveAdditional(nbt, registryLookup);
         breakableBlocks.save(nbt);
-        List<InstanceEntry> instanceEntries = new ArrayList<>();
-        for (ArenaInstanceState inst : instances) {
-            instanceEntries.add(new InstanceEntry(inst.spawnerPos(), inst.dimension().location().toString(),
-                inst.status().name(), inst.cooldownTicksRemaining()));
-        }
+        List<InstanceEntry> instanceEntries = instanceEntries();
         List<InstanceRunEntry> runEntries = new ArrayList<>(activeRuns.size());
         for (ArenaRun run : activeRuns.values()) {
             runEntries.add(new InstanceRunEntry(run.spawnerPos(), run));
@@ -1281,9 +1441,12 @@ public class ArenaControllerBlockEntity extends BlockEntity
             new ArrayList<>(leaderboard),
             pendingInstanceRemovals.stream().map(net.ledok.arenas_ld.activity.InstanceKey::pos).toList(), // read by versions before keys
             runEntries, new ArrayList<>(pendingInstanceRemovals));
-        State.CODEC.encodeStart(NbtOps.INSTANCE, state)
-            .resultOrPartial(err -> ArenasLdMod.LOGGER.error("Failed to save ArenaController at {}: {}", worldPosition, err))
-            .ifPresent(tag -> nbt.put("State", tag));
+        java.util.Optional<Tag> encoded = State.CODEC.encodeStart(NbtOps.INSTANCE, state)
+            .resultOrPartial(err -> ArenasLdMod.LOGGER.error("Failed to save ArenaController at {}: {}", worldPosition, err));
+        // A save that failed to load keeps its settings; the runs, lobbies and instance states are saved from memory.
+        if (!brokenSave.writeTo(nbt, "State", encoded, RUNTIME_STATE_KEYS, INSTANCE_RUNTIME)) {
+            encoded.ifPresent(tag -> nbt.put("State", tag));
+        }
         nbt.putString("ArenaName", arenaName);
         if (activityId != null) nbt.putString("ActivityId", activityId.toString());
     }
@@ -1291,14 +1454,21 @@ public class ArenaControllerBlockEntity extends BlockEntity
     @Override
     protected void loadAdditional(CompoundTag nbt, HolderLookup.Provider registryLookup) {
         super.loadAdditional(nbt, registryLookup);
+        settingsLoadFailed = false;
+        brokenSave.clear();
         breakableBlocks = net.ledok.arenas_ld.util.BreakableBlocks.load(nbt);
         arenaName = nbt.getString("ArenaName");
         activityId = nbt.contains("ActivityId") ? ResourceLocation.tryParse(nbt.getString("ActivityId")) : null;
         loadedWithoutId = activityId == null;
         if (!nbt.contains("State", Tag.TAG_COMPOUND)) return;
         State.CODEC.parse(NbtOps.INSTANCE, nbt.get("State"))
-            .resultOrPartial(err -> ArenasLdMod.LOGGER.error("Failed to load ArenaController at {}: {}", worldPosition, err))
+            .resultOrPartial(err -> {
+                settingsLoadFailed = true;
+                brokenSave.keep(this, nbt.get("State"), err);
+                ArenasLdMod.LOGGER.error("Failed to load ArenaController at {}: {}", worldPosition, err);
+            })
             .ifPresent(state -> {
+                brokenSave.markApplied();
                 disconnectGraceTicks = state.lifecycle().disconnectGraceTicks();
                 lobbyOfflineTimeoutTicks = state.lifecycle().lobbyOfflineTimeoutTicks();
                 respawnTimeTicks = state.lifecycle().respawnTimeTicks();
@@ -1341,6 +1511,11 @@ public class ArenaControllerBlockEntity extends BlockEntity
                 }
                 activeRuns.clear();
                 for (InstanceRunEntry ire : state.activeRuns()) activeRuns.put(ire.run().instanceKey(), ire.run());
+                // A reload in place (level already set); a no-op at world boot, setLevel indexes then.
+                // Not for a pasted copy of a live controller (see setLevel).
+                if (!net.ledok.arenas_ld.activity.ActivityRegistry.isUnclaimedCopy(this)) {
+                    net.ledok.arenas_ld.util.RunIndex.indexRuns(this);
+                }
             });
     }
 
@@ -1352,8 +1527,23 @@ public class ArenaControllerBlockEntity extends BlockEntity
 
     @Override
     public CompoundTag getUpdateTag(HolderLookup.Provider registryLookup) {
-        // Clients only need the instance list; runs, lobbies and tier configs stay on the server.
-        return net.ledok.arenas_ld.util.ControllerSyncTag.redact(saveWithoutMetadata(registryLookup));
+        // Allowlist (ControllerSyncTag): clients get the instance list; runs, lobbies, invites, the reward curve and
+        // the leaderboard stay on the server. The knobs go as their defaults, which the codec leaves out of the tag.
+        State clientState = new State(
+            LifecycleTimings.DEFAULT, DEFAULT_MAX_PARTY_SIZE, DEFAULT_INVITE_EXPIRY_TICKS, DEFAULT_COOLDOWN_TICKS,
+            DEFAULT_CLOSE_TIMER_SECONDS, DEFAULT_MAX_WAVE, RewardCurve.DEFAULT, instanceEntries(), List.of(), List.of(),
+            List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+        return net.ledok.arenas_ld.util.ControllerSyncTag.build(State.CODEC, clientState, "ArenaName", arenaName,
+            activityId, worldPosition);
+    }
+
+    private List<InstanceEntry> instanceEntries() {
+        List<InstanceEntry> entries = new ArrayList<>(instances.size());
+        for (ArenaInstanceState inst : instances) {
+            entries.add(new InstanceEntry(inst.spawnerPos(), inst.dimension().location().toString(),
+                inst.status().name(), inst.cooldownTicksRemaining()));
+        }
+        return entries;
     }
 
     private static ResourceKey<Level> parseDimension(String id) {
@@ -1388,7 +1578,9 @@ public class ArenaControllerBlockEntity extends BlockEntity
         Set<UUID> inRun = new HashSet<>();
         for (Lobby lobby : lobbies) {
             (lobby.status() == LobbyStatus.IN_RUN ? inRun : inLobby).addAll(lobby.members());
-            if (lobby == own || (lobby.status() != LobbyStatus.DISBANDED && lobby.visibility() != LobbyVisibility.PRIVATE)) {
+            if (lobby == own || (lobby.status() != LobbyStatus.DISBANDED && lobby.visibility() != LobbyVisibility.PRIVATE
+                && (lobby.visibility() != LobbyVisibility.FRIENDS
+                    || net.ledok.arenas_ld.util.InviteCandidates.friendsLobbyAdmits(player, lobby, pendingInvites)))) {
                 shown.add(lobby);
             }
         }

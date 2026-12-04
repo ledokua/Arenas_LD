@@ -18,6 +18,8 @@ import java.util.List;
  * @param skillExperiencePerWin Puffish skills XP granted to each loot-eligible player on win. 0 = none.
  * @param allowBlockBreaking run players may break the run's breakable blocks ({@code run_breakable_blocks}).
  * @param rewardCommands commands run as the server on win (see {@link net.ledok.arenas_ld.util.RewardCommands}).
+ * @param runLevel the tier's run level (rental kit cap, run records, lobby card), set by the admin; -1 = read it from
+ *                 the loot table id ({@code level_N}, the shape before 4.47.0). See {@link #effectiveRunLevel()}.
  */
 public record TierConfig(
     double healthMultiplier,
@@ -28,18 +30,27 @@ public record TierConfig(
     long rewardCurrency,
     int skillExperiencePerWin,
     List<String> rewardCommands,
-    boolean allowBlockBreaking
+    boolean allowBlockBreaking,
+    int runLevel
 ) {
     public TierConfig {
         rewardCommands = rewardCommands == null ? List.of() : List.copyOf(rewardCommands);
     }
+
+    /** Highest run level an admin can set; well past any real level, it only stops typos. */
+    public static final int MAX_RUN_LEVEL = 10_000;
+
+    /*
+     * No convenience constructor without runLevel on purpose: a field edit that rebuilt the record from its other
+     * components would silently reset an explicit level to "parse". Change one field through a with-er instead.
+     */
 
     /** A tier without block breaking (the shape before 4.23.0). */
     public TierConfig(double healthMultiplier, double damageMultiplier, String perPlayerLootTable,
                       int dungeonTimeSeconds, boolean enabled, long rewardCurrency, int skillExperiencePerWin,
                       List<String> rewardCommands) {
         this(healthMultiplier, damageMultiplier, perPlayerLootTable, dungeonTimeSeconds, enabled, rewardCurrency,
-            skillExperiencePerWin, rewardCommands, false);
+            skillExperiencePerWin, rewardCommands, false, -1);
     }
 
     /** A tier with no reward commands (the shape before 4.11.0). */
@@ -68,20 +79,42 @@ public record TierConfig(
             Codec.LONG.optionalFieldOf("rewardCurrency", 0L).forGetter(TierConfig::rewardCurrency),
             Codec.INT.optionalFieldOf("skillExperiencePerWin", 100).forGetter(TierConfig::skillExperiencePerWin),
             Codec.STRING.listOf().optionalFieldOf("rewardCommands", List.of()).forGetter(TierConfig::rewardCommands),
-            Codec.BOOL.optionalFieldOf("allowBlockBreaking", false).forGetter(TierConfig::allowBlockBreaking)
+            Codec.BOOL.optionalFieldOf("allowBlockBreaking", false).forGetter(TierConfig::allowBlockBreaking),
+            // 4.47.0: -1 (missing in older saves) keeps the level_N parse, so nothing changes until an admin sets it.
+            Codec.INT.optionalFieldOf("runLevel", -1).forGetter(TierConfig::runLevel)
         ).apply(instance, TierConfig::new)
     );
+
+    /**
+     * What this tier pays each winner, in the shape dungeons and raids share
+     * (see {@link net.ledok.arenas_ld.rewards.CompletionPayout}).
+     */
+    public net.ledok.arenas_ld.rewards.TierRewards rewards() {
+        return new net.ledok.arenas_ld.rewards.TierRewards(perPlayerLootTable, rewardCurrency, skillExperiencePerWin,
+            rewardCommands, effectiveRunLevel());
+    }
 
     /** This tier with other reward commands. */
     public TierConfig withRewardCommands(List<String> commands) {
         return new TierConfig(healthMultiplier, damageMultiplier, perPlayerLootTable, dungeonTimeSeconds, enabled,
-            rewardCurrency, skillExperiencePerWin, commands, allowBlockBreaking);
+            rewardCurrency, skillExperiencePerWin, commands, allowBlockBreaking, runLevel);
     }
 
     /** This tier with block breaking on or off. */
     public TierConfig withAllowBlockBreaking(boolean allow) {
         return new TierConfig(healthMultiplier, damageMultiplier, perPlayerLootTable, dungeonTimeSeconds, enabled,
-            rewardCurrency, skillExperiencePerWin, rewardCommands, allow);
+            rewardCurrency, skillExperiencePerWin, rewardCommands, allow, runLevel);
+    }
+
+    /** This tier with an explicit run level; -1 (or any negative) = read it from the loot table id again. */
+    public TierConfig withRunLevel(int level) {
+        return new TierConfig(healthMultiplier, damageMultiplier, perPlayerLootTable, dungeonTimeSeconds, enabled,
+            rewardCurrency, skillExperiencePerWin, rewardCommands, allowBlockBreaking, Math.max(-1, level));
+    }
+
+    /** The run level this tier stands for: the explicit one, else the loot table's {@code level_N}, else -1. */
+    public int effectiveRunLevel() {
+        return net.ledok.arenas_ld.stats.RunGear.levelFor(runLevel, perPlayerLootTable);
     }
 
     /**

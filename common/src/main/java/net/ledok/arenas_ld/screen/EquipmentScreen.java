@@ -78,7 +78,7 @@ public class EquipmentScreen extends FitCanvasHandledScreen<EquipmentScreenHandl
      */
     @Override
     public void onClose() {
-        ArenasNetwork.sendToServer(new ModPackets.OpenBlockMenuPayload(menu.blockEntity.getBlockPos()));
+        ArenasNetwork.sendToServer(new ModPackets.OpenBlockMenuPayload(menu.pos));
     }
 
     /** Never interpret an off-panel click as "throw the carried item out". */
@@ -128,8 +128,7 @@ public class EquipmentScreen extends FitCanvasHandledScreen<EquipmentScreenHandl
     }
 
     private void loadFromHandler() {
-        if (menu.equipmentProvider == null) return;
-        EquipmentData data = menu.equipmentProvider.getEquipment();
+        EquipmentData data = menu.initialEquipment;
         for (int i = 0; i < EquipmentData.SLOT_COUNT; i++) {
             chances[i] = data.chances[i];
         }
@@ -215,7 +214,7 @@ public class EquipmentScreen extends FitCanvasHandledScreen<EquipmentScreenHandl
     private void onSave() {
         ItemStack[] items = menu.currentItems();
         EquipmentData data = new EquipmentData(items, chances, dropChance);
-        ArenasNetwork.sendToServer(new ModPackets.UpdateEquipmentPayload(menu.blockEntity.getBlockPos(), data));
+        ArenasNetwork.sendToServer(new ModPackets.UpdateEquipmentPayload(menu.pos, data));
         this.onClose();
     }
 

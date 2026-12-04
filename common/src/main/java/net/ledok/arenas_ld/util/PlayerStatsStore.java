@@ -117,6 +117,24 @@ public class PlayerStatsStore extends SavedData {
         setDirty();
     }
 
+    /** How many players have lifetime stats, for the season reset preview. */
+    public int playerCount() {
+        return stats.size();
+    }
+
+    /**
+     * Staff starts a new season ({@code /arenasld activity season reset stats}): forgets every
+     * player's lifetime runs, wins and best wave. SavedData, so this is safe while the server runs.
+     *
+     * @return how many players' stats were removed
+     */
+    public int clear() {
+        int removed = stats.size();
+        stats.clear();
+        setDirty();
+        return removed;
+    }
+
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         ListTag list = new ListTag();

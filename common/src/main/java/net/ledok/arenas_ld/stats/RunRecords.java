@@ -1,6 +1,7 @@
 package net.ledok.arenas_ld.stats;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 import net.ledok.arenas_ld.ArenasLdMod;
 import net.ledok.arenas_ld.packet.RunDetailsPayload;
@@ -46,7 +47,8 @@ import java.util.zip.GZIPOutputStream;
  */
 public final class RunRecords {
     public static final int KEEP_DAYS = 30;
-    private static final Gson GSON = new Gson();
+    // Special floats are written rather than thrown on: a bad total must not crash the end of a run.
+    private static final Gson GSON = new GsonBuilder().serializeSpecialFloatingPointValues().create();
     private static final int RECENT_MAX = 64;
 
     /** One line of the index: what the history list shows. Newest last. */
@@ -228,7 +230,20 @@ public final class RunRecords {
             entry.gearPower.add(p.gear == null ? -1f : p.gear.powerAvg);
             entry.classes.add(p.gear == null || p.gear.playerClass == null ? "" : p.gear.playerClass);
             entry.loadouts.add(p.loadoutId == null ? "" : p.loadoutId);
-            if (!duel(entry)) {
+        }
+        // The index line (small) is serialized before anything is registered: this runs in a block entity's tick, so an
+        // entry that can't be written is logged and dropped instead of crashing the server or staying half-registered.
+        // The record itself (up to RunEvents.CAP events per player) is serialized on the IO thread below (4.47.0): it
+        // was built fresh by snapshot() and nothing changes it after this point (RECENT and the viewers only read it).
+        String line;
+        try {
+            line = GSON.toJson(entry);
+        } catch (RuntimeException e) {
+            ArenasLdMod.LOGGER.warn("[Arenas] Run stats: couldn't serialize the run record {}; it is not kept", record.runId, e);
+            return;
+        }
+        if (!duel(entry)) {
+            for (RunRecord.Player p : record.players) {
                 LAST.put(UUID.fromString(p.uuid), record.runId); // "/arenasld run last" stays the last dungeon/raid run
             }
         }
@@ -236,9 +251,16 @@ public final class RunRecords {
         RECENT.put(record.runId, record);
 
         Path dir = dir(server);
-        String json = GSON.toJson(record);
-        String line = GSON.toJson(entry);
         CompletableFuture.runAsync(() -> {
+            String json;
+            try {
+                json = GSON.toJson(record);
+            } catch (RuntimeException e) {
+                // No index line either, so after a restart the run isn't listed without its file.
+                ArenasLdMod.LOGGER.warn("[Arenas] Run stats: couldn't serialize the run record {}; its file is not written",
+                    record.runId, e);
+                return;
+            }
             synchronized (RunRecords.class) {
                 try {
                     Files.createDirectories(dir);
@@ -295,7 +317,7 @@ public final class RunRecords {
         RunRecord recent = RECENT.get(runId);
         if (recent != null) {
             RunDetails.viewingRecord(viewer, recent);
-            ArenasNetwork.sendToPlayer(viewer, RunDetails.fromRecord(recent, staff, false, viewer.server.registryAccess()).opening(true));
+            ArenasNetwork.sendToPlayer(viewer, RunDetails.fromRecord(recent, staff, false, viewer.server.registryAccess(), viewer.getUUID()).opening(true));
             return true;
         }
         if (!known(runId) || !runId.matches("[0-9]+-[a-z0-9_.-]+")) {
@@ -324,7 +346,7 @@ public final class RunRecords {
             }
             RECENT.put(runId, record);
             RunDetails.viewingRecord(player, record);
-            ArenasNetwork.sendToPlayer(player, RunDetails.fromRecord(record, staff, false, player.server.registryAccess()).opening(true));
+            ArenasNetwork.sendToPlayer(player, RunDetails.fromRecord(record, staff, false, player.server.registryAccess(), player.getUUID()).opening(true));
         }));
         return true;
     }

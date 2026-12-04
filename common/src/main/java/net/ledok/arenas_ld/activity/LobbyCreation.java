@@ -130,16 +130,41 @@ public final class LobbyCreation {
             return List.of();
         }
         List<String> tables = host.rewardLootTables(tier);
+        // A reward table's exact items (a guaranteed chase item) come first: no loot table lists them.
+        List<ItemStack> fixed = tableItems(host, activity, tier);
+        if (tables.isEmpty() && !fixed.isEmpty()) {
+            return fixed;
+        }
         if (tables.isEmpty()) {
-            if (NO_TABLES_LOGGED.add(activity + "/" + difficulty)) {
+            // Keyed and logged by the resolved tier, never the raw client string: arbitrary strings from
+            // clients would otherwise grow this set (and the log) without bound.
+            String tierId = tier == null ? "" : ActivityHost.difficultyId(tier);
+            if (NO_TABLES_LOGGED.add(activity + "/" + tierId)) {
                 net.ledok.arenas_ld.ArenasLdMod.LOGGER.info("[Arenas] Possible drops: {} ({}) has no reward loot table "
-                    + "(per-player table or a 'loot give … loot <table>' reward command)", activity, difficulty);
+                    + "(per-player table or a 'loot give … loot <table>' reward command)", activity, tierId);
             }
             return List.of();
         }
-        List<ItemStack> out = new ArrayList<>();
+        List<ItemStack> out = new ArrayList<>(fixed);
         for (ItemStack stack : LootPreview.items(server, tables)) {
             out.add(stack.copy());
+        }
+        return out;
+    }
+
+    /** The reward table's exact pool items for {@code tier}, one per item (the preview shows kinds, not counts). */
+    private static List<ItemStack> tableItems(ActivityHost host, ResourceLocation activity, @Nullable DifficultyTier tier) {
+        // Arenas pay per wave and never read reward tables.
+        var table = host.asBlockEntity() instanceof net.ledok.arenas_ld.arena.blockentity.ArenaControllerBlockEntity
+            ? null : net.ledok.arenas_ld.rewards.RewardTables.forActivity(activity);
+        if (table == null) {
+            return List.of();
+        }
+        List<ItemStack> out = new ArrayList<>();
+        for (ItemStack stack : table.fixedItems(tier)) {
+            if (out.stream().noneMatch(seen -> ItemStack.isSameItemSameComponents(seen, stack))) {
+                out.add(stack.copyWithCount(1));
+            }
         }
         return out;
     }
@@ -156,7 +181,8 @@ public final class LobbyCreation {
             return 0;
         }
         List<String> tables = host.rewardLootTables(tier);
-        return tables.isEmpty() ? 0 : LootPreview.count(server, tables);
+        int fixed = tableItems(host, activity, tier).size();
+        return fixed + (tables.isEmpty() ? 0 : LootPreview.count(server, tables));
     }
 
     /** The tier for a difficulty id; null for blank (keep / arenas). */

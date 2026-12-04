@@ -29,6 +29,8 @@ public final class ArenasClientConfig {
     public String run_hud_style = "new";
     // End-of-run loot reveal: "new" (on a dark backing panel) or "classic" (the items alone, as before 4.34.0).
     public String loot_reveal_style = "new";
+    // A soft tick each second while the run timer is nearly out (4.47.0): "off" (default) or "on".
+    public String run_timer_tick = "off";
 
     public static ArenasClientConfig get() {
         if (instance == null) {
@@ -62,6 +64,9 @@ public final class ArenasClientConfig {
         if (config.loot_reveal_style == null) {
             config.loot_reveal_style = "new";
         }
+        if (config.run_timer_tick == null) {
+            config.run_timer_tick = "off";
+        }
         // Writes back so new keys appear in the file.
         config.save();
         return config;
@@ -82,6 +87,10 @@ public final class ArenasClientConfig {
 
     public boolean classicRunHud() {
         return "classic".equals(run_hud_style);
+    }
+
+    public boolean runTimerTick() {
+        return "on".equals(run_timer_tick);
     }
 
     public boolean classicLootReveal() {

@@ -85,6 +85,14 @@ public interface LobbyHost {
     /** The requirement the player meets for {@code tier} (shown in green), or null. */
     @Nullable Component tierMet(DifficultyTier tier);
 
+    /**
+     * What {@code tier} means (mob health, damage taken, time limit, run level) for the lobby's difficulty card, or null
+     * for no card. Null by default, so arenas and outside hosts are unaffected (4.47.0).
+     */
+    default @Nullable net.ledok.arenas_ld.activity.TierSummary tierSummary(DifficultyTier tier) {
+        return null;
+    }
+
     List<RunModifierOption> modifierOptions();
 
     /** The "Modifiers: …" line of the own lobby (may be empty). */

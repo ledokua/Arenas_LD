@@ -36,12 +36,14 @@ import net.ledok.arenas_ld.platform.ArenasNetwork;
  * spawners (by their builder-given name when they have one). Picking one makes it the room's
  * acting spawner and switches the tool to MOB_SPAWN_POSITION, so world clicks edit that
  * spawner's spawn positions without walking over to it; the gear button opens the spawner's own
- * settings screen, as if the block were right-clicked.
+ * settings screen, as if the block were right-clicked. Above the list, the room's own row has a gear button
+ * that opens the Room Controller screen from anywhere (4.48.0).
  */
 public class DungeonToolScreen extends CanvasScreen {
 
     private static final float W = 210;
-    private static final float H = 229;
+    /** Fixed: the mode sections (the last one, Copy settings, adds a header and a button: 5 + 10 + 5 + 18). */
+    private static final float H = 267;
     private static final int SPAWNER_ROW_H = 18;
     private static final int SPAWNER_ROW_GAP = 3;
     private static final int SPAWNER_MAX_VISIBLE = 6;
@@ -100,6 +102,9 @@ public class DungeonToolScreen extends CanvasScreen {
         root.item(modeButton(DungeonToolItem.Mode.PROTECT_POSITION, current));
         root.item(modeButton(DungeonToolItem.Mode.GOAL_ZONE, current));
 
+        root.item(ArenasUi.sectionHeader(Component.translatable("screen.arenas_ld.dungeon_tool.section.copy")));
+        root.item(modeButton(DungeonToolItem.Mode.COPY_SETTINGS, current));
+
         buildSpawnerSection(root);
     }
 
@@ -122,6 +127,7 @@ public class DungeonToolScreen extends CanvasScreen {
             return;
         }
         root.item(ArenasUi.sectionHeader(Component.translatable("screen.arenas_ld.dungeon_tool.section.spawners")));
+        root.item(roomRow());
 
         Flex list = Flex.column().gap(SPAWNER_ROW_GAP);
         list.sizing(Sizing.fill(), Sizing.content());
@@ -171,6 +177,31 @@ public class DungeonToolScreen extends CanvasScreen {
             ArenasNetwork.sendToServer(new ModPackets.OpenBlockMenuPayload(pos));
             onClose();
         }));
+        return row;
+    }
+
+    /**
+     * The selected room itself (4.48.0): its name, and a gear button that opens the room's screen from here, so the
+     * room's name, objective and rewards are edited without walking back to its controller.
+     */
+    private Flex roomRow() {
+        Flex row = Flex.row().gap(SPAWNER_ROW_GAP).alignItems(Align.CENTER);
+        row.sizing(Sizing.fill(), Sizing.fixed(SPAWNER_ROW_H));
+        BlockPos roomPos = currentData(hand).sourcePos().orElse(BlockPos.ZERO);
+        var mc = Minecraft.getInstance();
+        RoomControllerBlockEntity room = mc.level == null ? null : DungeonToolItem.sourceRoom(mc.level, currentData(hand));
+        String name = room == null ? "" : room.getRoomName();
+        Component label = Component.translatable("screen.arenas_ld.dungeon_tool.room",
+            name == null || name.isBlank() ? roomPos.toShortString() : name);
+        var text = ArenasUi.label(100, label, ArenasUi.INK);
+        text.sizing(Sizing.expand(), Sizing.content());
+        row.item(text);
+        Button gear = new Button(18, SPAWNER_ROW_H, Component.literal("⚙"), () -> {
+            ArenasNetwork.sendToServer(new ModPackets.OpenBlockMenuPayload(roomPos));
+            onClose();
+        });
+        gear.tooltip(Component.translatable("screen.arenas_ld.dungeon_tool.room_settings"));
+        row.item(gear);
         return row;
     }
 
@@ -232,8 +263,8 @@ public class DungeonToolScreen extends CanvasScreen {
         if (spawners == null) {
             return H;
         }
-        // gap + section header (one text line) + gap + the list itself.
-        return H + 5 + 10 + 5 + visibleListHeight(spawners.size());
+        // gap + section header (one text line) + gap + the room row + gap + the list itself.
+        return H + 5 + 10 + 5 + SPAWNER_ROW_H + 5 + visibleListHeight(spawners.size());
     }
 
     private static DungeonToolDataComponent currentData(InteractionHand hand) {

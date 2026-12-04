@@ -2,9 +2,7 @@ package net.ledok.arenas_ld.dungeon.run;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
-import net.ledok.arenas_ld.dungeon.run.RunParticipant.ParticipantStatus;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
@@ -12,11 +10,9 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 /**
  * Mutable runtime state of an active (or just-ended) dungeon run.
@@ -52,18 +48,10 @@ public final class DungeonRun {
     private int closeTimerTicks;
     private int initialCloseTimerTicks;
     private final long startTick;
-    /** The run modifiers the lobby picked (config run_modifiers ids), fixed at run start. */
-    private final java.util.List<String> runModifiers = new java.util.ArrayList<>();
-    /** LuckPerms reward perks captured while each player was online in this run (see EndRewardPerks). */
-    private final Map<UUID, net.ledok.arenas_ld.util.EndRewardPerks> perkSnapshots = new HashMap<>();
-    private final Map<UUID, RunParticipant> participants;
-    private final Map<UUID, PlayerReturnPoint> returnPoints;
-    private final Map<UUID, DownedPlayer> downedPlayers;
-    private final Map<UUID, Long> disconnectedAt;
+    /** Participants, return points, downed/disconnected players, run modifiers and perk snapshots (shared with raids and arenas). */
+    private final RunCore core;
     /** Mob HP multiplier from the starting party size — frozen at run start, like the tier config. */
     private double partyHealthMultiplier = 1.0;
-    /** Saved by a build before 4.7.0, which force-loaded the run's chunks instead of holding tickets. */
-    private boolean legacyForcedChunks = false;
     // Branching-mode progression (legacy linear runs leave these untouched):
     /** Room the party is locked into (PENDING/ACTIVE), or null while EXPLORING. */
     @Nullable private BlockPos currentRoomPos = null;
@@ -117,10 +105,7 @@ public final class DungeonRun {
         this.closeTimerTicks = 0;
         this.initialCloseTimerTicks = 0;
         this.startTick = startTick;
-        this.participants = new LinkedHashMap<>();
-        this.returnPoints = new HashMap<>();
-        this.downedPlayers = new HashMap<>();
-        this.disconnectedAt = new HashMap<>();
+        this.core = new RunCore();
     }
 
     /**
@@ -140,10 +125,7 @@ public final class DungeonRun {
         int closeTimerTicks,
         int initialCloseTimerTicks,
         long startTick,
-        Map<UUID, RunParticipant> participants,
-        Map<UUID, PlayerReturnPoint> returnPoints,
-        Map<UUID, DownedPlayer> downedPlayers,
-        Map<UUID, Long> disconnectedAt
+        RunCore core
     ) {
         this.phase = phase;
         this.outcome = outcome;
@@ -158,10 +140,8 @@ public final class DungeonRun {
         this.closeTimerTicks = closeTimerTicks;
         this.initialCloseTimerTicks = initialCloseTimerTicks;
         this.startTick = startTick;
-        this.participants = new LinkedHashMap<>(participants);
-        this.returnPoints = new HashMap<>(returnPoints);
-        this.downedPlayers = new HashMap<>(downedPlayers);
-        this.disconnectedAt = new HashMap<>(disconnectedAt);
+        this.core = core;
+        core.applyLegacyHardcore(hardcoreEnabled);
     }
 
     // ---- Public getters ----
@@ -169,11 +149,13 @@ public final class DungeonRun {
     public DungeonPhase phase() { return phase; }
     public DungeonOutcome outcome() { return outcome; }
     public DifficultyTier tier() { return tier; }
-    public boolean legacyForcedChunks() { return legacyForcedChunks; }
     public double partyHealthMultiplier() { return partyHealthMultiplier; }
     public void setPartyHealthMultiplier(double multiplier) { this.partyHealthMultiplier = Math.max(1.0, multiplier); }
     public String ownerName() { return ownerName; }
     public TierConfig resolvedTierConfig() { return resolvedTierConfig; }
+    /** The activity's reward table, snapshotted at run start like the tier config (not saved with the run). */
+    private final net.ledok.arenas_ld.rewards.RewardTables.Snapshot rewardTable = new net.ledok.arenas_ld.rewards.RewardTables.Snapshot();
+    public net.ledok.arenas_ld.rewards.RewardTables.Snapshot rewardTable() { return rewardTable; }
     public boolean hardcoreEnabled() { return hardcoreEnabled; }
     public BlockPos dbsPos() { return dbsPos; }
     public ResourceKey<Level> dbsDimension() { return dbsDimension; }
@@ -189,18 +171,14 @@ public final class DungeonRun {
     public int initialCloseTimerTicks() { return initialCloseTimerTicks; }
     public long startTick() { return startTick; }
 
-    public Map<UUID, RunParticipant> participants() {
-        return Collections.unmodifiableMap(participants);
-    }
-    public Map<UUID, PlayerReturnPoint> returnPoints() {
-        return Collections.unmodifiableMap(returnPoints);
-    }
-    public Map<UUID, DownedPlayer> downedPlayers() {
-        return Collections.unmodifiableMap(downedPlayers);
-    }
-    public Map<UUID, Long> disconnectedAt() {
-        return Collections.unmodifiableMap(disconnectedAt);
-    }
+    public Map<UUID, RunParticipant> participants() { return core.participants(); }
+    /** How many players started the run (the party-size reward factor), see {@link RunCore#startPartySize}. */
+    public int startPartySize() { return core.startPartySize(); }
+    /** How many players are still in the run (the winners a payout pays), see {@link RunCore#finishPartySize}. */
+    public int finishPartySize() { return core.finishPartySize(); }
+    public Map<UUID, PlayerReturnPoint> returnPoints() { return core.returnPoints(); }
+    public Map<UUID, DownedPlayer> downedPlayers() { return core.downedPlayers(); }
+    public Map<UUID, Long> disconnectedAt() { return core.disconnectedAt(); }
 
     // ---- Package-private mutators (called by lifecycle code in Phase E) ----
 
@@ -233,7 +211,7 @@ public final class DungeonRun {
     void setInitialCloseTimerTicks(int ticks) { this.initialCloseTimerTicks = ticks; }
 
     /** Mutable on purpose: the lifecycle snapshots at run start and refreshes at payout. */
-    public Map<UUID, net.ledok.arenas_ld.util.EndRewardPerks> perkSnapshots() { return perkSnapshots; }
+    public Map<UUID, net.ledok.arenas_ld.util.EndRewardPerks> perkSnapshots() { return core.perkSnapshots(); }
     /** The run's live combat stats; its totals go into the run's save. */
     private net.ledok.arenas_ld.stats.RunStats runStats;
     private boolean restoredIndexRegistered;
@@ -268,43 +246,33 @@ public final class DungeonRun {
         return runStats;
     }
 
-    public java.util.List<String> runModifiers() { return java.util.Collections.unmodifiableList(runModifiers); }
-    public void setRunModifiers(java.util.Collection<String> ids) { runModifiers.clear(); runModifiers.addAll(ids); }
-    void addParticipant(RunParticipant p) { participants.put(p.playerUuid(), p); }
-    void updateParticipant(RunParticipant p) { participants.put(p.playerUuid(), p); }
-    void removeParticipant(UUID uuid) { participants.remove(uuid); }
+    public java.util.List<String> runModifiers() { return core.runModifiers(); }
+    public void setRunModifiers(java.util.Collection<String> ids) { core.setRunModifiers(ids); }
+    void addParticipant(RunParticipant p) { core.putParticipant(p); }
+    void updateParticipant(RunParticipant p) { core.putParticipant(p); }
+    void removeParticipant(UUID uuid) { core.removeParticipant(uuid); }
 
-    void setReturnPoint(UUID uuid, PlayerReturnPoint rp) { returnPoints.put(uuid, rp); }
-    void removeReturnPoint(UUID uuid) { returnPoints.remove(uuid); }
+    void setReturnPoint(UUID uuid, PlayerReturnPoint rp) { core.setReturnPoint(uuid, rp); }
+    void removeReturnPoint(UUID uuid) { core.removeReturnPoint(uuid); }
 
-    void setDowned(DownedPlayer dp) { downedPlayers.put(dp.playerUuid(), dp); }
-    void clearDowned(UUID uuid) { downedPlayers.remove(uuid); }
-    void markDisconnected(UUID uuid, long tick) { disconnectedAt.put(uuid, tick); }
-    void clearDisconnected(UUID uuid) { disconnectedAt.remove(uuid); }
+    void setDowned(DownedPlayer dp) { core.setDowned(dp); }
+    void clearDowned(UUID uuid) { core.clearDowned(uuid); }
+    void markDisconnected(UUID uuid, long tick) { core.markDisconnected(uuid, tick); }
+    void clearDisconnected(UUID uuid) { core.clearDisconnected(uuid); }
 
     // ---- Convenience predicates ----
 
     /** True if the player is currently within their disconnect grace window. */
-    public boolean isDisconnected(UUID uuid) { return disconnectedAt.containsKey(uuid); }
+    public boolean isDisconnected(UUID uuid) { return core.isDisconnected(uuid); }
 
     /** True if the player has an active downed (awaiting-respawn) entry. */
-    public boolean isDowned(UUID uuid) { return downedPlayers.containsKey(uuid); }
+    public boolean isDowned(UUID uuid) { return core.isDowned(uuid); }
 
     /** UUIDs of participants whose status is exactly ACTIVE. */
-    public Set<UUID> activeParticipantUuids() {
-        return participants.values().stream()
-            .filter(p -> p.status() == ParticipantStatus.ACTIVE)
-            .map(RunParticipant::playerUuid)
-            .collect(Collectors.toUnmodifiableSet());
-    }
+    public Set<UUID> activeParticipantUuids() { return core.activeParticipantUuids(); }
 
     /** UUIDs of participants eligible for loot at win — any status except REMOVED. */
-    public Set<UUID> lootEligibleUuids() {
-        return participants.values().stream()
-            .filter(RunParticipant::isEligibleForLoot)
-            .map(RunParticipant::playerUuid)
-            .collect(Collectors.toUnmodifiableSet());
-    }
+    public Set<UUID> lootEligibleUuids() { return core.lootEligibleUuids(); }
 
     /** True only when phase == DONE. */
     public boolean isFinished() {
@@ -335,7 +303,8 @@ public final class DungeonRun {
         this.pendingGraceTicks = progress.pendingGraceTicks();
     }
 
-    /** The original 16 fields — kept in their own group because DFU caps group() at 16 entries. */
+    /** The original fields, the shared per-player ones flattened in from {@link RunCore#MAP_CODEC} under their old keys
+     *  — kept in their own group because DFU caps group() at 16 entries. */
     private static final com.mojang.serialization.MapCodec<DungeonRun> BASE_CODEC = RecordCodecBuilder.mapCodec(instance ->
         instance.group(
             DungeonPhase.CODEC.fieldOf("phase").forGetter(DungeonRun::phase),
@@ -350,14 +319,7 @@ public final class DungeonRun {
             Codec.INT.fieldOf("closeTimerTicks").forGetter(DungeonRun::closeTimerTicks),
             Codec.INT.optionalFieldOf("initialCloseTimerTicks", 0).forGetter(DungeonRun::initialCloseTimerTicks),
             Codec.LONG.fieldOf("startTick").forGetter(DungeonRun::startTick),
-            Codec.unboundedMap(UUIDUtil.STRING_CODEC, RunParticipant.CODEC)
-                .fieldOf("participants").forGetter(DungeonRun::participants),
-            Codec.unboundedMap(UUIDUtil.STRING_CODEC, PlayerReturnPoint.CODEC)
-                .fieldOf("returnPoints").forGetter(DungeonRun::returnPoints),
-            Codec.unboundedMap(UUIDUtil.STRING_CODEC, DownedPlayer.CODEC)
-                .fieldOf("downedPlayers").forGetter(DungeonRun::downedPlayers),
-            Codec.unboundedMap(UUIDUtil.STRING_CODEC, Codec.LONG)
-                .optionalFieldOf("disconnectedAt", Map.of()).forGetter(DungeonRun::disconnectedAt)
+            RunCore.MAP_CODEC.forGetter(run -> run.core)
         ).apply(instance, DungeonRun::new)
     );
 
@@ -366,21 +328,17 @@ public final class DungeonRun {
             BASE_CODEC.forGetter(run -> run),
             Codec.DOUBLE.optionalFieldOf("partyHealthMultiplier", 1.0).forGetter(DungeonRun::partyHealthMultiplier),
             RoomProgress.CODEC.optionalFieldOf("roomProgress", RoomProgress.EMPTY).forGetter(DungeonRun::snapshotRoomProgress),
-            net.ledok.arenas_ld.util.EndRewardPerks.SNAPSHOT_CODEC.optionalFieldOf("perkSnapshots", Map.of()).forGetter(DungeonRun::perkSnapshots),
-            // Absent in saves from before 4.7.0: those runs force-loaded their chunks.
-            Codec.BOOL.optionalFieldOf("chunkTickets", false).forGetter(run -> !run.legacyForcedChunks),
-            Codec.STRING.listOf().optionalFieldOf("runModifiers", java.util.List.of()).forGetter(r -> r.runModifiers),
+            // Always true since 4.7.0 (runs hold chunk tickets). The pre-4.7.0 force-load cleanup is gone in 4.47.0,
+            // so a read value is ignored; it is still written so a rollback to an older build doesn't take a run
+            // saved now for a force-loading one. The default stays false: a default-equal value is not written.
+            Codec.BOOL.optionalFieldOf("chunkTickets", false).forGetter(run -> true),
             net.ledok.arenas_ld.stats.RunStatsSave.CODEC.optionalFieldOf("runStats", "").forGetter(DungeonRun::runStatsForSave),
             Codec.BOOL.optionalFieldOf("practice", false).forGetter(DungeonRun::practice)
-        ).apply(instance, (run, partyHealthMultiplier, roomProgress, perkSnapshots, chunkTickets, runModifiers, runStats, practice) -> {
+        ).apply(instance, (run, partyHealthMultiplier, roomProgress, chunkTickets, runStats, practice) -> {
             run.practice = practice;
             run.savedRunStats = runStats;
-            // Saved before hardcore became the hardcore_run modifier: the flag alone means it.
-            run.runModifiers.addAll(net.ledok.arenas_ld.rewards.RunModifierCatalog.withLegacyHardcore(runModifiers, run.hardcoreEnabled()));
             run.setPartyHealthMultiplier(partyHealthMultiplier);
             run.applyRoomProgress(roomProgress);
-            run.perkSnapshots.putAll(perkSnapshots);
-            run.legacyForcedChunks = !chunkTickets;
             return run;
         })
     );

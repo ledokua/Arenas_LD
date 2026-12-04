@@ -156,15 +156,33 @@ class DungeonRunTest {
     }
 
     @Test
-    void newRunsHoldTicketsAndOldSavesForceLoaded() {
+    void chunkTicketsKeyIsWrittenAndOldSavesStillLoad() {
         DungeonRun fresh = freshRun();
-        assertFalse(fresh.legacyForcedChunks());
-        Tag encoded = DungeonRun.CODEC.encodeStart(NbtOps.INSTANCE, fresh).getOrThrow();
-        assertFalse(DungeonRun.CODEC.parse(NbtOps.INSTANCE, encoded).getOrThrow().legacyForcedChunks());
+        net.minecraft.nbt.CompoundTag encoded = (net.minecraft.nbt.CompoundTag) DungeonRun.CODEC.encodeStart(NbtOps.INSTANCE, fresh).getOrThrow();
+        // Still written (true) so a rollback to a build before 4.47.0 doesn't read the run as a pre-4.7.0 one.
+        assertTrue(encoded.getBoolean("chunkTickets"));
 
-        // A run saved before 4.7.0 has no chunkTickets key: its chunks were force-loaded.
-        net.minecraft.nbt.CompoundTag old = (net.minecraft.nbt.CompoundTag) encoded.copy();
+        // A run saved before 4.7.0 has no chunkTickets key; since 4.47.0 that is simply ignored.
+        net.minecraft.nbt.CompoundTag old = encoded.copy();
         old.remove("chunkTickets");
-        assertTrue(DungeonRun.CODEC.parse(NbtOps.INSTANCE, old).getOrThrow().legacyForcedChunks());
+        assertEquals(fresh.startTick(), DungeonRun.CODEC.parse(NbtOps.INSTANCE, old).getOrThrow().startTick());
+    }
+
+    @Test
+    void sharedRunCoreKeysStayAtTheTopLevel() {
+        DungeonRun run = freshRun();
+        run.addParticipant(new RunParticipant(UUID_A, "Alice", ParticipantStatus.ACTIVE, 0L));
+        run.markDisconnected(UUID_A, 77L);
+        run.setRunModifiers(java.util.List.of("hardcore_run"));
+        net.minecraft.nbt.CompoundTag encoded = (net.minecraft.nbt.CompoundTag) DungeonRun.CODEC.encodeStart(NbtOps.INSTANCE, run).getOrThrow();
+        // RunCore is flattened: saves keep the keys the three run classes always used.
+        assertTrue(encoded.contains("participants"));
+        assertTrue(encoded.contains("returnPoints"));
+        assertTrue(encoded.contains("downedPlayers"));
+        assertTrue(encoded.contains("disconnectedAt"));
+        assertTrue(encoded.contains("runModifiers"));
+        DungeonRun decoded = DungeonRun.CODEC.parse(NbtOps.INSTANCE, encoded).getOrThrow();
+        assertEquals(77L, decoded.disconnectedAt().get(UUID_A));
+        assertEquals(java.util.List.of("hardcore_run"), decoded.runModifiers());
     }
 }

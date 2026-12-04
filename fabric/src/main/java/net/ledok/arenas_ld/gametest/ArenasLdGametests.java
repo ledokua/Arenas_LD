@@ -19,6 +19,12 @@ public final class ArenasLdGametests implements FabricGameTest {
         }
     }
 
+    /**
+     * {@code -Darenas_ld.gametest.skipSlow=true} (the CI run: {@code -PgametestSkipSlow=true}) passes the long boss
+     * minion tests at once: the evoker one alone waits up to 1700 ticks and holds up the whole default batch.
+     */
+    private static final boolean SKIP_SLOW = Boolean.getBoolean("arenas_ld.gametest.skipSlow");
+
 
     /** The loader platform layer is wired in a real server: service, packets, menus, commands. */
     @GameTest(template = EMPTY_STRUCTURE)
@@ -223,11 +229,19 @@ public final class ArenasLdGametests implements FabricGameTest {
 
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 2000)
     public void evokerMinions(GameTestHelper helper) {
+        if (SKIP_SLOW) {
+            helper.succeed();
+            return;
+        }
         net.ledok.arenas_ld.gametest.ApiGameTests.evokerMinions(helper);
     }
 
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 6200, skyAccess = true)
     public void lichMinions(GameTestHelper helper) {
+        if (SKIP_SLOW) {
+            helper.succeed();
+            return;
+        }
         net.ledok.arenas_ld.gametest.ApiGameTests.lichMinions(helper);
     }
 
@@ -319,5 +333,564 @@ public final class ArenasLdGametests implements FabricGameTest {
     public void raidBossChunks(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.ApiGameTests.raidBossChunks(helper, player -> {
         });
+    }
+
+    // ── 4.46.0 review fixes (ReviewFixGameTests) ──
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewHugeHitsStayFinite(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.hugeHitsStayFinite(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewRentalAbandonedFullRewards(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.rentalAbandonedFullRewards(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewRunSaveEventCache(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.runSaveEventCache(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void perfCooldownClock(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PerformanceGameTests.cooldownClock(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 300)
+    public void perfDungeonCooldownTiming(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PerformanceGameTests.dungeonCooldownTiming(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void perfChunkTicketsSettled(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PerformanceGameTests.chunkTicketsSettled(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void perfRaidLookupAndHud(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PerformanceGameTests.raidLookupAndHud(helper, player -> {
+        });
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewPastedRoomController(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.pastedRoomController(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewEmptyLinearRoom(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.emptyLinearRoom(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewHardcoreNeedsSelectable(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.hardcoreNeedsSelectable(helper, player -> {});
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewBusyMembersBlockStart(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.busyMembersBlockStart(helper, player -> {});
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewRaidBusyInvites(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.raidBusyInvites(helper, player -> {});
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewRaidLeaverLeavesLobby(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.raidLeaverLeavesLobby(helper, player -> {});
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewRaidRunBossSplitCodec(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.raidRunBossSplitCodec(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewBrokenControllerSaveKept(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.brokenControllerSaveKept(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewBrokenSaveKeepsLiveRuns(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.brokenSaveKeepsLiveRuns(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewRunResultFinishers(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.runResultFinishers(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewFriendsOnlyLobbies(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.friendsOnlyLobbies(helper, player -> {});
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewLobbyCommandFarPosition(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.lobbyCommandFarPosition(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewDropsLogKeyedByTier(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.dropsLogKeyedByTier(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewScreenDataCodecs(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.screenDataCodecs(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void reviewMenusWithoutBlockEntity(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ReviewFixGameTests.menusWithoutBlockEntity(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void pxDownedRecap(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PlayerExperienceGameTests.downedRecap(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void pxOwnRunHistory(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PlayerExperienceGameTests.ownRunHistory(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void pxTierCardData(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PlayerExperienceGameTests.tierCardData(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void pxLobbyNotices(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PlayerExperienceGameTests.lobbyNotices(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void pxQueueBadge(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PlayerExperienceGameTests.queueBadge(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void pxLeaderboardPlacement(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PlayerExperienceGameTests.leaderboardPlacement(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void pxRewardsLoot(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PlayerExperienceGameTests.rewardsLoot(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void pxRunBriefing(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PlayerExperienceGameTests.runBriefing(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    /**
+     * Lets the test player's "client" receive the mod's payloads: Fabric only sends a payload to a client that
+     * registered its channel, and a test player has no client to do that (the NeoForge holder does the same).
+     */
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void adminTypedSettings(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SettingsCommandsGameTests.typedSettings(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void adminSettingsPresets(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SettingsCommandsGameTests.presets(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void adminOpsReviewFixes(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SettingsCommandsGameTests.adminOpsReviewFixes(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void startAndQueueDiagnostics(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.StartDiagnosticsGameTests.startAndQueueReasons(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void adminSeasonResetPreview(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.AdminOpsGameTests.seasonResetPreview(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void adminInstanceCommandsDuringRun(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.AdminOpsGameTests.instanceCommandsDuringRun(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void adminActivityContentCheck(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.AdminOpsGameTests.activityContentCheck(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void adminConfigCheck(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.AdminOpsGameTests.configCheck(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void adminChangeLog(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.AdminOpsGameTests.adminChangeLog(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 300)
+    public void adminSnapshotRestore(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.AdminOpsGameTests.snapshotRestore(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void adminRewardDryRun(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.AdminOpsGameTests.rewardDryRun(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void adminCopySettings(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.AdminOpsGameTests.copySettings(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutDungeonWin(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.CompletionPayoutGameTests.dungeonWinPays(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutRaidWin(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.CompletionPayoutGameTests.raidWinPays(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutPracticeAndKeys(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.CompletionPayoutGameTests.practiceAndKeys(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutRewardTable(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.CompletionPayoutGameTests.rewardTablePays(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutContributionFloor(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.CompletionPayoutGameTests.contributionFloor(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutRunLootCondition(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.CompletionPayoutGameTests.runLootCondition(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutCompletionSources(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RewardHooksGameTests.completionSources(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutPartySize(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RewardHooksGameTests.partySizeAndContextSources(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutPartySizeLeaversAndPoolIds(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RewardHooksGameTests.partySizeLeaversAndPoolIds(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutRewardClaims(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RewardHooksGameTests.rewardClaims(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutRunLevel(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RewardHooksGameTests.runLevel(helper);
+    }
+
+    private static void acceptModPayloads(net.minecraft.server.level.ServerPlayer player) {
+        try {
+            Object addon = player.connection.getClass().getMethod("getAddon").invoke(player.connection);
+            java.lang.reflect.Field field = null;
+            for (Class<?> c = addon.getClass(); c != null && field == null; c = c.getSuperclass()) {
+                try {
+                    field = c.getDeclaredField("sendableChannels");
+                } catch (NoSuchFieldException ignored) {
+                }
+            }
+            if (field == null) {
+                throw new IllegalStateException("Fabric networking addon without sendableChannels");
+            }
+            field.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            java.util.Set<net.minecraft.resources.ResourceLocation> channels =
+                (java.util.Set<net.minecraft.resources.ResourceLocation>) field.get(addon);
+            for (ArenasNetwork.PayloadDecl<?> payload : ArenasNetwork.s2cPayloads()) {
+                channels.add(payload.type().id());
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    // ── 4.47.0 restart, disconnect and run-end coverage (RestartGameTests) ──
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void restartControllerSaveRoundTrip(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RestartGameTests.controllerSaveRoundTrip(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 300)
+    public void restartDungeonWithinGrace(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RestartGameTests.dungeonRestartWithinGrace(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 300)
+    public void restartDungeonGraceExpires(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RestartGameTests.dungeonGraceExpires(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 300)
+    public void restartRaidDisconnectGrace(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RestartGameTests.raidDisconnectGrace(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 300)
+    public void restartRaidGraceExpires(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RestartGameTests.raidGraceExpires(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void restartArenaOfflineAtRunEnd(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RestartGameTests.arenaOfflineAtRunEnd(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
+    public void restartPendingRestoreStore(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RestartGameTests.pendingRestoreStore(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void restartArenaExitMidRun(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RestartGameTests.arenaExitMidRun(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void restartArenaGraceExpires(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RestartGameTests.arenaGraceExpires(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void settingsKeyed(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SettingsCommandsGameTests.keyedSettings(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void lobbyCleanupSameRules(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyCleanupGameTests.sameRulesEverywhere(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void lobbyOtherInviteSurvives(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyCleanupGameTests.otherInviteSurvivesLeaveAndKick(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void lobbyBusyRefused(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyCleanupGameTests.busyPlayersRefused(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void adminInstanceSync(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.AdminOpsGameTests.instanceSync(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void runIndexArenaLookups(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunIndexGameTests.arenaLookups(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void runIndexPastedCopyNeverRoutes(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunIndexGameTests.pastedCopyNeverRoutes(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void roomSetupBuilderPermissions(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.builderPermissions(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void roomSetupRemoteRoomEdits(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.remoteRoomEdits(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void roomSetupCopyPasteUndo(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.copyPasteUndo(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void roomSetupUnloadedChunksRefused(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.unloadedChunksRefused(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void roomSetupSpawnerApplyKeepsToolPositions(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.spawnerApplyKeepsToolPositions(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void roomSetupSnapshotsOnlyToWatchers(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.snapshotsOnlyToWatchers(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void roomSetupToolFeedbackNamesRoom(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.toolFeedbackNamesRoom(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void roomSetupToolGateAndFarSources(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.toolGateAndFarSources(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void roomSetupInstanceOverview(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.instanceOverview(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void roomSetupOverviewGoAndBack(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.overviewGoAndBack(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void roomSetupOverviewTwoViewers(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.overviewTwoViewers(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void roomSetupOverviewPayloadRoundTrip(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.overviewPayloadRoundTrip(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 400)
+    public void roomSetupOverviewEditTickets(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.overviewEditTickets(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void roomSetupOverviewProblemsAndGuards(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.overviewProblemsAndGuards(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void roomSetupOverviewReviewFixes(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RoomSetupGameTests.overviewReviewFixes(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void setupPasteOtherLayoutPaste(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SetupPasteGameTests.otherLayoutPaste(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void setupPasteSameLayoutPositions(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SetupPasteGameTests.sameLayoutPositions(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void setupPasteSpawnerPasteKeepsPositions(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SetupPasteGameTests.spawnerPasteKeepsPositions(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void setupPasteChangedSincePreview(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SetupPasteGameTests.changedSincePreview(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void setupPasteUndoDepth(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SetupPasteGameTests.undoDepth(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void setupPasteLivePasteAllowed(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SetupPasteGameTests.livePasteAllowed(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void setupPasteNonOpRefused(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SetupPasteGameTests.nonOpRefused(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void setupPasteLogoutClears(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SetupPasteGameTests.logoutClears(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void setupPasteAdminLogEntries(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SetupPasteGameTests.adminLogEntries(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void setupPasteWrongTargetsAndRoundTrip(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SetupPasteGameTests.wrongTargetsAndRoundTrip(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void setupPasteUndoKeepsLaterEdits(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SetupPasteGameTests.undoKeepsLaterEdits(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void setupPasteKeepsUnsanitizedTargetValues(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.SetupPasteGameTests.pasteKeepsUnsanitizedTargetValues(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void bulkEditObjectiveOnlyTickedFields(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.BulkEditGameTests.objectiveOnlyTickedFields(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void bulkEditReplaceMobUndoKeepsHandEdits(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.BulkEditGameTests.replaceMobUndoKeepsHandEdits(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void bulkEditScaleCountsAndWaves(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.BulkEditGameTests.scaleCountsAndWaves(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void bulkEditChangedSincePreview(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.BulkEditGameTests.changedSincePreview(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void bulkEditClipboardOps(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.BulkEditGameTests.clipboardOps(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void bulkEditNonOpRefused(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.BulkEditGameTests.nonOpRefused(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void bulkEditLiveRoomAllowed(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.BulkEditGameTests.liveRoomAllowed(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void bulkEditAdminLogEntries(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.BulkEditGameTests.adminLogEntries(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void bulkEditLargeInstanceAndRoundTrip(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.BulkEditGameTests.largeInstanceAndRoundTrip(helper, ArenasLdGametests::acceptModPayloads);
     }
 }

@@ -49,11 +49,20 @@ public record RunDetailsPayload(Component activity, Component tier, boolean hard
      * {@code level} (-1 unknown), {@code healedOthers}, and {@code rewards}: what the player got on a win, the first
      * line the totals and the rest how they were counted (empty before the payout or without one).
      * <p>4.36.2: {@code classIcon}, the player's spell book with its components (empty without one).
+     * <p>4.47.0: {@code loot}, the items the run paid this player as the run file keeps them ("3x minecraft:diamond"),
+     * for the Rewards tab's icons. Only for a finished run, and only on the viewer's own row (staff: every row), so
+     * a party member's drops stay theirs until the owner decides otherwise.
      */
     public record Row(String name, State state, int deaths, int respawnSeconds, float hp, float maxHp,
                       float dealt, float taken, float blocked, float healed, int kills, Component staffLine,
                       java.util.UUID uuid, String playerClass, int level, float healedOthers, List<Component> rewards,
-                      net.minecraft.world.item.ItemStack classIcon) {
+                      net.minecraft.world.item.ItemStack classIcon, List<String> loot) {
+        /** This row without its loot list (another player's row, for a viewer who isn't staff). */
+        public Row withoutLoot() {
+            return loot.isEmpty() ? this : new Row(name, state, deaths, respawnSeconds, hp, maxHp, dealt, taken, blocked,
+                healed, kills, staffLine, uuid, playerClass, level, healedOthers, rewards, classIcon, List.of());
+        }
+
         static final StreamCodec<RegistryFriendlyByteBuf, Row> CODEC = StreamCodec.of(
             (buf, r) -> {
                 buf.writeUtf(r.name());
@@ -74,17 +83,34 @@ public record RunDetailsPayload(Component activity, Component tier, boolean hard
                 buf.writeFloat(r.healedOthers());
                 TEXTS.encode(buf, r.rewards());
                 net.minecraft.world.item.ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, r.classIcon());
+                LOOT.encode(buf, r.loot());
             },
             buf -> new Row(buf.readUtf(), buf.readEnum(State.class), buf.readVarInt(), buf.readVarInt() - 1,
                 buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(),
                 buf.readVarInt(), TEXT.decode(buf), buf.readUUID(), buf.readUtf(), buf.readVarInt() - 1, buf.readFloat(),
-                TEXTS.decode(buf), net.minecraft.world.item.ItemStack.OPTIONAL_STREAM_CODEC.decode(buf)));
+                TEXTS.decode(buf), net.minecraft.world.item.ItemStack.OPTIONAL_STREAM_CODEC.decode(buf), LOOT.decode(buf)));
+    }
+
+    /**
+     * The same payload as {@code viewer} may see it: loot only on their own row. Staff payloads are sent as built.
+     * Equal inputs give equal results, so the once-a-second "changed?" check still works per viewer.
+     */
+    public RunDetailsPayload lootOnlyFor(@org.jetbrains.annotations.Nullable java.util.UUID viewer) {
+        if (rows.stream().allMatch(r -> r.loot().isEmpty() || r.uuid().equals(viewer))) {
+            return this;
+        }
+        List<Row> kept = rows.stream().map(r -> r.uuid().equals(viewer) ? r : r.withoutLoot()).toList();
+        return new RunDetailsPayload(activity, tier, hardcore, modifiers, phase, remainingTicks, totalTicks,
+            elapsedSeconds, bossHp, rewards, result, highlights, phases, kept, unattributed, over, staff, opening, end);
     }
 
     public static final Type<RunDetailsPayload> TYPE =
         new Type<>(ResourceLocation.fromNamespaceAndPath(ArenasLdMod.MOD_ID, "run_details"));
     private static final StreamCodec<RegistryFriendlyByteBuf, Component> TEXT = ComponentSerialization.TRUSTED_STREAM_CODEC;
     private static final StreamCodec<RegistryFriendlyByteBuf, List<Component>> TEXTS = TEXT.apply(ByteBufCodecs.list());
+    /** "Nx namespace:path" lines, as the run file keeps them. */
+    private static final StreamCodec<io.netty.buffer.ByteBuf, List<String>> LOOT =
+        ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list());
     public static final StreamCodec<RegistryFriendlyByteBuf, RunDetailsPayload> STREAM_CODEC = StreamCodec.of(
         (buf, p) -> {
             TEXT.encode(buf, p.activity());

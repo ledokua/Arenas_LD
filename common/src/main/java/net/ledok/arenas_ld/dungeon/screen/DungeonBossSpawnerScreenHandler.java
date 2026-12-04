@@ -28,6 +28,13 @@ public class DungeonBossSpawnerScreenHandler extends AbstractContainerMenu {
     public List<String> getRoomNames() { return data.roomNames(); }
     public java.util.Optional<BlockPos> getStartRoom() { return data.startRoom(); }
     public java.util.Optional<BlockPos> getFinalRoom() { return data.finalRoom(); }
+    public List<net.ledok.arenas_ld.util.AttributeData> getAttributes() { return data.attributes(); }
+
+    /** What the attribute editor just saved, until the next snapshot. */
+    public void setAttributes(List<net.ledok.arenas_ld.util.AttributeData> attributes) {
+        data = new DungeonBossSpawnerData(data.blockPos(), data.mobId(), data.wave(), data.rooms(), data.roomNames(),
+            data.startRoom(), data.finalRoom(), List.copyOf(attributes));
+    }
 
     public void applyData(DungeonBossSpawnerData data) {
         this.data = data;
@@ -42,8 +49,9 @@ public class DungeonBossSpawnerScreenHandler extends AbstractContainerMenu {
     public boolean stillValid(Player player) {
         // No distance clause: the Dungeon Tool's gear button opens this screen from anywhere in
         // the room. The screen is op-gated and every mutation re-checks permission server-side;
-        // only the block ceasing to exist closes it.
+        // only the block ceasing to exist (or its chunk unloading) closes it.
         BlockPos pos = data.blockPos();
-        return player.level().getBlockEntity(pos) instanceof net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity;
+        return net.ledok.arenas_ld.dungeon.build.BuilderAccess.stillThere(player, pos,
+            net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity.class);
     }
 }

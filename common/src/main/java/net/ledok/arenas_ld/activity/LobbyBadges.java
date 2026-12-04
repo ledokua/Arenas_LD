@@ -15,7 +15,8 @@ import java.util.UUID;
 /**
  * Keeps every player's "you're in a lobby" HUD badge current: twice a second the lobbies are read, and a player
  * whose badge changed (joined, left, someone readied, the run started) gets the new one. Nothing is sent while
- * nothing changes.
+ * nothing changes. The badge also carries the lobby's place in the instance queue and, on its turn, the tick its
+ * priority runs out; queue moves show up on the next read, so the controllers need no hooks for it.
  */
 public final class LobbyBadges {
     private static final int INTERVAL = 10;
@@ -49,7 +50,9 @@ public final class LobbyBadges {
             return LobbyBadgePayload.NONE;
         }
         Lobby lobby = membership.lobby();
+        ActivityHost host = membership.host();
         return new LobbyBadgePayload(true, membership.activityName(), lobby.members().size(),
-            membership.host().getMaxPartySize(), lobby.readyMembers().size());
+            host.getMaxPartySize(), lobby.readyMembers().size(),
+            host.queuePlace(lobby.lobbyId()), host.priorityDeadlineTick(lobby.lobbyId()));
     }
 }

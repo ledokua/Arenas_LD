@@ -1,6 +1,7 @@
 package net.ledok.arenas_ld.stats;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import net.ledok.arenas_ld.ArenasLdMod;
 import net.ledok.arenas_ld.config.ArenasLdConfig;
 import net.ledok.arenas_ld.dungeon.run.RunParticipant;
@@ -44,7 +45,13 @@ import java.util.function.Supplier;
 public final class RunStats {
     public static final String MOB_TAG_PREFIX = "arenas_ld_stats:";
     public static final String BOSS_TAG = "arenas_ld_stats_boss";
-    private static final Gson GSON = new Gson();
+    // Special floats are written rather than thrown on: one bad total must never break the controller's chunk save.
+    private static final Gson GSON = new GsonBuilder().serializeSpecialFloatingPointValues().create();
+    /**
+     * The most one hit counts for. /kill and LivingEntity.kill() hurt for Float.MAX_VALUE, and two of those summed
+     * overflow a total to Infinity; no real hit comes near this.
+     */
+    private static final float HIT_CAP = 1_000_000f;
     private static final int[] PHASE_MARKS = {75, 50, 25};
     /** Run mobs read from disk, waiting for their run's tick to mark them again (or to be dropped after 5 min). */
     private static final List<Pending> PENDING = new ArrayList<>();
@@ -73,6 +80,12 @@ public final class RunStats {
     /** {@link RunDetailsSource#startTick}, cached for the hot path ({@link #source()} builds a new record). */
     private long startTick = Long.MIN_VALUE;
     public float unattributed;
+    /**
+     * The details screen's class book icons by their saved stack text: parsed once per run instead of every second,
+     * and the same stack each refresh, so an unchanged row compares equal and isn't sent again (ItemStack has no
+     * equals of its own). A player's gear is captured once, so this holds at most one entry per player.
+     */
+    final Map<String, ItemStack> classIcons = new java.util.HashMap<>();
     /** The last run HUD sent (phase line, timer, boss HP), for the details screen. */
     public @Nullable RunHudPayload lastHud;
     private @Nullable String key;
@@ -354,6 +367,23 @@ public final class RunStats {
     }
 
     /**
+     * More reward lines for a player after {@link #recordRewards} (append mode: nothing is cleared), e.g. the pools
+     * of the activity's reward table. False when the run keeps no stats, as for {@link #recordRewards}.
+     */
+    public static boolean appendRewards(@Nullable RunStats stats, UUID player, List<net.minecraft.network.chat.Component> lines) {
+        if (stats == null || stats.ended || !enabled()) {
+            return false;
+        }
+        if (lines.isEmpty()) {
+            return true;
+        }
+        RunParticipant participant = stats.view.participants().get().get(player);
+        PlayerCounters counters = stats.counters(player, participant != null ? participant.playerName() : "?");
+        counters.rewards.addAll(lines);
+        return true;
+    }
+
+    /**
      * The run's tick (once a second): its online participants carry its counters (removed ones are let go), the
      * living ones gain time alive, its reloaded mobs get their mark back, and the run is finished when it is over.
      */
@@ -441,6 +471,9 @@ public final class RunStats {
         RunRecord record = snapshot(server);
         ended = true;
         RunDetails.untrack(this);
+        for (PlayerCounters counters : players.values()) {
+            counters.releaseSavedEvents(); // the save cache is only for autosaves while the run goes
+        }
         for (UUID uuid : players.keySet()) {
             ServerPlayer player = server.getPlayerList().getPlayer(uuid);
             if (player != null && ((RunStatsHolder) player).arenasLd$runStats() instanceof PlayerCounters counters
@@ -456,8 +489,17 @@ public final class RunStats {
 
     // ── saving ───────────────────────────────────────────────────────────────
 
-    /** The run as a record now (the details screen, the run's save, the run file). */
+    /** The run as a record now (the run's save, the run file), with every player's event log. */
     public RunRecord snapshot(MinecraftServer server) {
+        return snapshot(server, true);
+    }
+
+    /**
+     * {@link #snapshot(MinecraftServer)}; {@code withEvents} false leaves the players' event lists empty. The live
+     * details screen rebuilds its rows once a second and never reads the events (the Timeline tab pages them from the
+     * counters), so copying a long run's capped logs each second only made that refresh cost O(events).
+     */
+    RunRecord snapshot(MinecraftServer server, boolean withEvents) {
         RunDetailsSource s = source();
         RunRecord record = new RunRecord();
         record.activityId = s.activityId() == null ? "" : s.activityId().toString();
@@ -485,7 +527,8 @@ public final class RunStats {
         for (Map.Entry<UUID, RunParticipant> entry : view.participants().get().entrySet()) {
             RunParticipant participant = entry.getValue();
             PlayerCounters counters = counters(entry.getKey(), participant.playerName());
-            record.players.add(counters.toRecord(participant.deaths(), RunDetails.state(server, this, entry.getKey(), participant)));
+            record.players.add(counters.toRecord(participant.deaths(),
+                RunDetails.state(server, this, entry.getKey(), participant), withEvents));
         }
         return record;
     }
@@ -503,7 +546,16 @@ public final class RunStats {
                     }
                 }
             }
-            record.bosses.add(boss);
+            // A copy: the record is serialized off the server thread (RunRecords.finish), and a boss spawning into a
+            // finished run could still touch the live one.
+            RunRecord.Boss copy = new RunRecord.Boss();
+            copy.uuid = boss.uuid;
+            copy.id = boss.id;
+            copy.name = boss.name;
+            copy.maxHealth = boss.maxHealth;
+            copy.healthLeft = boss.healthLeft;
+            copy.killed = boss.killed;
+            record.bosses.add(copy);
             record.bossMaxHealth += boss.maxHealth;
             record.bossHealthLeft += boss.healthLeft;
         }
@@ -516,10 +568,40 @@ public final class RunStats {
         record.phases = new ArrayList<>(phases);
         record.bosses = new ArrayList<>(bosses.values());
         record.rentalMode = rentalMode == null ? "" : rentalMode;
-        for (PlayerCounters counters : players.values()) {
-            record.players.add(counters.toRecord(0, ""));
+        // Written by hand around the players' event logs: those come from each player's cache (PlayerCounters
+        // .eventsJson), so an autosave doesn't serialize thousands of unchanged events again (4.47.0). It holds the
+        // same JSON as GSON.toJson of the whole record (only "events" comes last), so load() and older saves are unchanged.
+        try {
+            java.io.StringWriter out = new java.io.StringWriter();
+            com.google.gson.stream.JsonWriter writer = GSON.newJsonWriter(out);
+            com.google.gson.JsonObject top = GSON.toJsonTree(record).getAsJsonObject();
+            top.remove("players");
+            writer.beginObject();
+            writeFields(writer, top);
+            writer.name("players").beginArray();
+            for (PlayerCounters counters : players.values()) {
+                com.google.gson.JsonObject player = GSON.toJsonTree(counters.toRecord(0, "", false)).getAsJsonObject();
+                player.remove("events");
+                writer.beginObject();
+                writeFields(writer, player);
+                writer.name("events").jsonValue(counters.eventsJson(GSON));
+                writer.endObject();
+            }
+            writer.endArray();
+            writer.endObject();
+            writer.flush();
+            return out.toString();
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e); // a StringWriter doesn't throw
         }
-        return GSON.toJson(record);
+    }
+
+    private static void writeFields(com.google.gson.stream.JsonWriter writer, com.google.gson.JsonObject object)
+        throws java.io.IOException {
+        for (Map.Entry<String, com.google.gson.JsonElement> field : object.entrySet()) {
+            writer.name(field.getKey());
+            GSON.toJson(field.getValue(), writer);
+        }
     }
 
     /** Back from the run's save after a restart. */
@@ -559,6 +641,12 @@ public final class RunStats {
      */
     public static void onHurt(LivingEntity victim, Object mark, DamageSource source, float raw, float lost, float toHealth,
                               float armor, float resistance, float enchant, float absorbed) {
+        raw = capped(raw);
+        toHealth = capped(toHealth);
+        armor = capped(armor);
+        resistance = capped(resistance);
+        enchant = capped(enchant);
+        absorbed = capped(absorbed);
         if (mark instanceof RunStats stats) {
             if (stats.ended) {
                 ((RunStatsHolder) victim).arenasLd$setRunStats(null);
@@ -624,6 +712,11 @@ public final class RunStats {
                 pvpHit(victim, counters, source, lost, toHealth);
             }
         }
+    }
+
+    /** One hit's part, kept finite and at most {@link #HIT_CAP} so the run's sums stay finite (see HIT_CAP). */
+    private static float capped(float amount) {
+        return Float.isFinite(amount) ? Math.min(amount, HIT_CAP) : amount > 0 ? HIT_CAP : 0;
     }
 
     /**
@@ -757,7 +850,7 @@ public final class RunStats {
     /** A run player's shield took a hit. */
     public static void onShieldBlocked(PlayerCounters counters, float amount) {
         if (!counters.run.ended) {
-            counters.blockedShield += amount;
+            counters.blockedShield += capped(amount);
             RunEvents.shield(counters);
         }
     }

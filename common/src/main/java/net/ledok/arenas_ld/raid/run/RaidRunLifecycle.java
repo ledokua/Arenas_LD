@@ -15,7 +15,6 @@ import net.ledok.arenas_ld.raid.blockentity.RaidControllerBlockEntity.Controller
 import net.ledok.arenas_ld.util.BusyStateCompat;
 import net.ledok.arenas_ld.util.EntityEquipmentHelper;
 import net.ledok.arenas_ld.util.RunPartyTeams;
-import net.ledok.arenas_ld.util.PendingRestoreStore;
 import net.ledok.arenas_ld.util.PlayerStatsStore;
 import net.ledok.arenas_ld.util.RunChunkTickets;
 import net.ledok.arenas_ld.util.RunHudSync;
@@ -78,14 +77,44 @@ public final class RaidRunLifecycle {
      */
     @Nullable
     public static RaidControllerBlockEntity findOwningController(MinecraftServer server, net.ledok.arenas_ld.activity.InstanceKey instance) {
+        // Fast path: the hurt, lethal and block-break hooks ask this for every hit while a raid runs,
+        // and the full walk costs one getBlockEntity per registered controller. The last owner found
+        // is re-checked with the same containsKey test, so a stale entry only falls through to the walk.
+        ControllerKey cached = OWNER_CACHE.get(instance);
+        if (cached != null) {
+            RaidControllerBlockEntity controller = ownerAt(server, cached, instance);
+            if (controller != null) return controller;
+        }
         for (ControllerKey key : RaidControllerBlockEntity.getControllers()) {
-            ServerLevel level = server.getLevel(key.dimension());
-            if (level == null) continue;
-            BlockEntity be = level.getBlockEntity(key.pos());
-            if (be instanceof RaidControllerBlockEntity controller
-                && controller.getActiveRuns().containsKey(instance)) {
+            RaidControllerBlockEntity controller = ownerAt(server, key, instance);
+            if (controller != null) {
+                OWNER_CACHE.put(instance, key);
                 return controller;
             }
+        }
+        // No owner: drop the entry so the cache only ever holds instances with a run.
+        OWNER_CACHE.remove(instance);
+        return null;
+    }
+
+    /**
+     * Last controller seen owning each instance's run. Transient, never saved: an entry is only a
+     * hint, validated on every read, so it needs no add/remove bookkeeping in the run lifecycle.
+     * Concurrent because a few callers (API queries from other mods) may not be on the server thread.
+     */
+    private static final Map<net.ledok.arenas_ld.activity.InstanceKey, ControllerKey> OWNER_CACHE =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** The controller at {@code key} if it is loaded and owns the run in {@code instance}, else null. */
+    @Nullable
+    private static RaidControllerBlockEntity ownerAt(MinecraftServer server, ControllerKey key,
+                                                     net.ledok.arenas_ld.activity.InstanceKey instance) {
+        ServerLevel level = server.getLevel(key.dimension());
+        if (level == null) return null;
+        BlockEntity be = level.getBlockEntity(key.pos());
+        if (be instanceof RaidControllerBlockEntity controller
+            && controller.getActiveRuns().containsKey(instance)) {
+            return controller;
         }
         return null;
     }
@@ -275,6 +304,7 @@ public final class RaidRunLifecycle {
         for (ServerPlayer p : players) {
             run.addParticipant(new RunParticipant(
                 p.getUUID(), p.getGameProfile().getName(), ParticipantStatus.ACTIVE, now));
+            net.ledok.arenas_ld.util.RunIndex.index(net.ledok.arenas_ld.util.RunIndex.Mode.RAID, owningController, run.instanceKey(), p.getUUID());
             net.ledok.arenas_ld.util.RunLeftovers.enter(owningController, leftoversKey, p.getUUID());
             run.setReturnPoint(p.getUUID(), PlayerReturnPoint.capture(p, false));
             // Everyone is online now; the snapshot pays an offline winner their perks later.
@@ -300,6 +330,12 @@ public final class RaidRunLifecycle {
         }
         // Their spell summons left here by an earlier run go; this run's own and real pets stay.
         net.ledok.arenas_ld.util.RunLeftovers.startSweep(leftoversKey, players);
+        // First runs only: the details key, /exit forfeits, the death penalty, hardcore.
+        int briefingPenalty = raidTimeTicks > 0 ? resolveDeathTimePenaltyTicks(owningController) : 0;
+        for (ServerPlayer player : players) {
+            net.ledok.arenas_ld.util.RunBriefing.maybeSend(player, PlayerStatsStore.Mode.RAID, briefingPenalty,
+                run.hardcoreEnabled(), net.ledok.arenas_ld.stats.RunDetails.runOf(player.getUUID()) != null);
+        }
 
         // Spawn drama: smoke burst at the boss and a title/sting for the party.
         world.sendParticles(net.minecraft.core.particles.ParticleTypes.LARGE_SMOKE,
@@ -316,19 +352,13 @@ public final class RaidRunLifecycle {
         run.setBossLastPos(boss.blockPosition());
         run.setRegenerationTickTimer(0);
         holdChunks(world, run);
-        ArenasLdMod.RAID_BOSS_MANAGER.registerSpawner(spawner);
         ArenasLdMod.LOGGER.info("Raid battle started at {} with boss {}, tier={}, players={}",
                 run.spawnerPos(), entityDefinition.mobId(), diff, players.size());
     }
 
     private static void tickRunning(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run) {
-        // Idempotent re-registration so a server restart with a persisted run re-links
-        // the spawner with the boss manager on first tick.
-        RaidBossSpawnerBlockEntity spawner = spawnerFor(world, run);
-        if (spawner != null) {
-            ArenasLdMod.RAID_BOSS_MANAGER.registerSpawner(spawner);
-        }
-
+        // (The spawner used to be re-registered with the boss manager here, so a restart found the
+        // raid again on its first tick; RunIndex indexes a saved run's players when it loads.)
         UUID bossUuid = run.bossUuid();
         ResourceKey<Level> bossDim = run.bossDimension();
         if (bossUuid == null || bossDim == null) {
@@ -346,12 +376,18 @@ public final class RaidRunLifecycle {
         if (bossEntity != null && bossEntity.isRemoved() && !bossEntity.getRemovalReason().shouldDestroy()) {
             bossEntity = null; // unloaded to its chunk (or moved away), not dead
         }
-        if (bossEntity == null && !run.bossParts().isEmpty()) {
-            // A split boss: this part is gone (it split, or died), another one takes over.
-            if (!promotePart(bossWorld, run)) {
-                handleWin(world, controller, run);
+        // Parts seen dying are dropped every tick (a dead part stays in the world for its death
+        // animation), so a part that is not found later can be told apart from one that died.
+        pruneDeadParts(bossWorld, run);
+        if (bossEntity == null && !run.bossParts().isEmpty()
+                && bossWorld.areEntitiesLoaded(bossChunk(run).chunk().toLong())) {
+            // A split boss whose current part is really gone (its chunk's entities are loaded and it
+            // is not there: it split, or died): a loaded part takes over. When no part is loaded
+            // (after a restart, or parts in an unloaded chunk) the fight waits below instead of
+            // dropping the unloaded parts, which would let the party win by killing one of them.
+            if (promotePart(bossWorld, run, false)) {
+                return;
             }
-            return;
         }
         if (bossEntity == null) {
             if (waitForMissingBoss(world, bossWorld, controller, run)) {
@@ -373,7 +409,9 @@ public final class RaidRunLifecycle {
             if (net.ledok.arenas_ld.util.RunSplits.pendingSplit(bossEntity)) {
                 return; // a dying split boss: its parts come when its death ends
             }
-            if (run.bossParts().isEmpty() || !promotePart(bossWorld, run)) {
+            // The current part is seen dead, so it can go even when the next part is not loaded yet
+            // (that part is then waited for like a missing boss).
+            if (run.bossParts().isEmpty() || !promotePart(bossWorld, run, true)) {
                 handleWin(world, controller, run);
             }
             return;
@@ -459,82 +497,40 @@ public final class RaidRunLifecycle {
             Component.translatable("title.arenas_ld.victory").withStyle(ChatFormatting.GREEN), null,
             net.minecraft.sounds.SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
 
+        // The shared completion payout (also the dungeon's): wins counted, rolled, delivered, shown and recorded,
+        // then the tier's reward commands (offline winners get their per-player commands on their next join).
         Set<UUID> rewardIds = run.lootEligibleUuids();
-        RaidTierConfig tierCfg = run.resolvedTierConfig();
-
-        for (UUID uuid : rewardIds) {
-            PlayerStatsStore.get(world.getServer()).recordWin(uuid, PlayerStatsStore.Mode.RAID);
-        }
-
-        int xpReward = tierCfg.skillExperiencePerWin();
-        long rewardPerPlayer = tierCfg.rewardCurrency();
-        // Every modifier (hardcore ×2, run modifiers, events) stacks through one formula, with each
-        // player's LuckPerms bonuses added in below.
-        List<net.ledok.arenas_ld.rewards.RewardModifier> runModifiers = net.ledok.arenas_ld.rewards.RewardModifiers.forRun(
-            controller.activityId(), net.ledok.arenas_ld.activity.ActivityHost.difficultyId(run.tier()),
-            run.hardcoreEnabled(), net.ledok.arenas_ld.rewards.RewardModifiers.Mode.RAID, run.runModifiers());
-        // The controller's own base rolls when it has them, else the global completion_loot_rolls.
-        double baseRolls = net.ledok.arenas_ld.util.RunSettings.of(controller).lootRolls();
-        String perPlayerLoot = tierCfg.perPlayerLootTable();
-        boolean puffishLoaded = ArenasPlatform.INSTANCE.isModLoaded("puffish_skills");
-
-        for (UUID uuid : rewardIds) {
-            ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
-            // LuckPerms perks (extra rolls, currency/XP multipliers): live when online, else the
-            // run-start snapshot.
-            net.ledok.arenas_ld.util.EndRewardPerks perks = net.ledok.arenas_ld.util.EndRewardPerks.resolve(
-                run.perkSnapshots(), uuid, player != null, net.ledok.arenas_ld.util.EndRewardPerks.Mode.RAID);
-            net.ledok.arenas_ld.rewards.RewardPayout payout = net.ledok.arenas_ld.rewards.RewardPayout.compute(baseRolls,
-                rewardPerPlayer, xpReward, net.ledok.arenas_ld.rewards.RewardPayout.join(net.ledok.arenas_ld.rewards.RewardPayout.join(
-                    perks.modifiers(), net.ledok.arenas_ld.util.RunRentals.rewardModifiers(run.runStatsOrNull(), uuid)), runModifiers), true, world.random);
-            List<ItemStack> loot = payout.rolls() <= 0 ? List.of() : net.ledok.arenas_ld.util.RewardDelivery.rollLoot(world,
-                perPlayerLoot, player, player != null ? player.position() : Vec3.atCenterOf(run.spawnerPos()), payout.rolls());
-            long currency = payout.currency();
-
-            if (player == null) {
-                // Offline but loot-eligible: the reward still lands via the economy inbox.
-                net.ledok.arenas_ld.util.RewardDelivery.giveStacksOffline(run.runStatsOrNull(), uuid, loot, "RAID_LOOT");
-                net.ledok.arenas_ld.util.RewardDelivery.giveCurrency(world.getServer(), uuid, currency, "RAID_REWARD");
-                continue;
-            }
-
-            List<net.ledok.arenas_ld.packet.LootRewardPayload.Entry> delivered =
-                net.ledok.arenas_ld.util.RewardDelivery.giveStacks(run.runStatsOrNull(), player, loot, "RAID_LOOT");
-            net.ledok.arenas_ld.util.RewardDelivery.giveCurrency(world.getServer(), uuid, currency, "RAID_REWARD");
-
-            int grantedXp = 0;
-            int scaledXp = payout.xp();
-            if (scaledXp > 0 && puffishLoaded) {
-                PuffishSkillsCompat.addExperience(player, scaledXp);
-                grantedXp = scaledXp;
-            }
-
-            net.ledok.arenas_ld.util.RewardDelivery.notify(player,
-                net.ledok.arenas_ld.packet.LootRewardPayload.Source.RAID_WIN, delivered,
-                net.ledok.arenas_ld.util.RewardDelivery.displayableCurrency(currency), grantedXp);
-            // The breakdown goes to the run details' Rewards tab (D5); chat only when the run keeps no stats.
-            if (!net.ledok.arenas_ld.stats.RunStats.recordRewards(run.runStatsOrNull(), uuid,
-                    payout.summary(perPlayerLoot != null && !perPlayerLoot.isEmpty()),
-                    payout.lines(perPlayerLoot != null && !perPlayerLoot.isEmpty()))) {
-                payout.tell(player, perPlayerLoot != null && !perPlayerLoot.isEmpty());
-            }
-        }
-
-        // Offline winners get their per-player commands on their next join.
-        net.ledok.arenas_ld.util.RewardCommands.run(world, Vec3.atCenterOf(run.spawnerPos()), rewardIds,
-            tierCfg.rewardCommands(), true);
+        net.ledok.arenas_ld.rewards.CompletionPayout.Win win = completionWin(world, controller, run);
+        net.ledok.arenas_ld.rewards.CompletionPayout.payWinners(win, rewardIds, null);
+        net.ledok.arenas_ld.rewards.CompletionPayout.runCommands(win, rewardIds);
 
         // Before enterClosing: with no close timer it finalizes and releases the run right away.
         fireRunResult(world, controller, run, ArenasApi.Outcome.WIN);
         enterClosing(world, controller, run);
     }
 
-    /** Reports the finished run to {@code ArenasApi} run listeners. */
+    /** This run's win, as the shared completion payout reads it. Raids have no practice mode. */
+    static net.ledok.arenas_ld.rewards.CompletionPayout.Win completionWin(ServerLevel world,
+                                                                        RaidControllerBlockEntity controller,
+                                                                        RaidRun run) {
+        // The controller's own base rolls when it has them, else the global completion_loot_rolls.
+        return new net.ledok.arenas_ld.rewards.CompletionPayout.Win(world,
+            net.ledok.arenas_ld.rewards.CompletionPayout.Mode.RAID, controller.activityId(), run.tier(),
+            run.hardcoreEnabled(), run.runModifiers(), net.ledok.arenas_ld.util.RunSettings.of(controller).lootRolls(),
+            run.resolvedTierConfig().rewards(), run.perkSnapshots(), run.runStatsOrNull(),
+            Vec3.atCenterOf(run.spawnerPos()), false, run.rewardTable().get(controller.activityId()), run.startPartySize(),
+            run.finishPartySize());
+    }
+
+    /**
+     * Reports the finished run to {@code ArenasApi} run listeners. Unlike dungeons and arenas there is no practice
+     * guard here because raids have no practice (test) run: every raid run is a real one.
+     */
     private static void fireRunResult(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run,
                                       ArenasApi.Outcome outcome) {
         net.ledok.arenas_ld.activity.RunEvents.fire(controller, run.tier(), outcome,
             run.startTick(), world.getGameTime(), 0,
-            run.participants().keySet());
+            run.participants());
     }
 
     static void handleLoss(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run, String reason) {
@@ -590,7 +586,7 @@ public final class RaidRunLifecycle {
                 run.setOutcome(RaidOutcome.LOSS_STAFF);
                 fireRunResult(home, controller, run, ArenasApi.Outcome.FORCED);
             }
-            finalizeRun(home, controller, run, false);
+            finalizeRun(home, controller, run);
             return true;
         }
         switch (run.phase()) {
@@ -625,29 +621,65 @@ public final class RaidRunLifecycle {
 
     /**
      * A split boss's current part is gone: the next part (a loaded one first) becomes the boss. Dead parts are
-     * dropped. False when no part is left, i.e. the whole boss is dead.
+     * dropped. False when no part can take over: none is left (the whole boss is dead), or, with
+     * {@code allowUnloaded} false, none is loaded. A part that is not loaded is never treated as dead: it may be
+     * saved to its chunk (after a restart, or a chunk unload) and come back.
+     *
+     * @param allowUnloaded whether a part that is not loaded may take over (only when the current part was seen
+     *                      dead, so nothing is lost by dropping it; the new one is then waited for)
      */
-    private static boolean promotePart(ServerLevel bossWorld, RaidRun run) {
+    private static boolean promotePart(ServerLevel bossWorld, RaidRun run, boolean allowUnloaded) {
         UUID next = null;
-        boolean nextLoaded = false;
+        Entity nextEntity = null;
         for (UUID uuid : List.copyOf(run.bossParts())) {
             Entity entity = bossWorld.getEntity(uuid);
             if (entity != null && !entity.isAlive() && !net.ledok.arenas_ld.util.RunSplits.pendingSplit(entity)) {
                 run.removeBossPart(uuid);
                 continue;
             }
-            if (next == null || (!nextLoaded && entity != null)) {
+            if (next == null || (nextEntity == null && entity != null)) {
                 next = uuid;
-                nextLoaded = entity != null;
+                nextEntity = entity;
             }
         }
-        if (next == null) {
+        if (next == null || (nextEntity == null && !allowUnloaded)) {
             return false;
         }
+        UUID previous = run.bossUuid();
         run.removeBossPart(next);
+        if (!allowUnloaded && previous != null && !previous.equals(run.splitRef())) {
+            // The current part is not found but wasn't seen dying (it split, or died, in view):
+            // it may be unloaded with its chunk, so it stays one of the parts.
+            run.addBossPart(previous);
+        }
         run.setBossRef(next, bossWorld.dimension());
-        net.ledok.arenas_ld.util.DebugLog.log("raid at {}: split boss part {} takes over ({} more)", run.spawnerPos(), next, run.bossParts().size());
+        if (nextEntity != null) {
+            // Its chunk is where it is waited for if it unloads before the next tracking pass.
+            run.setBossLastPos(nextEntity.blockPosition());
+        }
+        // An unloaded part keeps the dead part's last position, which says nothing about where it is:
+        // waitForMissingBoss must not take that chunk being loaded as this part being gone.
+        run.setBossPosUnseen(nextEntity == null);
+        net.ledok.arenas_ld.util.DebugLog.log("raid at {}: split boss part {} takes over ({} more, loaded: {})",
+            run.spawnerPos(), next, run.bossParts().size(), nextEntity != null);
         return true;
+    }
+
+    /**
+     * Drops the parts of a split boss that are loaded and dead. Run every tick: a dead part stays in the
+     * world for its death animation, so this sees every part killed while loaded, and a part that is not
+     * found later is one that is unloaded, not one that died.
+     */
+    private static void pruneDeadParts(ServerLevel bossWorld, RaidRun run) {
+        if (run.bossParts().isEmpty()) {
+            return;
+        }
+        for (UUID uuid : List.copyOf(run.bossParts())) {
+            Entity entity = bossWorld.getEntity(uuid);
+            if (entity != null && !entity.isAlive() && !net.ledok.arenas_ld.util.RunSplits.pendingSplit(entity)) {
+                run.removeBossPart(uuid);
+            }
+        }
     }
 
     /** A run slime split ({@link net.ledok.arenas_ld.util.RunSplits}): a part of a raid's boss joins its parts. */
@@ -660,6 +692,10 @@ public final class RaidRunLifecycle {
             for (RaidRun run : controller.getActiveRuns().values()) {
                 if (parent.equals(run.bossUuid()) || run.bossParts().contains(parent)) {
                     run.removeBossPart(parent);
+                    run.markBossSplit();
+                    if (parent.equals(run.bossUuid())) {
+                        run.setSplitRef(parent); // the current part died splitting: it is not kept as a part
+                    }
                     run.addBossPart(part.getUUID());
                     markRaidBoss(part, level, run.spawnerPos());
                     controller.setChanged();
@@ -744,43 +780,49 @@ public final class RaidRunLifecycle {
                 if (run.phase() == RaidPhase.DONE) continue;
                 RunParticipant participant = run.participants().get(uuid);
                 if (participant == null || participant.status() == ParticipantStatus.REMOVED) continue;
-                boolean midRun = run.phase() != RaidPhase.CLOSING;
-                if (midRun) {
-                    net.ledok.arenas_ld.stats.RunStats.markForfeit(uuid); // before they're out of the run
-                }
                 // The run lives in its spawner's dimension, which needn't be the controller's: using
                 // the controller's level here looked the spawner up (loading a chunk) at the right
                 // coordinates in the wrong dimension, and finalize then missed it.
                 ServerLevel runWorld = server.getLevel(run.spawnerDimension());
                 if (runWorld == null) runWorld = world;
-
-                restoreToReturnPoint(runWorld, run, uuid);
-                run.removeReturnPoint(uuid);
-                run.updateParticipant(participant.withStatus(ParticipantStatus.REMOVED, runWorld.getGameTime()));
-                run.clearDowned(uuid);
-                run.clearDisconnected(uuid);
-                BusyStateCompat.clearBusy(uuid, BUSY_REASON);
-                removeFromPartyTeam(runWorld, run, participant.playerName());
-                RunHudSync.hide(player);
-
-                if (midRun) {
-                    // Forfeit: no rewards for the leaver; tickRunning loses the raid if nobody is left.
-                    player.sendSystemMessage(Component.translatable("message.arenas_ld.raid.exited_mid_run")
-                        .withStyle(ChatFormatting.YELLOW));
-                    broadcastToParty(runWorld, run, Component.translatable("message.arenas_ld.raid.party_exited",
-                        participant.playerName()).withStyle(ChatFormatting.YELLOW), uuid);
-                    return true;
-                }
-
-                boolean anyRemaining = run.participants().values().stream()
-                    .anyMatch(p -> p.status() != ParticipantStatus.REMOVED);
-                if (!anyRemaining) {
-                    finalizeRun(runWorld, controller, run);
-                }
-                return true;
+                return net.ledok.arenas_ld.util.RunExit.leave(server, player, exitAdapter(runWorld, controller, run));
             }
         }
         return false;
+    }
+
+    /**
+     * This raid seen by {@link net.ledok.arenas_ld.util.RunExit}, the shared one-player way out. The
+     * raid's own part: its lobby lives on during the run, so a player out for good leaves it there.
+     *
+     * @param world the run's spawner level (the controller's if that dimension is gone)
+     */
+    private static net.ledok.arenas_ld.util.RunExit.Adapter exitAdapter(ServerLevel world, RaidControllerBlockEntity controller,
+                                                                       RaidRun run) {
+        return new net.ledok.arenas_ld.util.RunExit.Adapter() {
+            @Override public String mode() { return "raid"; }
+            @Override public Map<UUID, RunParticipant> participants() { return run.participants(); }
+            @Override public boolean ended() { return run.phase() == RaidPhase.CLOSING; }
+            @Override public long now() { return world.getGameTime(); }
+            @Override public PlayerReturnPoint returnPoint(UUID player) { return run.returnPoints().get(player); }
+            @Override public void forgetReturnPoint(UUID player) { run.removeReturnPoint(player); }
+            @Override public void markRemoved(UUID player, long now) {
+                RunParticipant participant = run.participants().get(player);
+                if (participant != null) {
+                    run.updateParticipant(participant.withStatus(ParticipantStatus.REMOVED, now));
+                }
+                run.clearDowned(player);
+                run.clearDisconnected(player);
+            }
+            @Override public String busyReason() { return BUSY_REASON; }
+            @Override public void leavePartyTeam(String playerName) { removeFromPartyTeam(world, run, playerName); }
+            @Override public net.ledok.arenas_ld.util.RunLeftovers.RunKey leftoversKey() {
+                return net.ledok.arenas_ld.util.RunLeftovers.RunKey.of(run);
+            }
+            // Out of the run for good: out of its lobby too, so they can join or make another one now.
+            @Override public void leftForGood(UUID player) { controller.dropFromRunningLobby(run, player); }
+            @Override public void finishRun() { finalizeRun(world, controller, run); }
+        };
     }
 
     private static void tickClosing(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run) {
@@ -792,20 +834,14 @@ public final class RaidRunLifecycle {
     }
 
     private static void updateCloseTimerBossBar(ServerLevel world, RaidRun run) {
+        if (!RunHudSync.isSendTick(world)) {
+            return;
+        }
         RunHudSync.tickSend(world, hudTargets(run), closeHudPayload(run));
     }
 
     /** Teleport players back to their captured return points and tear down the run's transient state. */
     static void finalizeRun(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run) {
-        finalizeRun(world, controller, run, true);
-    }
-
-    /**
-     * @param spawnerLevel {@code world} is the run's spawner level; false when that dimension is
-     *                     gone and {@code world} is the controller's (the spawner can't be looked up)
-     */
-    private static void finalizeRun(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run,
-                                    boolean spawnerLevel) {
         // Whatever ended the run, its boss must not outlive it (a loss already discarded it; a won
         // boss is dead). One not loaded now is swept by the next battle here.
         discardBoss(world, run);
@@ -817,10 +853,6 @@ public final class RaidRunLifecycle {
 
         RunHudSync.hide(world, hudTargets(run));
         run.setPhase(RaidPhase.DONE);
-        RaidBossSpawnerBlockEntity spawner = spawnerLevel ? spawnerFor(world, run) : null;
-        if (spawner != null) {
-            ArenasLdMod.RAID_BOSS_MANAGER.unregisterSpawner(spawner);
-        }
         RunChunkTickets.release(world.getServer(), chunkOwner(run));
         run.setHeldBossChunk(null);
         // Notify the controller LAST: onRaidEnded removes the run from activeRuns and
@@ -852,7 +884,17 @@ public final class RaidRunLifecycle {
         List<String> names = run.participants().values().stream().map(RunParticipant::playerName).toList();
         int elapsed = Math.max(0, (int) ((world.getGameTime() - run.startTick()) / 20L));
         RaidDifficulty diff = RaidDifficulty.from(run.tier());
-        controller.onRaidEnded(run.instanceKey(), wasWin, diff, new ArrayList<>(names), elapsed);
+        java.util.Map<String, net.ledok.arenas_ld.dungeon.run.LeaderboardPlacement> placements =
+            controller.onRaidEnded(run.instanceKey(), wasWin, diff, new ArrayList<>(names), elapsed);
+        // The raid has no win chat line of its own: each winner on the board gets their place as one line (4.47.0).
+        for (Map.Entry<UUID, RunParticipant> entry : run.participants().entrySet()) {
+            net.ledok.arenas_ld.dungeon.run.LeaderboardPlacement placement = placements.get(entry.getValue().playerName());
+            ServerPlayer player = world.getServer().getPlayerList().getPlayer(entry.getKey());
+            Component line = placement == null ? null : placement.describe(run.tier());
+            if (player != null && line != null) {
+                player.sendSystemMessage(line);
+            }
+        }
     }
 
     // ── Per-player handlers (called from mixins/manager via spawner shims) ──────
@@ -868,11 +910,15 @@ public final class RaidRunLifecycle {
         run.setRespawnWaveTicks(net.ledok.arenas_ld.util.RespawnDelays.raidWave(resolveRespawnTimeTicks(controller)));
         player.setHealth(1.0F);
         player.setGameMode(GameType.SPECTATOR);
+        int timerBefore = run.timerTicks();
         run.setTimerTicks(Math.max(0, run.timerTicks() - resolveDeathTimePenaltyTicks(controller)));
         run.setDowned(new DownedPlayer(player.getUUID(), ownRespawnWait(controller, participant.deaths())));
         // Watching a teammate, or held near where they fell (not a free spectator).
         net.ledok.arenas_ld.util.DownedSpectators.down(player, net.ledok.arenas_ld.util.DownedSpectators.RunView.of(run));
-        player.sendSystemMessage(Component.translatable("message.arenas_ld.raid.you_are_downed"));
+        // Who took them down, what it cost the timer, when they are back (the shared respawn clock included).
+        player.sendSystemMessage(net.ledok.arenas_ld.util.DownedRecap.line(player,
+            Component.translatable("message.arenas_ld.raid.you_are_downed"), timerBefore - run.timerTicks(),
+            Math.max(0, respawnTicksLeft(world.getGameTime(), run, player.getUUID())), run.runStatsOrNull() != null));
     }
 
     public static void handlePlayerDisconnect(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run, ServerPlayer player) {
@@ -996,27 +1042,7 @@ public final class RaidRunLifecycle {
         int grace = controller.getDisconnectGraceTicks();
         for (Map.Entry<UUID, Long> entry : new HashMap<>(run.disconnectedAt()).entrySet()) {
             if (now - entry.getValue() <= grace) continue;
-            UUID uuid = entry.getKey();
-            RunParticipant participant = run.participants().get(uuid);
-            String name = participant != null ? participant.playerName() : uuid.toString().substring(0, 8);
-            if (participant != null) {
-                run.updateParticipant(participant.withStatus(ParticipantStatus.REMOVED, now));
-            }
-            // Persist the eject so the forfeited player is sent home on next login.
-            PlayerReturnPoint rp = run.returnPoints().get(uuid);
-            if (rp != null) {
-                PendingRestoreStore.get(world.getServer()).put(uuid, rp);
-                run.removeReturnPoint(uuid);
-            }
-            removeFromPartyTeam(world, run, name);
-            run.clearDisconnected(uuid);
-            run.clearDowned(uuid);
-            net.ledok.arenas_ld.util.DownedSpectators.forget(uuid);
-            BusyStateCompat.clearBusy(uuid, BUSY_REASON);
-            // Offline: their summons go now; pets and thrown items wait for them.
-            net.ledok.arenas_ld.util.RunLeftovers.left(world.getServer(), uuid, net.ledok.arenas_ld.util.RunLeftovers.RunKey.of(run));
-            broadcastToParty(world, run, Component.translatable("message.arenas_ld.raid.party_removed", name)
-                .withStyle(ChatFormatting.RED), uuid);
+            net.ledok.arenas_ld.util.RunExit.expire(world.getServer(), entry.getKey(), exitAdapter(world, controller, run));
         }
     }
 
@@ -1087,6 +1113,11 @@ public final class RaidRunLifecycle {
     }
 
     private static void updateRaidTimerBossBar(ServerLevel world, RaidRun run, @Nullable Entity boss) {
+        // The boss-HP lookup reads entities in the boss world; skip it on ticks nothing is sent.
+        // lastHud refreshes once a second, as often as the run details screen reads it.
+        if (!RunHudSync.isSendTick(world)) {
+            return;
+        }
         int raidTimeTicks = Math.max(0, run.resolvedTierConfig().raidTimeSeconds() * 20);
         var payload = raidHudPayload(run, bossHealthPercent(world.getServer(), run, boss));
         if (run.runStatsOrNull() != null) {
@@ -1211,12 +1242,13 @@ public final class RaidRunLifecycle {
     /** Once a second: notes where the boss is (saved with the run) and keeps its chunk held. */
     private static void trackBoss(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run, Entity boss) {
         long now = world.getGameTime();
-        if (run.bossLastPos() != null && now % BOSS_TRACK_INTERVAL != 0) {
+        if (run.bossLastPos() != null && !run.bossPosUnseen() && now % BOSS_TRACK_INTERVAL != 0) {
             return;
         }
         BlockPos pos = boss.blockPosition();
-        if (!pos.equals(run.bossLastPos())) {
+        if (!pos.equals(run.bossLastPos()) || run.bossPosUnseen()) {
             run.setBossLastPos(pos);
+            run.setBossPosUnseen(false);
             controller.setChanged();
         }
         followBossChunk(world, run);
@@ -1260,6 +1292,21 @@ public final class RaidRunLifecycle {
         long missingFor = now - run.bossMissingSince();
         long loadedFor = entitiesLoaded ? now - run.bossMissingLoadedSince() : -1L;
         if (BossPresence.decide(missingFor, loadedFor) == BossPresence.Verdict.LOSE) {
+            if (run.bossSplit() && entitiesLoaded && !run.bossPosUnseen()) {
+                // A split boss whose remaining parts are not found although the fight's entities have
+                // been loaded for the whole grace: they died where they weren't seen (killed in a
+                // chunk that unloaded during their death, or removed outright), as a part that is
+                // gone always counted before. Only after this wait, so unloaded parts can't be skipped,
+                // and only when the current part's position is its own (a part that took over unloaded
+                // was never seen there, so that chunk being loaded proves nothing: lost as before).
+                ArenasLdMod.LOGGER.info("Raid at {}: split boss part {} and {} more not found for {} ticks with their"
+                    + " chunk loaded; counted as dead.", run.spawnerPos(), run.bossUuid(), run.bossParts().size(), missingFor);
+                for (UUID part : List.copyOf(run.bossParts())) {
+                    run.removeBossPart(part);
+                }
+                handleWin(world, controller, run);
+                return false;
+            }
             handleLoss(world, controller, run, "Boss entity disappeared (not found for " + missingFor
                 + " ticks; last seen at " + (run.bossLastPos() != null ? run.bossLastPos().toShortString() : "unknown")
                 + ", entities there loaded: " + entitiesLoaded + ").");

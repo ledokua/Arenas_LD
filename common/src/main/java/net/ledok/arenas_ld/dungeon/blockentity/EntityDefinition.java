@@ -66,6 +66,29 @@ public record EntityDefinition(
         return new EntityDefinition(mobId, attributes, equipment, spawnCount, spawnOffsets, Math.max(1, newWave), nbt, splitStrength);
     }
 
+    /** Most mobs a dungeon spawner spawns per wave (the screen's and the Dungeon Tool's limit). */
+    public static final int MAX_SPAWN_COUNT = 64;
+    /** Most spawn positions a client edit may store (a guard against forged lists, far above real setups). */
+    public static final int MAX_SPAWN_POSITIONS = 1024;
+    /** Highest wave number a spawner can be in. */
+    public static final int MAX_WAVE = 100;
+
+    /**
+     * This definition with client-editable fields clamped (4.48.0): mob id trimmed to 256 characters, count
+     * 0–{@value #MAX_SPAWN_COUNT}, wave 1–{@value #MAX_WAVE}, at most {@value #MAX_SPAWN_POSITIONS} spawn positions, and
+     * split strength 1–1000. Attributes, equipment and summon data have their own editors and checks.
+     */
+    public EntityDefinition sanitized() {
+        String id = mobId == null ? "" : mobId.trim();
+        if (id.length() > 256) {
+            id = id.substring(0, 256);
+        }
+        List<BlockPos> offsets = spawnOffsets == null ? List.of()
+            : List.copyOf(spawnOffsets.size() > MAX_SPAWN_POSITIONS ? spawnOffsets.subList(0, MAX_SPAWN_POSITIONS) : spawnOffsets);
+        return new EntityDefinition(id, attributes, equipment, Math.clamp(spawnCount, 0, MAX_SPAWN_COUNT), offsets,
+            Math.clamp(wave, 1, MAX_WAVE), nbt == null ? "" : nbt, Math.clamp(splitStrength, 1, 1000));
+    }
+
     /** The extra mob data (SNBT) and the split parts' strength (percent, 1–1000). */
     public EntityDefinition withSummonData(String newNbt, int newSplitStrength) {
         return new EntityDefinition(mobId, attributes, equipment, spawnCount, spawnOffsets, wave,

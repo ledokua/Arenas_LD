@@ -1,12 +1,9 @@
 package net.ledok.arenas_ld.util;
 
 import net.ledok.arenas_ld.ArenasLdMod;
-import net.ledok.arenas_ld.arena.blockentity.ArenaControllerBlockEntity;
-import net.ledok.arenas_ld.arena.run.ArenaRun;
 import net.ledok.arenas_ld.arena.run.ArenaRunLifecycle;
 import net.ledok.arenas_ld.dungeon.run.DungeonRun;
-import net.ledok.arenas_ld.dungeon.run.RunParticipant;
-import net.ledok.arenas_ld.raid.blockentity.RaidBossSpawnerBlockEntity;
+import net.ledok.arenas_ld.raid.run.RaidRunLifecycle;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
@@ -29,31 +26,18 @@ public final class LivingEntityHooks {
 
     /**
      * Scales damage a player takes by the dungeon tier's damage multiplier (subject
-     * to the configured damage-source filter) or, failing that, the raid spawner's
-     * effective damage multiplier. Returns the (possibly unchanged) amount.
+     * to the configured damage-source filter) or the raid tier's. Arena runs don't scale
+     * player damage. Returns the (possibly unchanged) amount.
      */
     public static float modifyPlayerHurtAmount(ServerPlayer player, DamageSource source, float amount) {
-        DungeonRun v4Run = ArenasLdMod.DUNGEON_MANAGER.getRunForPlayer(player.getUUID());
-        if (v4Run != null) {
-            if (!matchesDungeonDamageFilter(source)) {
-                return amount;
-            }
-            double multiplier = v4Run.resolvedTierConfig().damageMultiplier();
-            if (multiplier == 1.0) {
-                return amount;
-            }
-            return (float) (amount * multiplier);
-        }
-
-        RaidBossSpawnerBlockEntity raidSpawner = ArenasLdMod.RAID_BOSS_MANAGER.getSpawnerForPlayer(player);
-        if (raidSpawner == null) {
-            return amount;
-        }
-        double raidDamageMultiplier = raidSpawner.getEffectiveDamageMultiplier();
-        if (raidDamageMultiplier == 1.0) {
-            return amount;
-        }
-        return (float) (amount * raidDamageMultiplier);
+        double multiplier = switch (RunIndex.active(player.server, player.getUUID())) {
+            case RunIndex.DungeonRef dungeon -> matchesDungeonDamageFilter(source)
+                ? dungeon.run().resolvedTierConfig().damageMultiplier() : 1.0;
+            case RunIndex.RaidRef raid -> raid.run().resolvedTierConfig().damageMultiplier();
+            case RunIndex.ArenaRef arena -> 1.0;
+            case null -> 1.0;
+        };
+        return multiplier == 1.0 ? amount : (float) (amount * multiplier);
     }
 
     /**
@@ -91,21 +75,27 @@ public final class LivingEntityHooks {
         if (player.gameMode.getGameModeForPlayer() == GameType.SPECTATOR) {
             return false;
         }
-        DungeonRun v4Run = ArenasLdMod.DUNGEON_MANAGER.getRunForPlayer(player.getUUID());
-        if (v4Run != null) {
-            handleDungeonPlayerDown(player, v4Run);
-            return true;
-        }
-        RaidBossSpawnerBlockEntity raidSpawner = ArenasLdMod.RAID_BOSS_MANAGER.getSpawnerForPlayer(player);
-        if (raidSpawner != null) {
-            if (raidSpawner.isHardcoreEnabled()) {
-                raidSpawner.handlePlayerHardcoreDeath(player);
-            } else {
-                raidSpawner.handlePlayerDown(player);
+        switch (RunIndex.active(player.server, player.getUUID())) {
+            case RunIndex.DungeonRef dungeon -> handleDungeonPlayerDown(player, dungeon.run());
+            case RunIndex.RaidRef raid -> {
+                if (raid.run().hardcoreEnabled()) {
+                    RaidRunLifecycle.handlePlayerHardcoreDeath(raid.runLevel(), raid.run(), player);
+                } else {
+                    RaidRunLifecycle.handlePlayerDown(raid.runLevel(), raid.controller(), raid.run(), player);
+                }
             }
-            return true;
+            case RunIndex.ArenaRef arena -> {
+                if (arena.run().hardcoreEnabled()) {
+                    ArenaRunLifecycle.handlePlayerHardcoreDeath(arena.runLevel(), arena.run(), player);
+                } else {
+                    ArenaRunLifecycle.handlePlayerDown(arena.runLevel(), arena.controller(), arena.run(), player);
+                }
+            }
+            case null -> {
+                return false;
+            }
         }
-        return handleArenaDeath(player);
+        return true;
     }
 
     /**
@@ -159,34 +149,6 @@ public final class LivingEntityHooks {
      */
     public static boolean suppressBlockGriefing(Mob mob) {
         return mob.getTags().contains(EntityEquipmentHelper.RUN_MOB_TAG);
-    }
-
-    /**
-     * Route a lethal hit on a reworked-arena participant to the arena lifecycle
-     * (down, or hardcore removal). Returns true if the player was in an active
-     * arena run and was handled.
-     */
-    private static boolean handleArenaDeath(ServerPlayer player) {
-        if (!(player.level() instanceof ServerLevel sl)) return false;
-        var server = sl.getServer();
-        for (ArenaControllerBlockEntity.ControllerKey key : ArenaControllerBlockEntity.getControllers()) {
-            ServerLevel controllerLevel = server.getLevel(key.dimension());
-            if (controllerLevel == null) continue;
-            if (!(controllerLevel.getBlockEntity(key.pos()) instanceof ArenaControllerBlockEntity controller)) continue;
-            for (ArenaRun run : controller.getActiveRuns().values()) {
-                RunParticipant p = run.participants().get(player.getUUID());
-                if (p == null || p.status() == RunParticipant.ParticipantStatus.REMOVED) continue;
-                ServerLevel runLevel = server.getLevel(run.spawnerDimension());
-                if (runLevel == null) runLevel = sl;
-                if (run.hardcoreEnabled()) {
-                    ArenaRunLifecycle.handlePlayerHardcoreDeath(runLevel, run, player);
-                } else {
-                    ArenaRunLifecycle.handlePlayerDown(runLevel, controller, run, player);
-                }
-                return true;
-            }
-        }
-        return false;
     }
 
     private static void handleDungeonPlayerDown(ServerPlayer player, DungeonRun run) {

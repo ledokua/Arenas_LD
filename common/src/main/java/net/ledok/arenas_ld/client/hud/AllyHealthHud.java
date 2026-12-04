@@ -38,6 +38,14 @@ public final class AllyHealthHud {
     private static List<AllyHealthPayload.Ally> allies = List.of();
     private static @Nullable VectorCanvas canvas;
     private static @Nullable CanvasOverlay.Handle handle;
+    /**
+     * What the current placement was computed from (4.47.0): tick() runs every frame, so the placement is only
+     * rebuilt when the GUI size, the timer bar above, the sidebar setting, or the canvas changes. Plain fields
+     * rather than a key object so the per-frame check allocates nothing; placedSide null = stale.
+     */
+    private static int placedGuiW, placedGuiH, placedTop, placedOffsetY;
+    private static float placedHeight;
+    private static @Nullable String placedSide;
 
     private AllyHealthHud() {
     }
@@ -61,6 +69,7 @@ public final class AllyHealthHud {
             handle = null;
         }
         canvas = null;
+        placedSide = null;
     }
 
     /** Re-anchor after resize or a config change, keeping the hotbar clear. */
@@ -72,7 +81,23 @@ public final class AllyHealthHud {
         if (canvas == null) {
             rebuild();
         }
-        handle.placement(placement(canvas.height()));
+        var window = Minecraft.getInstance().getWindow();
+        ArenasClientConfig config = ArenasClientConfig.get();
+        int top = RunTimerHud.isActive() ? RunTimerHud.bottom() + 4 : 4;
+        int guiW = window.getGuiScaledWidth();
+        int guiH = window.getGuiScaledHeight();
+        String side = String.valueOf(config.ally_sidebar);
+        float height = canvas.height();
+        if (guiW != placedGuiW || guiH != placedGuiH || top != placedTop || height != placedHeight
+            || config.ally_sidebar_offset_y != placedOffsetY || !side.equals(placedSide)) {
+            placedGuiW = guiW;
+            placedGuiH = guiH;
+            placedTop = top;
+            placedHeight = height;
+            placedOffsetY = config.ally_sidebar_offset_y;
+            placedSide = side;
+            handle.placement(placement(height));
+        }
     }
 
     private static Placement.Screen placement(float height) {

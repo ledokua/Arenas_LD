@@ -56,6 +56,18 @@ public class EquipmentData {
         this.dropChance = dropChance;
     }
 
+    /**
+     * A deep copy (the item stacks too): the fields are mutable arrays, so two block entities must
+     * never share one instance (the Dungeon Tool's copy-settings mode, 4.47.0).
+     */
+    public EquipmentData copy() {
+        ItemStack[] stacks = new ItemStack[SLOT_COUNT];
+        for (int i = 0; i < SLOT_COUNT; i++) {
+            stacks[i] = items[i] == null ? ItemStack.EMPTY : items[i].copy();
+        }
+        return new EquipmentData(stacks, chances.clone(), dropChance);
+    }
+
     private static EquipmentData fromLists(java.util.List<ItemStack> items, java.util.List<Integer> chances, boolean dropChance) {
         EquipmentData data = new EquipmentData();
         for (int i = 0; i < SLOT_COUNT; i++) {

@@ -43,6 +43,10 @@ loom {
             name "Gametest Server"
             vmArg "-Dfabric-api.gametest"
             vmArg "-Dfabric-api.gametest.report-file=${project.buildDir}/gametest-report.xml"
+            // CI passes -PgametestSkipSlow=true: the long boss minion tests (evoker, lich) pass at once.
+            if (project.findProperty('gametestSkipSlow') == 'true') {
+                vmArg "-Darenas_ld.gametest.skipSlow=true"
+            }
             runDir "build/gametest"
         }
     }

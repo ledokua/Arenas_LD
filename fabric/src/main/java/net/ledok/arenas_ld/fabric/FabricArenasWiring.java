@@ -9,13 +9,23 @@ import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.fabric.api.resource.IdentifiableResourceReloadListener;
+import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
 import net.ledok.arenas_ld.platform.ArenasEvents;
 import net.ledok.arenas_ld.platform.ArenasNetwork;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.PreparableReloadListener;
+import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionResultHolder;
+
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 /** Drains the common event lists and packet declarations into Fabric API. */
 final class FabricArenasWiring {
@@ -24,6 +34,34 @@ final class FabricArenasWiring {
     static void register() {
         registerPayloads();
         registerEvents();
+        registerDataReloadListeners();
+    }
+
+    /** Server data-pack listeners (reward tables), each built with that load's registries. */
+    private static void registerDataReloadListeners() {
+        for (ArenasEvents.DataReloadListener decl : ArenasEvents.SERVER_DATA_RELOAD) {
+            ResourceManagerHelper.get(PackType.SERVER_DATA).registerReloadListener(decl.id(),
+                registries -> new Identified(decl.id(), decl.factory().apply(registries)));
+        }
+    }
+
+    /** A common listener with the id Fabric API orders listeners by. */
+    private record Identified(ResourceLocation id, PreparableReloadListener delegate) implements IdentifiableResourceReloadListener {
+        @Override
+        public ResourceLocation getFabricId() {
+            return id;
+        }
+
+        @Override
+        public CompletableFuture<Void> reload(PreparationBarrier barrier, ResourceManager manager, ProfilerFiller prepare,
+                                              ProfilerFiller apply, Executor background, Executor game) {
+            return delegate.reload(barrier, manager, prepare, apply, background, game);
+        }
+
+        @Override
+        public String getName() {
+            return delegate.getName();
+        }
     }
 
     private static void registerPayloads() {

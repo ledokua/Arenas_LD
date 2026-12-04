@@ -12,6 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -26,6 +27,23 @@ import java.util.UUID;
 public final class InviteCandidates {
     /** {@link ArenasApi#setPlayerRelations}; null: nobody is related. */
     public static volatile ArenasApi.@Nullable PlayerRelations relations;
+    /** {@link ArenasApi#setPlayerVisibility}; null: everyone visible. */
+    public static volatile java.util.function.@Nullable BiPredicate<ServerPlayer, ServerPlayer> visibility;
+
+    /** Whether {@code candidate} shows in lists sent to {@code viewer} (see {@link ArenasApi#setPlayerVisibility}). */
+    public static boolean visibleTo(ServerPlayer viewer, ServerPlayer candidate) {
+        var filter = visibility;
+        if (filter == null || viewer == candidate) {
+            return true;
+        }
+        try {
+            return filter.test(viewer, candidate);
+        } catch (RuntimeException e) {
+            ArenasLdMod.LOGGER.warn("[Arenas] The player visibility filter failed; it is dropped", e);
+            visibility = null;
+            return true;
+        }
+    }
 
     private InviteCandidates() {
     }
@@ -64,6 +82,9 @@ public final class InviteCandidates {
                 continue;
             }
             boolean member = lobby.members().contains(id);
+            if (!member && !visibleTo(viewer, other)) {
+                continue; // hidden from this viewer (vanished staff); a party member always shows
+            }
             entries.add(new InviteCandidatesPayload.Entry(id, other.getGameProfile().getName(),
                 relation(viewer, id).ordinal(), member, invited.contains(id),
                 member ? Optional.empty() : Optional.ofNullable(filter.refusal(viewer, id))));
@@ -72,6 +93,33 @@ public final class InviteCandidates {
             }
         }
         return new InviteCandidatesPayload(controller, entries);
+    }
+
+    /**
+     * Whether a FRIENDS lobby lets {@code player} see it and ask to join (4.46.0, Eden review finding 66): its members,
+     * players with a live invite to it, and the owner's friends as the relations provider tells them. With no provider
+     * nobody is a friend, so a friends-only lobby is private plus invites. Checked on the server, because a modified
+     * client can send a join request for any lobby id.
+     */
+    public static boolean friendsLobbyAdmits(ServerPlayer player, Lobby lobby, Collection<PendingInvite> invites) {
+        UUID id = player.getUUID();
+        if (lobby.isMember(id)) {
+            return true;
+        }
+        long now = player.server.overworld().getGameTime();
+        for (PendingInvite invite : invites) {
+            if (invite.lobbyId().equals(lobby.lobbyId()) && invite.invitedUuid().equals(id) && invite.expiresAtTick() > now) {
+                return true;
+            }
+        }
+        if (relations == null) {
+            return false;
+        }
+        // The provider answers for a ServerPlayer: ask from the owner's side while they're online, otherwise from the
+        // player's (a friendship goes both ways).
+        ServerPlayer owner = player.server.getPlayerList().getPlayer(lobby.ownerUuid());
+        ArenasApi.PlayerRelation relation = owner != null ? relation(owner, id) : relation(player, lobby.ownerUuid());
+        return relation == ArenasApi.PlayerRelation.FRIEND;
     }
 
     public static ArenasApi.PlayerRelation relation(ServerPlayer viewer, UUID other) {

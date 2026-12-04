@@ -20,9 +20,17 @@ public final class RunHudSync {
     private RunHudSync() {
     }
 
+    /**
+     * Whether this tick is a send tick. The per-tick HUD builders check it first and skip building the
+     * payload (labels, boss HP lookups) on the 19 ticks out of 20 that {@link #tickSend} would drop anyway.
+     */
+    public static boolean isSendTick(ServerLevel world) {
+        return world.getGameTime() % SEND_INTERVAL_TICKS == 0;
+    }
+
     /** Sends {@code payload} to every listed online player when the world clock hits a send tick. */
     public static void tickSend(ServerLevel world, Iterable<UUID> uuids, RunHudPayload payload) {
-        if (world.getGameTime() % SEND_INTERVAL_TICKS != 0) {
+        if (!isSendTick(world)) {
             return;
         }
         send(world, uuids, payload);

@@ -48,7 +48,9 @@ public record RaidControllerData(
     /** The run modifiers a lobby owner here can switch on. */
     java.util.List<net.ledok.arenas_ld.rewards.RunModifierOption> modifierOptions,
     /** The controller's rental mode and base loot rolls (4.39.0). */
-    net.ledok.arenas_ld.util.RunSettings runSettings
+    net.ledok.arenas_ld.util.RunSettings runSettings,
+    /** Per tier: what it means, for the lobby's difficulty card (4.47.0). */
+    Map<DifficultyTier, net.ledok.arenas_ld.activity.TierSummary> tierSummaries
 ) {
     /**
      * Flat data representation of a single raid instance, suitable for sending to the client.
@@ -131,6 +133,11 @@ public record RaidControllerData(
         ComponentSerialization.TRUSTED_STREAM_CODEC.encode(buf, data.runModifiers());
         net.ledok.arenas_ld.rewards.RunModifierOption.LIST_CODEC.encode(buf, data.modifierOptions());
         net.ledok.arenas_ld.util.RunSettings.STREAM_CODEC.encode(buf, data.runSettings());
+        buf.writeVarInt(data.tierSummaries().size());
+        for (Map.Entry<DifficultyTier, net.ledok.arenas_ld.activity.TierSummary> entry : data.tierSummaries().entrySet()) {
+            DifficultyTier.STREAM_CODEC.encode(buf, entry.getKey());
+            net.ledok.arenas_ld.activity.TierSummary.STREAM_CODEC.encode(buf, entry.getValue());
+        }
     }
 
     private static RaidControllerData decode(RegistryFriendlyByteBuf buf) {
@@ -219,11 +226,18 @@ public record RaidControllerData(
         java.util.List<net.ledok.arenas_ld.rewards.RunModifierOption> modifierOptions =
             net.ledok.arenas_ld.rewards.RunModifierOption.LIST_CODEC.decode(buf);
         net.ledok.arenas_ld.util.RunSettings runSettings = net.ledok.arenas_ld.util.RunSettings.STREAM_CODEC.decode(buf);
+        int summaryCount = buf.readVarInt();
+        Map<DifficultyTier, net.ledok.arenas_ld.activity.TierSummary> tierSummaries = new EnumMap<>(DifficultyTier.class);
+        for (int i = 0; i < summaryCount; i++) {
+            DifficultyTier tier = DifficultyTier.STREAM_CODEC.decode(buf);
+            tierSummaries.put(tier, net.ledok.arenas_ld.activity.TierSummary.STREAM_CODEC.decode(buf));
+        }
 
         return new RaidControllerData(
             blockPos, visible, own, invites, joinReqs, instances,
             queuePosition, estimatedWaitSeconds, maxPartySize, respawnTimeTicks, serverGameTick, busyPlayers,
-            topLeaderboards, enabledTiers, lockedTiers, metRequirements, runModifiers, modifierOptions, runSettings
+            topLeaderboards, enabledTiers, lockedTiers, metRequirements, runModifiers, modifierOptions, runSettings,
+            tierSummaries
         );
     }
 

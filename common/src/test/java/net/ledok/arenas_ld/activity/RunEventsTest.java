@@ -21,6 +21,8 @@ class RunEventsTest {
         @Override public String activityName() { return ""; }
         @Override public void setActivityName(String name) { }
         @Override public void clearCopiedState(ActivityHost original) { }
+        @Override public int leaderboardEntryCount() { return 0; }
+        @Override public int clearLeaderboards() { return 0; }
         @Override public List<DifficultyTier> enabledTiers() { return List.of(); }
         @Override public LiveStatus liveStatus() { return new LiveStatus(List.of(), List.of(), 0, 0, 0); }
         @Override public int forceEnd(ArenasApi.InstanceRef instance) { return 0; }
@@ -46,9 +48,13 @@ class RunEventsTest {
         ResourceLocation crypt = ResourceLocation.fromNamespaceAndPath("arenas_ld", "crypt");
         ResourceLocation pit = ResourceLocation.fromNamespaceAndPath("arenas_ld", "pit");
 
-        RunEvents.fire(new StubHost(ArenasApi.ActivityType.DUNGEON, crypt), DifficultyTier.HARD, ArenasApi.Outcome.WIN, 100, 1300, 0, List.of(player));
-        RunEvents.fire(new StubHost(ArenasApi.ActivityType.ARENA, pit), null, ArenasApi.Outcome.LOSS, 50, 40, 7, List.of(player));
-        RunEvents.fire(new StubHost(ArenasApi.ActivityType.RAID, crypt), DifficultyTier.EASY, ArenasApi.Outcome.FORCED, 0, 20, 0, List.of());
+        // fire() takes the run's participants since 4.46.0 (finishers = those not REMOVED).
+        java.util.Map<UUID, net.ledok.arenas_ld.dungeon.run.RunParticipant> party = java.util.Map.of(player,
+            new net.ledok.arenas_ld.dungeon.run.RunParticipant(player, "Alice",
+                net.ledok.arenas_ld.dungeon.run.RunParticipant.ParticipantStatus.ACTIVE, 0L));
+        RunEvents.fire(new StubHost(ArenasApi.ActivityType.DUNGEON, crypt), DifficultyTier.HARD, ArenasApi.Outcome.WIN, 100, 1300, 0, party);
+        RunEvents.fire(new StubHost(ArenasApi.ActivityType.ARENA, pit), null, ArenasApi.Outcome.LOSS, 50, 40, 7, party);
+        RunEvents.fire(new StubHost(ArenasApi.ActivityType.RAID, crypt), DifficultyTier.EASY, ArenasApi.Outcome.FORCED, 0, 20, 0, java.util.Map.of());
 
         assertEquals(new ArenasApi.RunResult(crypt, ArenasApi.ActivityType.DUNGEON, "hard", ArenasApi.Outcome.WIN, 1200, 0,
             List.of(player)), seen.get(0));

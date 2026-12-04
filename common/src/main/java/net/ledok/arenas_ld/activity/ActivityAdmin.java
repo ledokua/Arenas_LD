@@ -170,6 +170,12 @@ public final class ActivityAdmin {
 
     public static @Nullable Component forceEnd(MinecraftServer server, ResourceLocation id,
                                                @Nullable ArenasApi.InstanceRef instance) {
+        return forceEnd(server, id, instance, "api");
+    }
+
+    /** {@link #forceEnd(MinecraftServer, ResourceLocation, ArenasApi.InstanceRef)} with who did it, for the logs. */
+    public static @Nullable Component forceEnd(MinecraftServer server, ResourceLocation id,
+                                               @Nullable ArenasApi.InstanceRef instance, String actor) {
         ActivityHost host = ActivityRegistry.resolve(server, id);
         if (host == null) {
             return unknown(id);
@@ -180,8 +186,9 @@ public final class ActivityAdmin {
                 ? Component.translatable("message.arenas_ld.admin.no_run_at", id.toString(), describe(instance))
                 : Component.translatable("message.arenas_ld.admin.nothing_running", id.toString());
         }
-        ArenasLdMod.LOGGER.info("Staff ended {} run(s) of {}{}", ended, id,
+        ArenasLdMod.LOGGER.info("{} ended {} run(s) of {}{}", actor, ended, id,
             instance == null ? "" : " at " + describe(instance));
+        AdminLog.action(server, actor, id, "force_end", ended, instance == null ? "" : describe(instance));
         return null;
     }
 
@@ -203,6 +210,7 @@ public final class ActivityAdmin {
         }
         ArenasLdMod.LOGGER.info("{} reset the cooldown of {} instance(s) of {}{}", actor, reset, id,
             instance == null ? "" : " at " + describe(instance));
+        AdminLog.action(server, actor, id, "reset_cooldowns", reset, instance == null ? "" : describe(instance));
         return null;
     }
 
@@ -255,6 +263,7 @@ public final class ActivityAdmin {
                 return Component.translatable("message.arenas_ld.admin.breakable_bad_entry", entry);
             }
         }
+        AdminLog.touchFromCommand(actor, host.asBlockEntity());
         holder.setBreakableBlocks(blocks);
         host.syncViewers();
         ArenasLdMod.LOGGER.info("{} set the breakable blocks of {}: {} {}", actor, host.activityId(), blocks.mode(), blocks.blocks());
@@ -283,11 +292,95 @@ public final class ActivityAdmin {
         if (!(host instanceof net.ledok.arenas_ld.util.RunSettings.Holder holder)) {
             return Component.translatable("message.arenas_ld.admin.run_settings_not_supported", String.valueOf(host.activityId()));
         }
+        AdminLog.touchFromCommand(actor, host.asBlockEntity());
         holder.setRunSettings(settings);
         host.syncViewers();
-        ArenasLdMod.LOGGER.info("{} set the run settings of {}: rental {}, base loot rolls {}", actor, host.activityId(),
-            settings.rentalMode(), settings.hasOwnLootRolls() ? settings.baseLootRolls() : "global");
+        ArenasLdMod.LOGGER.info("{} set the run settings of {}: rental {}, base loot rolls {}, tier health {}", actor,
+            host.activityId(), settings.rentalMode(), settings.hasOwnLootRolls() ? settings.baseLootRolls() : "global",
+            settings.showTierHealth() ? "shown" : "hidden");
         return null;
+    }
+
+    /**
+     * What a season reset found (preview) or did (confirm).
+     *
+     * @param controllers the controllers reached
+     * @param entries     leaderboard entries on them (preview: would be removed; done: were removed)
+     * @param players     players with lifetime stats (stats reset only, else 0)
+     * @param busy        activities with a run going on; non-empty means the reset was refused
+     * @param missing     indexed activities whose controller could not be reached (skipped)
+     * @param done        false for a preview or a refusal
+     */
+    public record SeasonReset(int controllers, int entries, int players, List<ResourceLocation> busy,
+                              List<ResourceLocation> missing, boolean done) {
+        public SeasonReset {
+            busy = List.copyOf(busy);
+            missing = List.copyOf(missing);
+        }
+    }
+
+    /**
+     * {@code /arenasld activity season reset leaderboards|stats}: empties every controller's leaderboards
+     * (through the index, so controllers in unloaded chunks are reached: each chunk is loaded once), or
+     * every player's lifetime stats. A preview changes nothing. Refused while any activity has a run
+     * going on: a run that ends after the reset would put a last-season time on the new board (and a
+     * win without a run on fresh stats). Logged with who did it.
+     *
+     * @param stats   true: lifetime stats ({@code PlayerStatsStore}); false: leaderboards
+     * @param confirm false: count only
+     */
+    public static SeasonReset seasonReset(MinecraftServer server, boolean stats, boolean confirm, String actor) {
+        List<ActivityHost> hosts = new java.util.ArrayList<>();
+        List<ResourceLocation> busy = new java.util.ArrayList<>();
+        List<ResourceLocation> missing = new java.util.ArrayList<>();
+        if (server.overworld() != null) {
+            // A copy: loading a chunk must not change the index under the loop.
+            for (ActivityIndex.Entry entry : List.copyOf(ActivityIndex.get(server).entries())) {
+                ServerLevel level = server.getLevel(entry.dimension());
+                // Not ActivityRegistry.resolve: a preview must not drop index entries as a side effect.
+                if (level != null && level.getBlockEntity(entry.pos()) instanceof ActivityHost host
+                    && entry.id().equals(host.activityId())) {
+                    hosts.add(host);
+                    if (!host.liveStatus().runs().isEmpty()) {
+                        busy.add(entry.id());
+                    }
+                } else {
+                    missing.add(entry.id());
+                }
+            }
+        }
+        busy.sort(java.util.Comparator.comparing(ResourceLocation::toString));
+        missing.sort(java.util.Comparator.comparing(ResourceLocation::toString));
+        net.ledok.arenas_ld.util.PlayerStatsStore store = server.overworld() == null ? null
+            : net.ledok.arenas_ld.util.PlayerStatsStore.get(server);
+        int players = stats && store != null ? store.playerCount() : 0;
+        int entries = stats ? 0 : hosts.stream().mapToInt(ActivityHost::leaderboardEntryCount).sum();
+        if (!confirm || !busy.isEmpty()) {
+            if (confirm) {
+                ArenasLdMod.LOGGER.info("{} tried a season reset of {}: refused, runs going on in {}", actor,
+                    stats ? "lifetime stats" : "leaderboards", busy);
+            }
+            return new SeasonReset(hosts.size(), entries, players, busy, missing, false);
+        }
+        if (stats) {
+            players = store == null ? 0 : store.clear();
+            ArenasLdMod.LOGGER.info("{} reset the season's lifetime stats: {} player(s) cleared", actor, players);
+            AdminLog.action(server, actor, null, "season_stats", players);
+        } else {
+            entries = 0;
+            for (ActivityHost host : hosts) {
+                int removed = host.clearLeaderboards();
+                entries += removed;
+                if (removed > 0) {
+                    ArenasLdMod.LOGGER.info("{} cleared {} leaderboard entr{} of {}", actor, removed,
+                        removed == 1 ? "y" : "ies", host.activityId());
+                    AdminLog.action(server, actor, host.activityId(), "season_leaderboards", removed);
+                }
+            }
+            ArenasLdMod.LOGGER.info("{} reset the season's leaderboards: {} entr{} on {} controller(s){}", actor,
+                entries, entries == 1 ? "y" : "ies", hosts.size(), missing.isEmpty() ? "" : "; not reached: " + missing);
+        }
+        return new SeasonReset(hosts.size(), entries, players, busy, missing, true);
     }
 
     private static Component unknown(ResourceLocation id) {

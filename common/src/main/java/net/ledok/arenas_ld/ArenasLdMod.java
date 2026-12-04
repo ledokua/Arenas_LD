@@ -42,6 +42,7 @@ public class ArenasLdMod {
         BlockRegistry.initialize();
         BlockEntitiesRegistry.initialize();
         DataComponentRegistry.initialize();
+        net.ledok.arenas_ld.rewards.RunLootCondition.initialize();
         ModCreativeModeTabs.initialize();
         ModScreenHandlers.initialize();
         BossDataComponent.initialize();
@@ -58,6 +59,9 @@ public class ArenasLdMod {
         // STOPPED, not STOPPING: players are disconnected in between, and the dungeon's disconnect
         // handling needs the manager to record them (their grace then carries over the restart).
         ArenasEvents.SERVER_STOPPED.add(server -> DUNGEON_MANAGER.clearForServerStop());
+        // Same reason: raid and arena disconnects during the stop look their run up in the index.
+        ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.util.RunIndex.clear());
+        ArenasEvents.SERVER_TICK_END.add(net.ledok.arenas_ld.util.RunIndex::tick);
         ArenasEvents.PLAYER_JOIN.add((player, server) -> net.ledok.arenas_ld.util.RunPartyTeams.leaveMobTeamOnLogin(player));
         ArenasEvents.PLAYER_JOIN.add((player, server) -> net.ledok.arenas_ld.util.RunEffects.onJoin(player));
         DungeonConnectionListener.register();
@@ -68,6 +72,8 @@ public class ArenasLdMod {
         net.ledok.arenas_ld.util.RunEffectRestrictions.register();
         ArenasEvents.SERVER_TICK_END.add(net.ledok.arenas_ld.block.entity.PhaseBlockEntity::tickLegacyMains);
         ArenasEvents.SERVER_STARTED.add(net.ledok.arenas_ld.util.ControllerChunks::holdKnown);
+        // The config's id checks need the registries and the activity index, so they wait for the server.
+        ArenasEvents.SERVER_STARTED.add(net.ledok.arenas_ld.config.ConfigCheck::logOnStart);
         ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.util.RunChunkTickets.clear());
         ArenasEvents.SERVER_TICK_END.add(net.ledok.arenas_ld.util.RunMinions::endTick);
         ArenasEvents.SERVER_TICK_END.add(net.ledok.arenas_ld.util.RunPreparation::tick);
@@ -87,7 +93,15 @@ public class ArenasLdMod {
         net.ledok.arenas_ld.util.RunBlockBreaking.register();
         net.ledok.arenas_ld.util.RespawnShield.register();
         net.ledok.arenas_ld.util.RunRentals.register();
+        // Data-driven completion rewards (4.47.0): data/<ns>/arenas_ld/reward_tables/*.json.
+        net.ledok.arenas_ld.rewards.RewardTables.register();
         net.ledok.arenas_ld.activity.LobbyBadges.register();
+        net.ledok.arenas_ld.activity.AdminLog.register();
+        // Instance Overview + edit chunk tickets (4.48.0).
+        net.ledok.arenas_ld.activity.InstanceOverview.register();
+        // Room/spawner clipboard, paste plans and undo: dropped on logout and server stop (4.48.0).
+        net.ledok.arenas_ld.dungeon.setup.BuilderSetup.register();
+        net.ledok.arenas_ld.activity.SettingsSnapshots.register();
         net.ledok.arenas_ld.stats.RunDetails.register();
         net.ledok.arenas_ld.stats.CombatSessions.register();
     }

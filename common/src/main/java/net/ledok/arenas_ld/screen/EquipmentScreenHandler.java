@@ -2,6 +2,7 @@ package net.ledok.arenas_ld.screen;
 
 import net.ledok.arenas_ld.util.EquipmentData;
 import net.ledok.arenas_ld.util.EquipmentProvider;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -10,6 +11,7 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Menu for the equipment editor. The six equipment slots are <em>ghost</em> slots: clicking one with
@@ -18,25 +20,43 @@ import net.minecraft.world.level.block.entity.BlockEntity;
  * stamp from — those slots behave normally.
  */
 public class EquipmentScreenHandler extends AbstractContainerMenu {
-    public final EquipmentProvider equipmentProvider;
-    public final BlockEntity blockEntity;
+    /** Null on the client: the editor is built from the opening data, not the client's block entity. */
+    @Nullable public final EquipmentProvider equipmentProvider;
+    @Nullable public final BlockEntity blockEntity;
+    public final BlockPos pos;
+    /** The templates the editor opened with (chances and drop toggle seed the screen's fields). */
+    public final EquipmentData initialEquipment;
     public final SimpleContainer equipmentContainer = new SimpleContainer(EquipmentData.SLOT_COUNT);
 
+    /**
+     * Client side. Uses the server's templates from the opening data: a spawner opened from far away
+     * (Dungeon Tool) has no block entity on the client, and throwing here while handling the
+     * open-screen packet disconnected the player.
+     */
     public EquipmentScreenHandler(int syncId, Inventory playerInventory, EquipmentScreenData data) {
-        this(syncId, playerInventory, playerInventory.player.level().getBlockEntity(data.pos()));
+        this(syncId, playerInventory, null, null, data.pos(), data.equipment());
     }
 
+    /** Server side, from a real block entity (see {@link EquipmentMenuProvider}). */
     public EquipmentScreenHandler(int syncId, Inventory playerInventory, BlockEntity blockEntity) {
+        this(syncId, playerInventory, blockEntity, providerOf(blockEntity), blockEntity.getBlockPos(),
+            providerOf(blockEntity).getEquipment());
+    }
+
+    private static EquipmentProvider providerOf(BlockEntity blockEntity) {
+        if (blockEntity instanceof EquipmentProvider provider) return provider;
+        throw new IllegalStateException("BlockEntity is not an EquipmentProvider");
+    }
+
+    private EquipmentScreenHandler(int syncId, Inventory playerInventory, @Nullable BlockEntity blockEntity,
+                                   @Nullable EquipmentProvider provider, BlockPos pos, EquipmentData equip) {
         super(ModScreenHandlers.EQUIPMENT_SCREEN_HANDLER, syncId);
         this.blockEntity = blockEntity;
-        if (blockEntity instanceof EquipmentProvider provider) {
-            this.equipmentProvider = provider;
-        } else {
-            throw new IllegalStateException("BlockEntity is not an EquipmentProvider");
-        }
+        this.equipmentProvider = provider;
+        this.pos = pos;
+        this.initialEquipment = equip;
 
-        // Seed the ghost slots from the current templates (both sides read their synced BE).
-        EquipmentData equip = equipmentProvider.getEquipment();
+        // Seed the ghost slots from the current templates (the server's, on both sides).
         for (int i = 0; i < EquipmentData.SLOT_COUNT; i++) {
             equipmentContainer.setItem(i, equip.items[i] == null ? ItemStack.EMPTY : equip.items[i].copy());
         }
@@ -93,6 +113,8 @@ public class EquipmentScreenHandler extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
+        // Opened from the Instance Overview at any distance: keep that overview's chunks held while this is open.
+        net.ledok.arenas_ld.activity.InstanceOverview.touched(player, pos);
         return true;
     }
 }

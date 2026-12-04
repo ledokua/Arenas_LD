@@ -220,7 +220,7 @@ public class RunDetailsScreen extends CanvasScreen {
             case PARTY -> party(content);
             case DAMAGE -> damage(content);
             case HEALING -> healing(content);
-            case REWARDS -> rewards(content);
+            case REWARDS -> rewards(content, shellW - 42);
             case TIMELINE -> net.ledok.arenas_ld.screen.run.TimelineView.build(content, payload, pal, shellW - 42);
         }
         scroll = new ScrollPanel(100, 100, content);
@@ -454,7 +454,7 @@ public class RunDetailsScreen extends CanvasScreen {
 
     // ── Rewards ──────────────────────────────────────────────────────────────
 
-    private void rewards(Flex col) {
+    private void rewards(Flex col, float availableWidth) {
         if (!payload.rewards().getString().isEmpty()) {
             col.item(RunWidgets.section(pal, Component.translatable("gui.arenas_ld.run_details.rewards"), null, null));
             col.item(wrapped(payload.rewards(), pal.good()));
@@ -465,7 +465,7 @@ public class RunDetailsScreen extends CanvasScreen {
         rows.sort((a, b) -> Boolean.compare(!a.uuid().equals(self), !b.uuid().equals(self))); // own first
         boolean any = false;
         for (RunDetailsPayload.Row r : rows) {
-            if (r.rewards().isEmpty()) {
+            if (r.rewards().isEmpty() && r.loot().isEmpty()) {
                 continue;
             }
             any = true;
@@ -479,10 +479,17 @@ public class RunDetailsScreen extends CanvasScreen {
             head.item(RunWidgets.text(Component.literal(r.name()), pal.ink()));
             card.item(head);
             // What they got, right under the name (4.36.1: on the far right it was easy to miss).
-            Component summary = r.rewards().get(0);
-            card.item(wrapped(summary.getString().isEmpty()
-                ? Component.translatable("gui.arenas_ld.run_details.got.nothing") : summary,
-                summary.getString().isEmpty() ? pal.inkDim() : pal.good()));
+            Component summary = r.rewards().isEmpty() ? Component.empty() : r.rewards().get(0);
+            if (!r.rewards().isEmpty()) {
+                card.item(wrapped(summary.getString().isEmpty()
+                    ? Component.translatable("gui.arenas_ld.run_details.got.nothing") : summary,
+                    summary.getString().isEmpty() ? pal.inkDim() : pal.good()));
+            }
+            List<ItemStack> items = lootStacks(r.loot());
+            if (!items.isEmpty()) {
+                card.item(RunWidgets.text(Component.translatable("gui.arenas_ld.run_details.items"), pal.inkDim()));
+                card.item(lootGrid(items, availableWidth - 12)); // the card's own padding
+            }
             if (r.rewards().size() > 1) {
                 card.item(RunWidgets.text(Component.translatable("gui.arenas_ld.run_details.counted"), pal.inkDim()));
                 for (int i = 1; i < r.rewards().size(); i++) {
@@ -495,6 +502,60 @@ public class RunDetailsScreen extends CanvasScreen {
             col.item(wrapped(Component.translatable(payload.over()
                 ? "gui.arenas_ld.run_details.no_rewards" : "gui.arenas_ld.run_details.rewards_after_win"), pal.inkDim()));
         }
+    }
+
+    /** Icons a loot grid cell takes (an 18-unit item box and a gap). */
+    private static final int LOOT_CELL = 20;
+
+    /**
+     * The run file's "3x minecraft:diamond" lines as plain stacks, the same item merged into one (counts summed).
+     * Unknown items (a mod removed since) are left out. Affixes, names and other components were never saved, so
+     * gear shows as its base item.
+     */
+    private static List<ItemStack> lootStacks(List<String> loot) {
+        java.util.LinkedHashMap<Item, Integer> counts = new java.util.LinkedHashMap<>();
+        for (String line : loot) {
+            int x = line.indexOf("x ");
+            if (x <= 0) {
+                continue;
+            }
+            int count;
+            try {
+                count = Integer.parseInt(line.substring(0, x).trim());
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            ResourceLocation id = ResourceLocation.tryParse(line.substring(x + 2).trim());
+            Item item = id == null ? null : BuiltInRegistries.ITEM.getOptional(id).orElse(null);
+            if (item == null || item == Items.AIR || count <= 0) {
+                continue;
+            }
+            counts.merge(item, count, (a, b) -> (int) Math.min(Integer.MAX_VALUE, (long) a + b));
+        }
+        List<ItemStack> out = new ArrayList<>(counts.size());
+        counts.forEach((item, count) -> out.add(new ItemStack(item, count)));
+        return out;
+    }
+
+    /** Item icons in rows that fit {@code width}; each shows its count and the plain item tooltip. */
+    private Flex lootGrid(List<ItemStack> items, float width) {
+        int perRow = Math.max(1, (int) ((width + 2) / LOOT_CELL));
+        Flex grid = Flex.column().gap(2);
+        grid.sizing(Sizing.fill(), Sizing.content());
+        Flex line = null;
+        for (int i = 0; i < items.size(); i++) {
+            if (i % perRow == 0) {
+                line = Flex.row().gap(2);
+                line.sizing(Sizing.fill(), Sizing.content());
+                grid.item(line);
+            }
+            Flex box = Flex.row().justify(Justify.CENTER).alignItems(Align.CENTER);
+            box.sizing(Sizing.fixed(18), Sizing.fixed(18));
+            box.backgroundFill(pal.barTrack());
+            box.item(ItemStackNode.of(items.get(i), 0, 0, 16));
+            line.item(box);
+        }
+        return grid;
     }
 
     // ── rows and cells ───────────────────────────────────────────────────────
@@ -684,12 +745,13 @@ public class RunDetailsScreen extends CanvasScreen {
     /** A finished run that paid the viewer: its details open on Rewards. */
     /** A rewards line or anyone's reward breakdown (a duel has neither; 4.42.0). */
     private static boolean hasRewards(RunDetailsPayload p) {
-        return !p.rewards().getString().isEmpty() || p.rows().stream().anyMatch(r -> !r.rewards().isEmpty());
+        return !p.rewards().getString().isEmpty()
+            || p.rows().stream().anyMatch(r -> !r.rewards().isEmpty() || !r.loot().isEmpty());
     }
 
     private static boolean ownRewards(RunDetailsPayload p) {
         UUID self = Minecraft.getInstance().player == null ? null : Minecraft.getInstance().player.getUUID();
-        return p.rows().stream().anyMatch(r -> r.uuid().equals(self) && !r.rewards().isEmpty());
+        return p.rows().stream().anyMatch(r -> r.uuid().equals(self) && (!r.rewards().isEmpty() || !r.loot().isEmpty()));
     }
 
     private static Component join(List<Component> parts) {

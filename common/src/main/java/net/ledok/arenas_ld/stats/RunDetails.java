@@ -19,6 +19,8 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -39,6 +41,34 @@ public final class RunDetails {
     private static final Map<UUID, RunRecord> RECORD_VIEWERS = new HashMap<>();
     /** Events per Timeline page. */
     static final int TIMELINE_PAGE = 1000;
+    /**
+     * Timeline pages cost each viewer events from a bucket that refills every tick, so a client that sends requests in
+     * a loop can't make the server build and send pages without end. A request over budget waits (the latest one per
+     * player) instead of being dropped: the client asks for the next page only once a reply comes, so a dropped one
+     * would leave its log stuck. The normal worst case (a full party's capped logs, opened at once) just loads in a few
+     * seconds.
+     */
+    private static final int TIMELINE_BUDGET = 10_000;
+    private static final int TIMELINE_REFILL = 200;
+    /** What even an empty page costs, so empty requests in a loop are limited too. */
+    private static final int TIMELINE_MIN_COST = 20;
+    private static final Map<UUID, TimelineBudget> TIMELINE_BUDGETS = new HashMap<>();
+
+    private static final class TimelineBudget {
+        float events = TIMELINE_BUDGET;
+        int tick;
+        /** Waiting requests: player -> from, oldest first. */
+        final Map<UUID, Integer> pending = new LinkedHashMap<>();
+
+        void refill(int now) {
+            events = Math.min(TIMELINE_BUDGET, events + (float) (now - tick) * TIMELINE_REFILL);
+            tick = now;
+        }
+    }
+
+    /** One Timeline page to send: the player's events and how many were dropped. */
+    private record TimelineSource(List<List<Object>> events, int dropped) {
+    }
 
     private static final class Viewer {
         final RunStats stats;
@@ -58,15 +88,18 @@ public final class RunDetails {
         SpellEngineHeals.register();
         RunRecords.register();
         ArenasEvents.SERVER_TICK_END.add(RunDetails::tick);
+        ArenasEvents.SERVER_TICK_END.add(RunDetails::timelineTick);
         ArenasEvents.SERVER_TICK_END.add(server -> SpellContext.reset());
         ArenasEvents.PLAYER_DISCONNECT.add((player, server) -> {
             VIEWERS.remove(player.getUUID());
             RECORD_VIEWERS.remove(player.getUUID());
+            TIMELINE_BUDGETS.remove(player.getUUID());
         });
         ArenasEvents.SERVER_STOPPED.add(server -> {
             LIVE.clear();
             VIEWERS.clear();
             RECORD_VIEWERS.clear();
+            TIMELINE_BUDGETS.clear();
         });
     }
 
@@ -123,13 +156,17 @@ public final class RunDetails {
         Viewer entry = new Viewer(stats, staff);
         VIEWERS.put(viewer.getUUID(), entry);
         RECORD_VIEWERS.remove(viewer.getUUID());
-        entry.last = build(viewer.server, stats, staff);
+        entry.last = forViewer(build(viewer.server, stats, staff), viewer.getUUID(), staff);
         ArenasNetwork.sendToPlayer(viewer, entry.last.opening(true));
     }
 
     public static void closed(ServerPlayer viewer) {
         VIEWERS.remove(viewer.getUUID());
         RECORD_VIEWERS.remove(viewer.getUUID());
+        TimelineBudget budget = TIMELINE_BUDGETS.get(viewer.getUUID());
+        if (budget != null) {
+            budget.pending.clear(); // the spent budget stays: closing and reopening doesn't refill it
+        }
     }
 
     /** {@code viewer} opened a finished run's details (the Timeline tab reads its record). */
@@ -143,29 +180,82 @@ public final class RunDetails {
      * (live or finished). Nothing when they have none open or the player wasn't in it.
      */
     public static void timeline(ServerPlayer viewer, UUID player, int from) {
-        List<List<Object>> events;
-        int dropped;
+        if (timelineSource(viewer, player) == null) {
+            return;
+        }
+        TimelineBudget budget = TIMELINE_BUDGETS.computeIfAbsent(viewer.getUUID(), id -> {
+            TimelineBudget b = new TimelineBudget();
+            b.tick = viewer.server.getTickCount();
+            return b;
+        });
+        budget.refill(viewer.server.getTickCount());
+        if (budget.pending.isEmpty() && sendTimeline(viewer, player, from, budget)) {
+            return;
+        }
+        budget.pending.remove(player);
+        budget.pending.put(player, from); // a newer request replaces this player's waiting one, and goes last
+    }
+
+    /** Every tick: waiting Timeline requests go out as their viewer's budget refills. */
+    private static void timelineTick(MinecraftServer server) {
+        if (TIMELINE_BUDGETS.isEmpty()) {
+            return;
+        }
+        int now = server.getTickCount();
+        for (Iterator<Map.Entry<UUID, TimelineBudget>> iterator = TIMELINE_BUDGETS.entrySet().iterator(); iterator.hasNext(); ) {
+            Map.Entry<UUID, TimelineBudget> entry = iterator.next();
+            TimelineBudget budget = entry.getValue();
+            budget.refill(now);
+            ServerPlayer viewer = server.getPlayerList().getPlayer(entry.getKey());
+            if (viewer == null) {
+                iterator.remove();
+                continue;
+            }
+            for (Iterator<Map.Entry<UUID, Integer>> waiting = budget.pending.entrySet().iterator(); waiting.hasNext(); ) {
+                Map.Entry<UUID, Integer> request = waiting.next();
+                if (timelineSource(viewer, request.getKey()) == null) {
+                    waiting.remove(); // the run was closed or changed: nothing to answer
+                    continue;
+                }
+                if (!sendTimeline(viewer, request.getKey(), request.getValue(), budget)) {
+                    break; // oldest first: the rest wait for this one
+                }
+                waiting.remove();
+            }
+            if (budget.pending.isEmpty() && budget.events >= TIMELINE_BUDGET) {
+                iterator.remove(); // back to full: nothing to remember
+            }
+        }
+    }
+
+    /** The events of {@code player} in the run {@code viewer} has open (live or finished); null when there's none. */
+    private static @Nullable TimelineSource timelineSource(ServerPlayer viewer, UUID player) {
         Viewer live = VIEWERS.get(viewer.getUUID());
         if (live != null) {
             PlayerCounters counters = live.stats.players().get(player);
-            if (counters == null) {
-                return;
-            }
-            events = counters.events;
-            dropped = counters.eventsDropped;
-        } else {
-            RunRecord record = RECORD_VIEWERS.get(viewer.getUUID());
-            RunRecord.Player p = record == null ? null
-                : record.players.stream().filter(x -> x.uuid.equals(player.toString())).findFirst().orElse(null);
-            if (p == null) {
-                return;
-            }
-            events = p.events == null ? List.of() : p.events;
-            dropped = p.eventsDropped;
+            return counters == null ? null : new TimelineSource(counters.events, counters.eventsDropped);
         }
+        RunRecord record = RECORD_VIEWERS.get(viewer.getUUID());
+        RunRecord.Player p = record == null ? null
+            : record.players.stream().filter(x -> x.uuid.equals(player.toString())).findFirst().orElse(null);
+        return p == null ? null : new TimelineSource(p.events == null ? List.of() : p.events, p.eventsDropped);
+    }
+
+    /** Builds and sends one page when the budget covers it; false (nothing spent) when it doesn't yet. */
+    private static boolean sendTimeline(ServerPlayer viewer, UUID player, int from, TimelineBudget budget) {
+        TimelineSource source = timelineSource(viewer, player);
+        if (source == null) {
+            return true; // nothing to send: done
+        }
+        List<List<Object>> events = source.events();
         int total = events.size();
         int start = Math.max(0, Math.min(from, total));
         int end = Math.min(total, start + TIMELINE_PAGE);
+        int cost = Math.max(TIMELINE_MIN_COST, end - start);
+        if (budget.events < cost) {
+            return false;
+        }
+        budget.events -= cost;
         List<List<String>> page = new ArrayList<>(end - start);
         for (int i = start; i < end; i++) {
             List<Object> event = events.get(i);
@@ -175,7 +265,8 @@ public final class RunDetails {
             }
             page.add(fields);
         }
-        ArenasNetwork.sendToPlayer(viewer, new net.ledok.arenas_ld.packet.RunTimelinePayload(player, start, total, dropped, page));
+        ArenasNetwork.sendToPlayer(viewer, new net.ledok.arenas_ld.packet.RunTimelinePayload(player, start, total, source.dropped(), page));
+        return true;
     }
 
     private static String text(Object field) {
@@ -219,8 +310,8 @@ public final class RunDetails {
             if (viewer.last != null && viewer.last.over()) {
                 continue; // the run is over: its last numbers stay on screen
             }
-            RunDetailsPayload payload = (viewer.staff ? builtStaff : built)
-                .computeIfAbsent(viewer.stats, stats -> build(server, stats, viewer.staff));
+            RunDetailsPayload payload = forViewer((viewer.staff ? builtStaff : built)
+                .computeIfAbsent(viewer.stats, stats -> build(server, stats, viewer.staff)), entry.getKey(), viewer.staff);
             if (!payload.equals(viewer.last)) {
                 viewer.last = payload;
                 ArenasNetwork.sendToPlayer(player, payload);
@@ -257,13 +348,19 @@ public final class RunDetails {
         return stats.view.downed().test(uuid) ? "downed" : "alive";
     }
 
+    /** Staff see every row's loot; anyone else only their own (4.47.0, Rewards tab icons). */
+    private static RunDetailsPayload forViewer(RunDetailsPayload payload, @Nullable UUID viewer, boolean staff) {
+        return staff ? payload : payload.lootOnlyFor(viewer);
+    }
+
     /** A going run as it is now: its record, plus HP, respawn timers, the HUD line and the rewards to come. */
     static RunDetailsPayload build(MinecraftServer server, RunStats stats, boolean staff) {
-        RunRecord record = stats.snapshot(server);
+        RunRecord record = stats.snapshot(server, false); // rows never read the event logs
         RunDetailsSource source = stats.source();
         long now = server.overworld().getGameTime();
         RunHudPayload hud = stats.lastHud;
-        List<RunDetailsPayload.Row> rows = rows(record, staff, server.registryAccess(), p -> {
+        // Loot only once the run is over: it is paid at the end, and the screen shows it only then.
+        List<RunDetailsPayload.Row> rows = rows(record, staff, stats.ended(), server.registryAccess(), stats.classIcons, p -> {
             UUID uuid = UUID.fromString(p.uuid);
             ServerPlayer player = server.getPlayerList().getPlayer(uuid);
             boolean showHp = player != null && !"out".equals(p.state);
@@ -290,11 +387,21 @@ public final class RunDetails {
     /** {@link #fromRecord(RunRecord, boolean, boolean)} with the registries that read the class book stacks. */
     public static RunDetailsPayload fromRecord(RunRecord record, boolean staff, boolean end,
                                                @Nullable net.minecraft.core.HolderLookup.Provider registries) {
-        List<RunDetailsPayload.Row> rows = rows(record, staff, registries, p -> new float[]{-1, -1, -1});
-        return new RunDetailsPayload(Component.literal(record.activityName), tier(record.difficulty), record.hardcore,
+        return fromRecord(record, staff, end, registries, null);
+    }
+
+    /**
+     * {@link #fromRecord(RunRecord, boolean, boolean, net.minecraft.core.HolderLookup.Provider)} as {@code viewer}
+     * sees it: their own loot on their row (staff: everyone's; null viewer and not staff: nobody's).
+     */
+    public static RunDetailsPayload fromRecord(RunRecord record, boolean staff, boolean end,
+                                               @Nullable net.minecraft.core.HolderLookup.Provider registries,
+                                               @Nullable UUID viewer) {
+        List<RunDetailsPayload.Row> rows = rows(record, staff, true, registries, null, p -> new float[]{-1, -1, -1});
+        return forViewer(new RunDetailsPayload(Component.literal(record.activityName), tier(record.difficulty), record.hardcore,
             modifiers(record), Component.empty(), 0, 0, record.durationSeconds, RunHudPayload.NO_BOSS_HP,
             recordRewards(record), result(record), highlights(record), phases(record), rows,
-            staff ? round(record.unattributed) : -1, true, staff, end, end);
+            staff ? round(record.unattributed) : -1, true, staff, end, end), viewer, staff);
     }
 
     /** The spell book stack from the record, or empty (no book, no registries, unreadable). */
@@ -311,8 +418,20 @@ public final class RunDetails {
         }
     }
 
-    private static List<RunDetailsPayload.Row> rows(RunRecord record, boolean staff,
+    /** {@link #classStack}, through {@code cache} (by the saved stack text) when there is one. */
+    private static net.minecraft.world.item.ItemStack classStack(RunRecord.Player p,
+                                                                @Nullable net.minecraft.core.HolderLookup.Provider registries,
+                                                                @Nullable Map<String, net.minecraft.world.item.ItemStack> cache) {
+        if (cache == null || registries == null || p.gear == null || p.gear.playerClassStack == null
+            || p.gear.playerClassStack.isEmpty()) {
+            return classStack(p, registries);
+        }
+        return cache.computeIfAbsent(p.gear.playerClassStack, text -> classStack(p, registries));
+    }
+
+    private static List<RunDetailsPayload.Row> rows(RunRecord record, boolean staff, boolean withLoot,
                                                     @Nullable net.minecraft.core.HolderLookup.Provider registries,
+                                                    @Nullable Map<String, net.minecraft.world.item.ItemStack> iconCache,
                                                     Function<RunRecord.Player, float[]> live) {
         List<RunDetailsPayload.Row> rows = new ArrayList<>();
         for (RunRecord.Player p : record.players) {
@@ -322,7 +441,9 @@ public final class RunDetails {
                 round(p.dealt), round(p.taken), round(blocked), round(p.healedSelf + p.healedOthers), p.kills,
                 staff ? Component.literal(levelLine(record, p)).append(staffLine(p, "duel".equals(record.type))) : Component.empty(),
                 uuidOf(p.uuid), p.gear == null || p.gear.playerClass == null ? "" : p.gear.playerClass,
-                p.gear == null ? -1 : p.gear.playerLevel, round(p.healedOthers), rewardLines(p), classStack(p, registries)));
+                p.gear == null ? -1 : p.gear.playerLevel, round(p.healedOthers), rewardLines(p), classStack(p, registries, iconCache),
+                withLoot && p.loot != null && !"duel".equals(record.type)
+                    ? p.loot.stream().filter(java.util.Objects::nonNull).toList() : List.of()));
         }
         return rows;
     }

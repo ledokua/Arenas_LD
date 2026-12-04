@@ -467,6 +467,7 @@ public final class RunRentals {
         if (equipped) {
             counters.rentalRejoinTries = 0;
             counters.rentalRetryTick = 0;
+            counters.rentalAbandoned = false; // back in the kit: the rental cut applies again
             RENTING.putIfAbsent(uuid, new Rental(stats, p));
             if (!counters.rentalSpellsApplied) applySpells(player, counters);
         }
@@ -479,7 +480,11 @@ public final class RunRentals {
         if (stats.rentalRequired()) {
             removeFromRun(player);
         } else {
-            ArenasLdMod.LOGGER.warn("[Arenas] {} couldn't restore {} for arenas:{} and will use their own gear",
+            // From here rentalAbandoned() is true, so rewardModifiers stops the rental cut: they play in their own gear.
+            // The flag is saved with the run, so it outlasts another restart (the tries are not saved).
+            counters.rentalAbandoned = true;
+            // loadoutId stays for the run record and stats.
+            ArenasLdMod.LOGGER.warn("[Arenas] {} couldn't restore {} for arenas:{} and will use their own gear (full rewards)",
                 player.getScoreboardName(), counters.loadoutId, stats.sessionKey());
         }
     }
@@ -538,11 +543,22 @@ public final class RunRentals {
         if (counters == null || counters.loadoutId == null || run.rentalRequired()) {
             return List.of(); // a "rental kits only" run pays in full (LeDok 2026-11-17)
         }
+        if (rentalAbandoned(counters)) {
+            return List.of(); // the kit couldn't be restored after a restart; they finish in their own gear
+        }
         List<RewardModifier> out = new ArrayList<>();
         for (RewardModifier.Stat stat : RewardModifier.Stat.values()) {
             out.add(RewardModifier.more(stat, REWARD_FACTOR, "rental", "message.arenas_ld.reward.source.rental"));
         }
         return out;
+    }
+
+    /**
+     * True once every re-equip try after a restart failed in an optional-rental run, so the player went on in their
+     * own gear. Saved with the run (4.46.0); a later successful re-equip clears it and the cut applies again.
+     */
+    private static boolean rentalAbandoned(PlayerCounters counters) {
+        return counters.rentalAbandoned;
     }
 
     public static boolean isRenting(UUID player) {

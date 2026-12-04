@@ -786,6 +786,7 @@ public class ModPackets {
         net.ledok.arenas_ld.raid.RaidPacketHandlers.register();
         SpawnerPacketHandlers.register();
         SummonDataHandlers.register();
+        SetupPacketHandlers.register(); // room/spawner copy, paste and undo (4.48.0)
         net.ledok.arenas_ld.arena.ArenaPacketHandlers.register();
 
     }

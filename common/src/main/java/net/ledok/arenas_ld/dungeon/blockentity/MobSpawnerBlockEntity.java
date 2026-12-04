@@ -39,7 +39,10 @@ import java.util.Optional;
 import net.ledok.arenas_ld.platform.ExtendedMenuProvider;
 
 public class MobSpawnerBlockEntity extends BlockEntity implements AttributeProvider, EquipmentProvider, ExtendedMenuProvider<MobSpawnerData>,
-    net.ledok.arenas_ld.util.MinionScalingHost {
+    net.ledok.arenas_ld.util.MinionScalingHost,
+    net.ledok.arenas_ld.util.BrokenSave.Holder {
+    /** The State tag that failed to parse at the last load, written back unchanged until dealt with (see BrokenSave). */
+    private final transient net.ledok.arenas_ld.util.BrokenSave brokenSave = new net.ledok.arenas_ld.util.BrokenSave();
     /** Whether this spawner's mobs pass their scaling on to their minions (see MinionScalingHost). */
     private boolean scaleMinions = true;
 
@@ -85,6 +88,29 @@ public class MobSpawnerBlockEntity extends BlockEntity implements AttributeProvi
     public void setEntityDefinition(EntityDefinition def) {
         this.entityDefinition = def;
         setChanged();
+    }
+
+    /**
+     * Takes another spawner's setup (Dungeon Tool copy-settings mode): mob, attributes, equipment, summon data,
+     * mob count, wave and minion scaling. This spawner's spawn positions stay its own; the builder-given name is
+     * copied only with {@code withName} (sneak-click).
+     */
+    public net.ledok.arenas_ld.util.ConfigCopy copyConfigFrom(MobSpawnerBlockEntity source, boolean withName) {
+        net.ledok.arenas_ld.util.ConfigCopy copy = new net.ledok.arenas_ld.util.ConfigCopy();
+        this.entityDefinition = copy.entity(entityDefinition, source.entityDefinition, true);
+        copy.compare("scale_minions", scaleMinions, source.scaleMinions);
+        this.scaleMinions = source.scaleMinions;
+        if (withName) {
+            copy.compare("name", spawnerName, source.spawnerName);
+            this.spawnerName = source.spawnerName;
+        }
+        if (copy.any()) {
+            setChanged();
+            if (level != null) {
+                level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), 3);
+            }
+        }
+        return copy;
     }
 
     @Override
@@ -192,23 +218,33 @@ public class MobSpawnerBlockEntity extends BlockEntity implements AttributeProvi
     }
 
     @Override
+    public net.ledok.arenas_ld.util.BrokenSave brokenSave() {
+        return brokenSave;
+    }
+
+    @Override
     protected void saveAdditional(CompoundTag nbt, HolderLookup.Provider registries) {
         super.saveAdditional(nbt, registries);
         net.ledok.arenas_ld.util.MinionScalingHost.save(nbt, scaleMinions);
-        STATE_CODEC.encodeStart(registries.createSerializationContext(NbtOps.INSTANCE), new State(entityDefinition, spawnerName))
-            .resultOrPartial(err -> ArenasLdMod.LOGGER.error(
-                "Failed to save MobSpawner at {}: {}", worldPosition, err))
-            .ifPresent(tag -> nbt.put("State", tag));
+        if (!brokenSave.writeTo(nbt, "State")) { // a save that failed to load goes back unchanged
+            STATE_CODEC.encodeStart(registries.createSerializationContext(NbtOps.INSTANCE), new State(entityDefinition, spawnerName))
+                .resultOrPartial(err -> ArenasLdMod.LOGGER.error(
+                    "Failed to save MobSpawner at {}: {}", worldPosition, err))
+                .ifPresent(tag -> nbt.put("State", tag));
+        }
     }
 
     @Override
     protected void loadAdditional(CompoundTag nbt, HolderLookup.Provider registries) {
         super.loadAdditional(nbt, registries);
+        brokenSave.clear();
         scaleMinions = net.ledok.arenas_ld.util.MinionScalingHost.load(nbt);
         if (nbt.contains("State")) {
             STATE_CODEC.parse(registries.createSerializationContext(NbtOps.INSTANCE), nbt.get("State"))
-                .resultOrPartial(err -> ArenasLdMod.LOGGER.error(
-                    "Failed to load MobSpawner at {}: {}", worldPosition, err))
+                .resultOrPartial(err -> {
+                    brokenSave.keep(this, nbt.get("State"), err);
+                    ArenasLdMod.LOGGER.error("Failed to load MobSpawner at {}: {}", worldPosition, err);
+                })
                 .ifPresent(state -> {
                     this.entityDefinition = state.entity();
                     this.spawnerName = state.name();
@@ -239,7 +275,8 @@ public class MobSpawnerBlockEntity extends BlockEntity implements AttributeProvi
 
     @Override
     public MobSpawnerData getScreenOpeningData(ServerPlayer player) {
-        return new MobSpawnerData(worldPosition, entityDefinition.mobId(), entityDefinition.spawnCount(), entityDefinition.wave(), entityDefinition.spawnOffsets(), spawnerName);
+        return new MobSpawnerData(worldPosition, entityDefinition.mobId(), entityDefinition.spawnCount(), entityDefinition.wave(), entityDefinition.spawnOffsets(), spawnerName,
+            List.copyOf(entityDefinition.attributes()));
     }
 
     @Override

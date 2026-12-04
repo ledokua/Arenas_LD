@@ -47,6 +47,9 @@ final class ClassicRunTimerHud {
     private static ShapeNode bossTrack;
     private static ShapeNode bossFill;
     private static TextNode bossText;
+    private static TextNode flashText;
+    /** The border color the last payload set (hairline / CLOSE red), before any low-time tint. */
+    private static int baseBorder = ArenasUi.HAIRLINE_HI;
 
     private ClassicRunTimerHud() {
     }
@@ -100,6 +103,19 @@ final class ClassicRunTimerHud {
         int secondsLeft = Math.max(0, (int) Math.ceil(remainingF / 20.0f));
         timeText.text(String.format("%02d:%02d", secondsLeft / 60, secondsLeft % 60));
 
+        // Low-time tint + pulse, the optional tick, and the jump flash left of the panel.
+        RunTimerAlerts.Level level = RunTimerAlerts.level(data, remainingF);
+        timeText.color(RunTimerAlerts.timerColor(ArenasUi.INK, level, now, partialTick));
+        panel.stroke(RunTimerAlerts.borderColor(baseBorder, level), 1);
+        RunTimerAlerts.tickSound(level, secondsLeft);
+        float flash = RunTimerAlerts.flashProgress(now, partialTick);
+        flashText.visible(flash >= 0);
+        if (flash >= 0) {
+            flashText.text(RunTimerAlerts.flashText());
+            flashText.color(RunTimerAlerts.flashColor());
+            flashText.opacity(RunTimerAlerts.flashOpacity(flash));
+        }
+
         if (data.bossHpPercent() >= 0) {
             float hpFrac = data.bossHpPercent() / 100.0f;
             bossFill.path(net.ledok.vectorlib.client.canvas.Path2D.create().roundRect(
@@ -146,12 +162,16 @@ final class ClassicRunTimerHud {
             .fill(Colors.withAlpha(ArenasUi.ROW_BG, 0xC8)));
         bossFill = canvas.add(Shapes.roundRect(BAR_X, BOSS_Y, 2, 4, 2).fill(ArenasUi.DANGER));
         bossText = canvas.add(TextNode.of("").color(ArenasUi.DANGER).shadow(true));
+        flashText = canvas.add(TextNode.of("").color(ArenasUi.DANGER).shadow(true).align(TextNode.Align.RIGHT));
+        flashText.at(PANEL_X - 6, (PANEL_H - 9) / 2 + 1);
+        flashText.visible(false);
     }
 
     /** Applies the parts that only change when a payload arrives (label, colors, rows). */
     private static void applyStatic(RunHudPayload payload) {
         boolean close = payload.kind() == RunHudPayload.Kind.CLOSE;
-        panel.stroke(close ? ArenasUi.DANGER : ArenasUi.HAIRLINE_HI, 1);
+        baseBorder = close ? ArenasUi.DANGER : ArenasUi.HAIRLINE_HI;
+        panel.stroke(baseBorder, 1);
 
         hardcoreTag.visible(payload.hardcore());
 

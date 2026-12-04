@@ -15,7 +15,6 @@ import net.ledok.arenas_ld.util.PendingRestoreStore;
 import net.ledok.arenas_ld.util.PlayerStatsStore;
 import net.ledok.arenas_ld.util.RewardCommands;
 import net.ledok.arenas_ld.util.RewardDelivery;
-import net.ledok.arenas_ld.util.ControllerChunks;
 import net.ledok.arenas_ld.util.RunChunkTickets;
 import net.ledok.arenas_ld.util.RunHudSync;
 import net.minecraft.network.chat.MutableComponent;
@@ -108,13 +107,23 @@ public final class DungeonRunLifecycle {
                                                   boolean hardcore, String ownerName, java.util.Collection<String> runModifiers,
                                                   @Nullable net.ledok.arenas_ld.dungeon.lobby.Lobby lobby,
                                                   @Nullable BlockPos practiceRoom) {
-        if (controller.getActiveRuns().containsKey(dbsPos)) return null;
-        if (net.ledok.arenas_ld.activity.ActivityRegistry.instanceHeldByOther(controller,
-            new net.ledok.arenas_ld.activity.InstanceKey(world.dimension(), dbsPos))) return null;
-        if (controller.getInstanceCooldownTimers().containsKey(dbsPos)) return null;
-
-        BlockEntity dbsBe = world.getBlockEntity(dbsPos);
-        if (!(dbsBe instanceof DungeonBossSpawnerBlockEntity dbs)) return null;
+        // The controller checked these a moment ago, so a refusal here is a race or a broken setup: say which.
+        net.ledok.arenas_ld.activity.StartDiagnostics.Reason refused = null;
+        if (controller.getActiveRuns().containsKey(dbsPos)) {
+            refused = net.ledok.arenas_ld.activity.StartDiagnostics.Reason.RUN_ACTIVE;
+        } else if (net.ledok.arenas_ld.activity.ActivityRegistry.instanceHeldByOther(controller,
+            new net.ledok.arenas_ld.activity.InstanceKey(world.dimension(), dbsPos))) {
+            refused = net.ledok.arenas_ld.activity.StartDiagnostics.Reason.INSTANCE_HELD;
+        } else if (controller.getInstanceCooldownTimers().containsKey(dbsPos)) {
+            refused = net.ledok.arenas_ld.activity.StartDiagnostics.Reason.COOLDOWN;
+        } else if (!(world.getBlockEntity(dbsPos) instanceof DungeonBossSpawnerBlockEntity)) {
+            refused = net.ledok.arenas_ld.activity.StartDiagnostics.Reason.SPAWNER_MISSING;
+        }
+        if (refused != null) {
+            net.ledok.arenas_ld.activity.StartDiagnostics.refuse(controller, lobby, partyUuids, true, refused);
+            return null;
+        }
+        DungeonBossSpawnerBlockEntity dbs = (DungeonBossSpawnerBlockEntity) world.getBlockEntity(dbsPos);
 
         // A dungeon with no rooms would count as cleared on its first tick and pay out in full.
         // Branching dungeons also need explicit Start/Final markers before a run may begin.
@@ -140,6 +149,7 @@ public final class DungeonRunLifecycle {
                 }
             }
             if (errorKey != null) {
+                net.ledok.arenas_ld.activity.StartDiagnostics.record(controller, Component.translatable(errorKey));
                 for (UUID uuid : partyUuids) {
                     ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
                     if (player != null) {
@@ -153,6 +163,7 @@ public final class DungeonRunLifecycle {
         TierConfig tierConfig = controller.getTierConfigs().getOrDefault(tier, TierConfig.defaultFor(tier));
         DungeonRun run = new DungeonRun(tier, tierConfig, hardcore, dbsPos, world.dimension(), world.getGameTime(), ownerName);
         run.setRunModifiers(runModifiers);
+        run.rewardTable().take(controller.activityId());
         run.setPractice(practiceRoom != null);
         run.registerRestoredIndex();
         if (lobby != null) {
@@ -160,6 +171,9 @@ public final class DungeonRunLifecycle {
             var players = partyUuids.stream().map(world.getServer().getPlayerList()::getPlayer)
                 .filter(java.util.Objects::nonNull).toList();
             if (!net.ledok.arenas_ld.util.RunRentals.beginRun(world.getServer(), stats, controller, lobby, players)) {
+                // RunRentals told the party why; the status command still shows it.
+                net.ledok.arenas_ld.activity.StartDiagnostics.record(controller,
+                    Component.translatable("message.arenas_ld.start.refused.rental"));
                 stats.discard(world.getServer());
                 return null;
             }
@@ -246,6 +260,14 @@ public final class DungeonRunLifecycle {
         // Their spell summons left here by an earlier run go; this run's own and real pets stay.
         net.ledok.arenas_ld.util.RunLeftovers.startSweep(net.ledok.arenas_ld.util.RunLeftovers.RunKey.of(run), arrived);
         if (practiceRoom != null && !arrived.isEmpty()) beginRoomEntry(world, run, practiceRoom, arrived.getFirst());
+        if (!run.practice()) {
+            // First runs only: the details key, /exit forfeits, the death penalty, hardcore.
+            int penalty = run.dungeonTimerTicks() > 0 ? controller.getDeathTimePenaltyTicks() : 0;
+            for (ServerPlayer player : arrived) {
+                net.ledok.arenas_ld.util.RunBriefing.maybeSend(player, PlayerStatsStore.Mode.DUNGEON, penalty,
+                    run.hardcoreEnabled(), net.ledok.arenas_ld.stats.RunDetails.runOf(player.getUUID()) != null);
+            }
+        }
 
         controller.syncAdminViewers();
         return run;
@@ -328,13 +350,14 @@ public final class DungeonRunLifecycle {
         }
 
         if (!room.isActivated()) {
-            room.activate(world, run.resolvedTierConfig(), run.partyHealthMultiplier());
+            // A room that can never spawn a mob clears, so the run isn't stuck until its timer runs out.
+            room.activateOrClearIfEmpty(world, run.resolvedTierConfig(), run.partyHealthMultiplier());
             addProtectTargetToPartyTeam(world, run, room);
             for (UUID uuid : room.getAliveMobs()) {
                 ArenasLdMod.DUNGEON_MANAGER.registerMob(uuid, run);
             }
         } else {
-            room.refreshAliveMobs(world, RunChunkTickets.entitiesLoaded(world, RunChunkTickets.owner(run.dbsDimension(), run.dbsPos())));
+            room.refreshAliveMobs(world, () -> RunChunkTickets.entitiesLoaded(world, RunChunkTickets.owner(run.dbsDimension(), run.dbsPos())));
             if (room.pollProtectTargetDied()) {
                 handleLoss(world, controller, run, DungeonOutcome.LOSS_OBJECTIVE);
                 return;
@@ -424,7 +447,9 @@ public final class DungeonRunLifecycle {
             if (changed || run.entryEvalHeartbeat()) {
                 evaluateRoomEntry(world, run, registrations, online);
             }
-            sendRunHud(world, run, exploreHudLabel(run, dbs), net.ledok.arenas_ld.packet.RunHudPayload.NO_BOSS_HP);
+            if (RunHudSync.isSendTick(world)) {
+                sendRunHud(world, run, exploreHudLabel(run, dbs), net.ledok.arenas_ld.packet.RunHudPayload.NO_BOSS_HP);
+            }
             return;
         }
 
@@ -456,14 +481,14 @@ public final class DungeonRunLifecycle {
                     net.minecraft.sounds.SoundEvents.NOTE_BLOCK_PLING.value(), 1.0f, 1.6f);
             } else {
                 int graceSeconds = (run.pendingGraceTicks() + 19) / 20;
-                sendRunHud(world, run, Component.translatable("hud.arenas_ld.dungeon.ready", graceSeconds),
+                if (RunHudSync.isSendTick(world)) sendRunHud(world, run, Component.translatable("hud.arenas_ld.dungeon.ready", graceSeconds),
                     net.ledok.arenas_ld.packet.RunHudPayload.NO_BOSS_HP);
                 return;
             }
         }
 
         // ---- ACTIVE (wave machine, mirrors the legacy activated branch) ----
-        room.refreshAliveMobs(world, RunChunkTickets.entitiesLoaded(world, RunChunkTickets.owner(run.dbsDimension(), run.dbsPos())));
+        room.refreshAliveMobs(world, () -> RunChunkTickets.entitiesLoaded(world, RunChunkTickets.owner(run.dbsDimension(), run.dbsPos())));
         if (room.pollProtectTargetDied()) {
             handleLoss(world, controller, run, DungeonOutcome.LOSS_OBJECTIVE);
             return;
@@ -729,75 +754,34 @@ public final class DungeonRunLifecycle {
         }
         long runDurationTicks = world.getGameTime() - run.startTick();
         int runDurationSeconds = (int) (runDurationTicks / 20);
-        String lootTableId = run.resolvedTierConfig().perPlayerLootTable();
-        long rewardPerPlayer = run.resolvedTierConfig().rewardCurrency();
-        int xpReward = run.resolvedTierConfig().skillExperiencePerWin();
-        // Every modifier (hardcore ×2, run modifiers, events) stacks through one formula, with each
-        // player's LuckPerms bonuses added in below.
-        List<net.ledok.arenas_ld.rewards.RewardModifier> runModifiers = net.ledok.arenas_ld.rewards.RewardModifiers.forRun(
-            controller.activityId(), net.ledok.arenas_ld.activity.ActivityHost.difficultyId(run.tier()),
-            run.hardcoreEnabled(), net.ledok.arenas_ld.rewards.RewardModifiers.Mode.DUNGEON, run.runModifiers());
-        // The controller's own base rolls when it has them, else the global completion_loot_rolls.
-        double baseRolls = net.ledok.arenas_ld.util.RunSettings.of(controller).lootRolls();
-        boolean puffishLoaded = net.ledok.arenas_ld.platform.ArenasPlatform.INSTANCE.isModLoaded("puffish_skills");
-
-        for (UUID uuid : run.lootEligibleUuids()) {
-            PlayerStatsStore.get(world.getServer()).recordWin(uuid, PlayerStatsStore.Mode.DUNGEON);
-
-            ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
-            // LuckPerms perks (extra rolls, currency/XP multipliers): live when online, else the
-            // run-start snapshot.
-            net.ledok.arenas_ld.util.EndRewardPerks perks = net.ledok.arenas_ld.util.EndRewardPerks.resolve(
-                run.perkSnapshots(), uuid, player != null, net.ledok.arenas_ld.util.EndRewardPerks.Mode.DUNGEON);
-            net.ledok.arenas_ld.rewards.RewardPayout payout = net.ledok.arenas_ld.rewards.RewardPayout.compute(baseRolls,
-                rewardPerPlayer, xpReward, net.ledok.arenas_ld.rewards.RewardPayout.join(net.ledok.arenas_ld.rewards.RewardPayout.join(
-                    perks.modifiers(), net.ledok.arenas_ld.util.RunRentals.rewardModifiers(run.runStatsOrNull(), uuid)), runModifiers), true, world.random);
-            List<ItemStack> loot = payout.rolls() <= 0 ? List.of() : RewardDelivery.rollLoot(world, lootTableId, player,
-                player != null ? player.position() : Vec3.atCenterOf(run.dbsPos()), payout.rolls());
-            long currency = payout.currency();
-
-            if (player == null) {
-                // Offline but loot-eligible: the reward still lands via the economy inbox.
-                RewardDelivery.giveStacksOffline(run.runStatsOrNull(), uuid, loot, "DUNGEON_LOOT");
-                RewardDelivery.giveCurrency(world.getServer(), uuid, currency, "DUNGEON_REWARD");
-                continue;
-            }
-
-            controller.addLeaderboardEntry(
+        // The shared completion payout (also the raid's); the leaderboard is the dungeon's own step,
+        // for each online winner before their delivery.
+        net.ledok.arenas_ld.rewards.CompletionPayout.Win win = completionWin(world, controller, run);
+        // Each online winner's place on this tier's board, appended to their own win line below.
+        java.util.Map<UUID, net.ledok.arenas_ld.dungeon.run.LeaderboardPlacement> placements = new java.util.HashMap<>();
+        net.ledok.arenas_ld.rewards.CompletionPayout.payWinners(win, run.lootEligibleUuids(), player ->
+            placements.put(player.getUUID(), controller.addLeaderboardEntry(
                 run.tier(),
                 new LeaderboardEntry(player.getGameProfile().getName(), runDurationSeconds, System.currentTimeMillis())
-            );
-
-            List<net.ledok.arenas_ld.packet.LootRewardPayload.Entry> delivered =
-                RewardDelivery.giveStacks(run.runStatsOrNull(), player, loot, "DUNGEON_LOOT");
-            RewardDelivery.giveCurrency(world.getServer(), uuid, currency, "DUNGEON_REWARD");
-
-            int grantedXp = 0;
-            int scaledXp = payout.xp();
-            if (scaledXp > 0 && puffishLoaded) {
-                net.ledok.arenas_ld.compat.PuffishSkillsCompat.addExperience(player, scaledXp);
-                grantedXp = scaledXp;
-            }
-
-            RewardDelivery.notify(player, net.ledok.arenas_ld.packet.LootRewardPayload.Source.DUNGEON_WIN,
-                delivered, RewardDelivery.displayableCurrency(currency), grantedXp);
-            // The breakdown goes to the run details' Rewards tab (D5); chat only when the run keeps no stats.
-            if (!net.ledok.arenas_ld.stats.RunStats.recordRewards(run.runStatsOrNull(), uuid,
-                    payout.summary(!lootTableId.isEmpty()), payout.lines(!lootTableId.isEmpty()))) {
-                payout.tell(player, !lootTableId.isEmpty());
-            }
-        }
+            )));
 
         clearRunEffects(world, run);
         // After the effect wipe, so a command may hand out a buff. Offline winners get their
         // per-player commands on their next join.
-        RewardCommands.run(world, Vec3.atCenterOf(run.dbsPos()), run.lootEligibleUuids(),
-            run.resolvedTierConfig().rewardCommands(), true);
+        net.ledok.arenas_ld.rewards.CompletionPayout.runCommands(win, run.lootEligibleUuids());
 
         for (UUID uuid : run.participants().keySet()) {
             ServerPlayer participant = world.getServer().getPlayerList().getPlayer(uuid);
             if (participant != null) {
-                participant.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon.win", runDurationSeconds));
+                net.minecraft.network.chat.MutableComponent line =
+                    Component.translatable("message.arenas_ld.dungeon.win", runDurationSeconds);
+                net.ledok.arenas_ld.dungeon.run.LeaderboardPlacement placement = placements.get(uuid);
+                net.minecraft.network.chat.MutableComponent rank = placement == null ? null : controller.finalPlacement(
+                    run.tier(), participant.getGameProfile().getName(), placement).describe(run.tier());
+                if (rank != null) {
+                    line.append(" ").append(rank);
+                }
+                participant.sendSystemMessage(line);
             }
         }
         net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(),
@@ -821,7 +805,20 @@ public final class DungeonRunLifecycle {
         if (run.practice()) return;
         net.ledok.arenas_ld.activity.RunEvents.fire(controller, run.tier(), outcome,
             run.startTick(), world.getGameTime(), 0,
-            run.participants().keySet());
+            run.participants());
+    }
+
+    /** This run's win, as the shared completion payout reads it. */
+    static net.ledok.arenas_ld.rewards.CompletionPayout.Win completionWin(ServerLevel world,
+                                                                        DungeonControllerBlockEntity controller,
+                                                                        DungeonRun run) {
+        // The controller's own base rolls when it has them, else the global completion_loot_rolls.
+        return new net.ledok.arenas_ld.rewards.CompletionPayout.Win(world,
+            net.ledok.arenas_ld.rewards.CompletionPayout.Mode.DUNGEON, controller.activityId(), run.tier(),
+            run.hardcoreEnabled(), run.runModifiers(), net.ledok.arenas_ld.util.RunSettings.of(controller).lootRolls(),
+            run.resolvedTierConfig().rewards(), run.perkSnapshots(), run.runStatsOrNull(), Vec3.atCenterOf(run.dbsPos()),
+            run.practice(), run.rewardTable().get(controller.activityId()), run.startPartySize(),
+            run.finishPartySize());
     }
 
     /**
@@ -1074,63 +1071,57 @@ public final class DungeonRunLifecycle {
      * @return true if the player was in a run and removed; false otherwise.
      */
     public static boolean exitEarly(MinecraftServer server, ServerPlayer player) {
-        UUID uuid = player.getUUID();
-        DungeonRun run = ArenasLdMod.DUNGEON_MANAGER.getRunForPlayer(uuid);
+        DungeonRun run = ArenasLdMod.DUNGEON_MANAGER.getRunForPlayer(player.getUUID());
         if (run == null || run.phase() == DungeonPhase.DONE) {
             return false;
         }
-        RunParticipant participant = run.participants().get(uuid);
-        if (participant == null || participant.status() == ParticipantStatus.REMOVED) {
-            return false;
-        }
-        boolean midRun = run.phase() != DungeonPhase.CLOSING;
-        if (midRun) {
-            net.ledok.arenas_ld.stats.RunStats.markForfeit(uuid); // before they're out of the run
-        }
+        return net.ledok.arenas_ld.util.RunExit.leave(server, player, exitAdapter(server, run));
+    }
+
+    /**
+     * This run seen by {@link net.ledok.arenas_ld.util.RunExit}, the shared one-player way out. The
+     * dungeon's own parts stay here: the run's level may be gone (unloaded dimension), the manager
+     * keeps a player → run index, and the last one out of an ended run finalizes it via its controller.
+     */
+    private static net.ledok.arenas_ld.util.RunExit.Adapter exitAdapter(MinecraftServer server, DungeonRun run) {
         ServerLevel world = server.getLevel(run.dbsDimension());
-        long now = world != null ? world.getGameTime() : participant.lastSeenTick();
-        DebugLog.log("exitEarly: {} leaves run at {} during {}", player.getScoreboardName(), run.dbsPos(), run.phase());
-
-        PlayerReturnPoint rp = run.returnPoints().get(uuid);
-        if (rp != null) {
-            applyReturnPoint(server, player, rp);
-            run.removeReturnPoint(uuid);
-        }
-        run.updateParticipant(participant.withStatus(ParticipantStatus.REMOVED, now));
-        run.clearDowned(uuid);
-        run.clearDisconnected(uuid);
-        ArenasLdMod.DUNGEON_MANAGER.unregisterParticipant(uuid);
-        BusyStateCompat.clearBusy(uuid, BUSY_REASON);
-        if (world != null) {
-            removeFromPartyTeam(world, run, participant.playerName());
-        }
-        net.ledok.arenas_ld.util.RunLeftovers.left(server, uuid, net.ledok.arenas_ld.util.RunLeftovers.RunKey.of(run));
-
-        RunHudSync.hide(player);
-
-        if (midRun) {
-            // Forfeit: no rewards for the leaver; their timer HUD is hidden above, and
-            // tickRunning ends the run as abandoned if nobody is left in it.
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon.exited_mid_run")
-                .withStyle(ChatFormatting.YELLOW));
-            if (world != null) {
-                broadcastToParty(world, run, Component.translatable(
-                    "message.arenas_ld.dungeon.party_exited", participant.playerName())
-                    .withStyle(ChatFormatting.YELLOW), uuid);
+        return new net.ledok.arenas_ld.util.RunExit.Adapter() {
+            @Override public String mode() { return "dungeon"; }
+            @Override public Map<UUID, RunParticipant> participants() { return run.participants(); }
+            @Override public boolean ended() { return run.phase() == DungeonPhase.CLOSING; }
+            @Override public long now() {
+                if (world != null) return world.getGameTime();
+                // No level to read the time from: the newest time any participant was seen.
+                long latest = 0L;
+                for (RunParticipant p : run.participants().values()) latest = Math.max(latest, p.lastSeenTick());
+                return latest;
             }
-            return true;
-        }
-
-        // If nobody is left to wait on, close the run out now instead of ticking the timer down.
-        boolean anyRemaining = run.participants().values().stream()
-            .anyMatch(p -> p.status() != ParticipantStatus.REMOVED);
-        if (!anyRemaining && world != null) {
-            DungeonControllerBlockEntity controller = ArenasLdMod.DUNGEON_MANAGER.findControllerForRun(server, run);
-            if (controller != null) {
-                finalize(world, controller, run);
+            @Override public PlayerReturnPoint returnPoint(UUID player) { return run.returnPoints().get(player); }
+            @Override public void forgetReturnPoint(UUID player) { run.removeReturnPoint(player); }
+            @Override public void markRemoved(UUID player, long now) {
+                RunParticipant participant = run.participants().get(player);
+                if (participant != null) {
+                    run.updateParticipant(participant.withStatus(ParticipantStatus.REMOVED, now));
+                }
+                run.clearDowned(player);
+                run.clearDisconnected(player);
             }
-        }
-        return true;
+            @Override public void unregister(UUID player) { ArenasLdMod.DUNGEON_MANAGER.unregisterParticipant(player); }
+            @Override public String busyReason() { return BUSY_REASON; }
+            @Override public void leavePartyTeam(String playerName) {
+                if (world != null) removeFromPartyTeam(world, run, playerName);
+            }
+            @Override public net.ledok.arenas_ld.util.RunLeftovers.RunKey leftoversKey() {
+                return net.ledok.arenas_ld.util.RunLeftovers.RunKey.of(run);
+            }
+            @Override public void finishRun() {
+                if (world == null) return;
+                DungeonControllerBlockEntity controller = ArenasLdMod.DUNGEON_MANAGER.findControllerForRun(server, run);
+                if (controller != null) {
+                    DungeonRunLifecycle.finalize(world, controller, run);
+                }
+            }
+        };
     }
 
     /** Hardcore: every player still in the run is out (dead), so nobody can fight on. */
@@ -1198,28 +1189,7 @@ public final class DungeonRunLifecycle {
         int grace = controller.getDisconnectGraceTicks();
         for (Map.Entry<UUID, Long> entry : new HashMap<>(run.disconnectedAt()).entrySet()) {
             if (now - entry.getValue() > grace) {
-                UUID uuid = entry.getKey();
-                RunParticipant participant = run.participants().get(uuid);
-                String name = participant != null ? participant.playerName() : shortUuid(uuid);
-                if (participant != null) {
-                    run.updateParticipant(participant.withStatus(ParticipantStatus.REMOVED, now));
-                }
-                // Persist the eject so the forfeited player is sent home on next login.
-                PlayerReturnPoint rp = run.returnPoints().get(uuid);
-                if (rp != null) {
-                    PendingRestoreStore.get(world.getServer()).put(uuid, rp);
-                    run.removeReturnPoint(uuid);
-                }
-                run.clearDowned(uuid);
-                run.clearDisconnected(uuid);
-                net.ledok.arenas_ld.util.DownedSpectators.forget(uuid);
-                removeFromPartyTeam(world, run, name);
-                ArenasLdMod.DUNGEON_MANAGER.unregisterParticipant(uuid);
-                BusyStateCompat.clearBusy(uuid, BUSY_REASON);
-                // Offline: their summons go now; pets and thrown items wait for them.
-                net.ledok.arenas_ld.util.RunLeftovers.left(world.getServer(), uuid, net.ledok.arenas_ld.util.RunLeftovers.RunKey.of(run));
-                broadcastToParty(world, run,
-                    Component.translatable("message.arenas_ld.dungeon.party_removed", name).withStyle(ChatFormatting.RED), uuid);
+                net.ledok.arenas_ld.util.RunExit.expire(world.getServer(), entry.getKey(), exitAdapter(world.getServer(), run));
             }
         }
     }
@@ -1244,6 +1214,11 @@ public final class DungeonRunLifecycle {
         // The HUD draws the countdown itself from remainingTicks, so the label only carries
         // objective context. The boss-HP slot shows a protect target's health, or the health
         // of the current wave's boss mob(s) — any mob flagged as boss, vanilla or modded.
+        // Everything below only reads room state, so it is built on send ticks only (the run
+        // details screen's lastHud then refreshes once a second, as often as it is read).
+        if (!RunHudSync.isSendTick(world)) {
+            return;
+        }
         int targetPercent = room.getProtectTargetHealthPercent(world);
         int bossHp = roomBossHpPercent(world, room);
         Component label;
@@ -1352,6 +1327,9 @@ public final class DungeonRunLifecycle {
     }
 
     private static void updateCloseTimerBossBar(ServerLevel world, DungeonRun run) {
+        if (!RunHudSync.isSendTick(world)) {
+            return;
+        }
         var payload = closeHudPayload(run);
         rememberHud(run, payload);
         RunHudSync.tickSend(world, hudTargets(run), payload);
@@ -1389,9 +1367,12 @@ public final class DungeonRunLifecycle {
         List<MobEffectInstance> effectInstances = resolveRewardEffects(reward.effects());
 
         // The same formula as a completion, from one roll of the room's table (effects stay single).
-        List<net.ledok.arenas_ld.rewards.RewardModifier> runModifiers = net.ledok.arenas_ld.rewards.RewardModifiers.forRun(
+        net.ledok.arenas_ld.rewards.RunRewardContext runContext = net.ledok.arenas_ld.rewards.RunRewardContext.of(
             controller.activityId(), net.ledok.arenas_ld.activity.ActivityHost.difficultyId(run.tier()),
-            run.hardcoreEnabled(), net.ledok.arenas_ld.rewards.RewardModifiers.Mode.DUNGEON, run.runModifiers());
+            net.ledok.arenas_ld.rewards.RewardModifiers.Mode.DUNGEON, run.hardcoreEnabled(), run.runModifiers(),
+            run.startPartySize(), run.finishPartySize());
+        List<net.ledok.arenas_ld.rewards.RewardModifier> runModifiers =
+            net.ledok.arenas_ld.rewards.RewardModifiers.forRun(runContext);
         for (UUID uuid : run.lootEligibleUuids()) {
             ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
             net.ledok.arenas_ld.util.EndRewardPerks perks = net.ledok.arenas_ld.util.EndRewardPerks.resolve(
@@ -1403,7 +1384,7 @@ public final class DungeonRunLifecycle {
             long currency = payout.currency();
             int skillXp = payout.xp();
             List<ItemStack> loot = payout.rolls() <= 0 ? List.of() : RewardDelivery.rollLoot(world, reward.lootTableId(), player,
-                player != null ? player.position() : Vec3.atCenterOf(room.getBlockPos()), payout.rolls());
+                player != null ? player.position() : Vec3.atCenterOf(room.getBlockPos()), payout.rolls(), runContext);
 
             if (player == null) {
                 RewardDelivery.giveStacksOffline(run.runStatsOrNull(), uuid, loot, "DUNGEON_LOOT");
@@ -1491,6 +1472,7 @@ public final class DungeonRunLifecycle {
         respawnTicks += net.ledok.arenas_ld.util.RespawnDelays.perDeathExtra(participant.deaths());
         run.setDowned(new DownedPlayer(player.getUUID(), respawnTicks));
         int penalty = controller.getDeathTimePenaltyTicks();
+        int timerBefore = run.dungeonTimerTicks();
         if (penalty > 0) {
             run.setDungeonTimerTicks(Math.max(0, run.dungeonTimerTicks() - penalty));
         }
@@ -1498,7 +1480,10 @@ public final class DungeonRunLifecycle {
         player.setHealth(1.0F);
         // Watching a teammate, or held near where they fell (not a free spectator).
         net.ledok.arenas_ld.util.DownedSpectators.down(player, net.ledok.arenas_ld.util.DownedSpectators.RunView.of(run));
-        player.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon.you_are_downed"));
+        // Who took them down, what it cost the timer (what really came off it), when they are back.
+        player.sendSystemMessage(net.ledok.arenas_ld.util.DownedRecap.line(player,
+            Component.translatable("message.arenas_ld.dungeon.you_are_downed"),
+            timerBefore - run.dungeonTimerTicks(), respawnTicks, run.runStatsOrNull() != null));
     }
 
     private static void respawnDownedPlayer(ServerLevel world, DungeonControllerBlockEntity controller, DungeonRun run, UUID uuid) {
@@ -1598,10 +1583,6 @@ public final class DungeonRunLifecycle {
         net.ledok.arenas_ld.util.ReturnPoints.broadcast(world.getServer(), run.participants(), message, except);
     }
 
-    private static String shortUuid(UUID uuid) {
-        return uuid.toString().substring(0, 8);
-    }
-
     // ── Party team (temporary no-PvP team for the duration of the run) ──────────
 
     private static String teamNameFor(DungeonRun run) {
@@ -1692,7 +1673,8 @@ public final class DungeonRunLifecycle {
         if (pending != null) {
             DebugLog.log("reconnect: pending restore -> {} in {}", pending.pos(), pending.dimension().location());
             applyReturnPoint(server, player, pending);
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon.run_ended_while_away")
+            // The store is shared by every mode (an arena player past grace lands here too), so the line is neutral.
+            player.sendSystemMessage(Component.translatable("message.arenas_ld.sent_home_while_away")
                 .withStyle(ChatFormatting.YELLOW));
             return;
         }
@@ -1759,7 +1741,9 @@ public final class DungeonRunLifecycle {
             DebugLog.log("reconnect: rejoining run at {} as ACTIVE, dbs {}", run.dbsPos(), dbs != null ? "loaded" : "NOT LOADED");
             run.updateParticipant(participant.withStatus(ParticipantStatus.ACTIVE, now));
             player.setGameMode(GameType.ADVENTURE);
-            player.setHealth(player.getMaxHealth());
+            // No heal: the health saved at logout stays, so a relog at low HP can't skip a death (respawn delay,
+            // time penalty, hardcore elimination). The move to the current room's respawn stays: the party may
+            // have gone on and shut the doors behind them.
             if (dbs != null) {
                 teleportToRoomRespawnOrEntrance(world, dbs, run, player);
             }
@@ -1809,19 +1793,6 @@ public final class DungeonRunLifecycle {
 
     private static void releaseChunksForRun(ServerLevel world, DungeonRun run) {
         RunChunkTickets.release(world.getServer(), RunChunkTickets.owner(run.dbsDimension(), run.dbsPos()));
-        if (run.legacyForcedChunks()) {
-            // Started before 4.7.0, when runs force-loaded their chunks: let go of those once (not of
-            // a chunk a controller lives in, which keeps its own hold).
-            for (ChunkPos chunk : collectRunChunks(world, run.dbsPos())) {
-                ControllerChunks.unforceUnlessController(world, chunk);
-            }
-            RunChunkTickets.HeldChunk entrance = entranceChunk(world, run.dbsPos());
-            ServerLevel entranceLevel = entrance != null ? world.getServer().getLevel(entrance.level()) : null;
-            if (entranceLevel != null) {
-                ControllerChunks.unforceUnlessController(entranceLevel, entrance.chunk());
-            }
-            DebugLog.log("unforce (pre-4.7.0 run) for dbs {} in {}", run.dbsPos(), world.dimension().location());
-        }
     }
 
     /**

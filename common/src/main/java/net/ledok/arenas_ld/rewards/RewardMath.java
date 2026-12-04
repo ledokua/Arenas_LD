@@ -116,6 +116,11 @@ public final class RewardMath {
         if (name == null || name.isEmpty()) {
             return Component.translatable("message.arenas_ld.reward.source.unnamed");
         }
+        // "key|arg|arg" (4.49.0): a translation key with arguments, e.g. the XP level window's level gap.
+        int bar = name.indexOf('|');
+        if (bar > 0 && name.indexOf(' ') < 0 && name.lastIndexOf('.', bar) > 0) {
+            return Component.translatable(name.substring(0, bar), (Object[]) name.substring(bar + 1).split("\\|"));
+        }
         return name.indexOf(' ') < 0 && name.indexOf('.') > 0 ? Component.translatable(name) : Component.literal(name);
     }
 

@@ -1,5 +1,378 @@
 # Changelog
 
+## 4.49.0
+
+Progression after the season opening (LeDok, 2026-12-04). **Client and server update** (a new lobby packet).
+Includes 4.48.0 and the live hotfix 4.48.0-raid-xp.1, which is now in this source tree.
+
+- **Raid XP pacing** (ported from the live hotfix 4.48.0-raid-xp.1, unchanged): `raid_xp_min_wins_per_level` caps a raid
+  win's XP so a level-matched player needs that many wins per level, from their current class level (live: 10;
+  0 = off). Shown as "Raid XP cap" in the payout breakdown.
+- **XP level window for raids and dungeons** (LeDok's numbers): a winner whose class level is above the tier's run level
+  gets a share of the XP — 0–4 levels above 100%, 5–9 above 25%, 10+ above 0%. Loot and currency are unchanged. It
+  applies after every modifier, Prime and the raid cap. Config `xp_level_window` (`enabled`, `steps` with `above` and
+  `share`, `applies_to` "raid"/"dungeon"; on by default). Dungeons had no XP limit before.
+  - Players see it in the payout breakdown and the run's Rewards tab ("7 levels above the run: XP ×0.25") and, before
+    entering, on the lobby's difficulty card ("Your level is 7 above this tier: XP ×0.25").
+  - `/arenasld activity rewards <id> <tier>` applies the cap and the window too, for the player (`as <player>`), a level
+    (`level <n>`), or a level-matched winner (default), and prints the class and run levels.
+- Modifier names can carry arguments (`key|arg`), used by the level window line.
+
+## 4.48.0
+
+Faster room setup for builders: rooms are set up from one screen, copied and pasted, and edited in bulk, without
+walking back and forth to room controllers. **Client and server update:** new packets, so install matching builds
+on both sides. Includes 4.47.0.
+
+### Room screens from anywhere
+
+- **Room screen from anywhere:** the Room Controller screen no longer closes when you walk more than 8 blocks away.
+  A new ⚙ opens it remotely from the Dungeon Tool screen ("Room: <name>" row above the spawner list) and from every
+  room row in the Dungeon Boss Spawner screen.
+- **Editors are operator-only:** the Room Controller, Mob Spawner, Dungeon Boss Spawner and Raid Boss Spawner screens
+  open only at permission level 2, the same check as their saves. Before, a creative non-op could open them, but Save
+  silently did nothing. Attribute, equipment and summon-data saves now need level 2 too; before, attribute and
+  equipment saves also accepted creative non-ops. The Dungeon Tool's clicks still accept creative.
+- **Edits never load chunks synchronously:** a room, spawner or boss spawner edit to a block in an unloaded chunk is
+  refused ("The block at … is not loaded", on the action bar) instead of loading it on the server thread, unless the
+  Instance Overview holds that instance (see below). Open editors close when their block's chunk unloads. Edits work
+  at any distance in your own dimension and are allowed during runs and countdowns (from the next wave).
+- **Mob Spawner Apply keeps tool-placed positions:** the screen sends spawn positions only when you changed them on
+  the screen, so positions placed with the Dungeon Tool while it was open are no longer overwritten. Open spawner and
+  room screens update when the tool changes their positions.
+- **Dungeon Tool feedback on the action bar**, ending with the room's name when the click worked on a room. The Copy
+  settings paste result stays in chat.
+- The server clamps spawner screen values (mob id 256 characters, count 0–64, wave 1–100). Room objective and reward
+  clamps now live in `RoomObjectiveConfig.sanitized`, `RoomRewardConfig.sanitized` and `EntityDefinition.sanitized`.
+- After an edit, new screen data goes only to ops who have that block's screen open, not to every op online, and the
+  room's loot-table list is sent once, when the screen opens.
+
+### Instance Overview
+
+- New **Instance Overview** screen (ops only): every room of a dungeon instance on one screen, with status and checker
+  problems, and editing from anywhere. It opens from the Dungeon Boss Spawner header ("Rooms"), the admin Instances
+  rows ("Rooms"), `/arenasld instance rooms <activity> [n]`, `/arenasld instance rooms at <pos> [dim]` and
+  `/arenasld room here`.
+- Edit a room's name, objective (type, entry %, mob cap, survive/interval, protect mob), order and Start/Final
+  markers. Per spawner: mob, count, wave and name, with buttons to the attribute, equipment and extra-data editors and
+  to the full room and spawner screens; closing those screens returns to the overview.
+- Room actions: **Select with tool** (the overlay draws the room and its linked spawners from any distance); **Go**
+  (ops only; teleports to a respawn point; refused while you are in a run or busy, or while the instance is held),
+  with a **Back** button and `/arenasld room back`; **Test** (the same as `/arenasld instance test room`); and per
+  problem **Go** and **Fix** (a tool mode or an unlink).
+- Live updates: any edit through the editor packets or a Dungeon Tool click is pushed to everyone viewing that
+  instance (at most every 5 ticks). What you are typing is never overwritten.
+- **Edit chunk tickets:** non-ticking (level 33), loaded in passes, at most 256 chunks, at most a 5 s wait. Held 2
+  minutes after closing (renewed by tool clicks in the instance), 5 minutes idle cap, released at logout and server
+  stop. A client-sent position is used only if a controller lists it or it is already loaded. Nothing is ever loaded
+  synchronously.
+- **Alt+scroll** with the Dungeon Tool cycles the selected room's acting spawner; the tool mode is kept.
+- The Dungeon Tool selection sync also sends a room's linked spawners (up to 64) when they are out of view.
+
+### Copy, paste and undo
+
+- New **Copy** / **Paste…** buttons in the Instance Overview (on the picked room and on every spawner row), and in the
+  Room Controller and Mob Spawner screen headers (**Copy mob** / **Paste mob…** there). New **Undo** button in all
+  three, and the command `/arenasld room undo` (op).
+- The clipboard is on the server: one room or spawner per player. It works across dungeons and dimensions, and reward
+  commands never pass through the client.
+- **Paste…** always opens a preview first: target, changed blocks and parts, and a switch per part (objective, room
+  reward, name, mob setups, waves, mob counts, spawner names, positions). Apply sends only a token valid for 60 s. If
+  the target changed after the preview, nothing is written and a new preview is shown.
+- Room pastes pair spawners by the same place, then the same name, then link order (boss spawners only with boss
+  spawners). Unpaired spawners are skipped and counted.
+- Positions (respawn points, protect position, goal zone, spawn positions) are pasted only onto a room with the same
+  layout. Counts follow positions by default. A spawner paste always keeps the target's spawn positions, and keeps
+  its count when it has positions.
+- Links, doors, room order, Start/Final markers and run state are never pasted. Pastes onto rooms with a run on them
+  are allowed and take effect from the next wave.
+- Undo keeps the last 10 pastes per player (at most 512 spawner snapshots) and writes the old setup back through the
+  block setters. Clipboard, previews and undo are dropped on logout and restart.
+- Only loaded blocks are read or written; nothing is chunk-loaded. Every paste and undo is in the admin change log
+  (`setup_paste` / `setup_paste_undo`).
+
+### Bulk edits across rooms
+
+- The Instance Overview has a **Bulk edit** mode. Tick rooms in the list (shift-click for a range; All / None /
+  Invert, or tick by objective type or mob id), pick one operation, preview, apply. Operations:
+  - set objective values (only the ticked fields: type, survive seconds, wave interval, protect mob, entry %, mob cap);
+  - replace a mob id (attributes, equipment and the rest stay);
+  - scale mob counts by a percent (rounded, 1–64; counts of 0 and boss spawners stay; optional cap at the
+    spawn-position count);
+  - shift or set waves (clamped 1–100);
+  - paste the copied spawner's mob setup onto matching spawners (counts, waves, names and positions stay);
+  - set the copied room's reward.
+- The spawner operations can be limited to one mob id and/or wave. The preview is a table of absolute Before → After
+  values per room and block, with skipped and live rooms noted; Apply writes exactly what was previewed (a changed
+  room shows a new preview instead).
+- A bulk edit is one entry on the paste undo stack (Undo, [Undo], `/arenasld room undo`) and is logged in the admin
+  change log (`setup_bulk` / `setup_bulk_undo`). Ops only; only loaded blocks; allowed during runs (from the next
+  wave); one instance at a time (copies are re-pasted from the template).
+
+### API and internals
+
+- New `RoomControllerBlockEntity.setRespawnPointOffsets(List<BlockPos>)`. The builder overview, copy/paste and bulk
+  packets and classes are not API.
+- `InstanceCheck.Problem` carries room, target and `Kind` (chat check output unchanged); new
+  `InstanceCheck.checkRoom` / `roomLabel`.
+- New packet `arenas_ld:spawner_set_basics`, plus the overview, copy/paste and bulk packets.
+- Tests: unit tests `SetupPasteTest` and `BulkOpTest`; game test `roomSetupCopyPasteUndo` (Fabric and NeoForge).
+
+### Known limits
+
+- Not tried in a real client yet: overview layout at different GUI scales and narrow windows, the paste dialog, and
+  the spawner rows' extra Copy / Paste… buttons.
+- Rooms are reordered with ▲▼ buttons, not drag and drop. Rewards are edited through "Full editor".
+- Overview edits work only in the instance's own dimension; elsewhere the screen is read-only.
+- The Dungeon Boss Spawner screen has no Copy / Paste buttons; a boss linked as a room spawner is copied from the
+  overview's spawner rows.
+- The Undo tooltips ("Undo the paste onto …") also show for bulk edits.
+- Not built (later or dropped): apply to copies, Dungeon Tool stamp mode, named templates, in-world HUD /
+  auto-focus / keybinds, HP/damage multiplier ops.
+
+## 4.47.0
+
+Improvements from the 2026-11-28 review. **Client and server update:** the lobby, HUD and run details packets
+changed, so install matching builds on both sides. Includes 4.46.0.
+
+### Players
+
+- **Downed recap:** when you go down in a dungeon or raid, chat tells you what took you down, how many seconds the
+  run timer lost, and when you are back, with a [Timeline] link to the run details. Fixed: the Timeline's "downed"
+  entry named the hit before the lethal one.
+- **Your own runs:** `/arenasld run mine` lists your last 10 finished dungeon and raid runs, each with an [Open]
+  button. `/arenasld run open-own <runId>` opens a finished run you were in (player view, no staff numbers).
+- **Difficulty card:** dungeon and raid lobbies show what the picked tier means under the difficulty picker: mob
+  health (and extra HP per player, if on), damage taken, time limit and run level.
+- **Lobby footer notices:** when Start or Ready is refused, the open lobby screen (Arenas' own and the hub's lobby
+  view) says why in its footer: level or entry gates, a missing rental pick, a disabled difficulty, a busy party
+  member, no free instance. It also shows your queue place, when an instance frees up for you, and when your lobby
+  lost its turn. Chat messages are unchanged.
+- **Queue turn alert:** the HUD lobby badge shows your place in the instance queue ("#2 in queue"). When it is your
+  turn, it shows a green "Your turn: Start (0:17)" countdown (no timer when no other lobby waits) and plays one ping.
+- **Low-time warning:** the run timer turns amber in the last minute and pulses red in the last 15 seconds (on
+  clocks of a minute or longer), in both the wide and the classic look. A jump of more than 2 seconds (a death
+  penalty, or added time) flashes "−0:30" in red or "+" in green by the timer. New client setting "Low-time tick"
+  (`run_timer_tick`, off by default) ticks softly each second in the red zone.
+- **Onboarding:** your first 3 dungeon, raid and arena runs (each type counted on its own) start with a gray chat
+  line on how runs work: the run details key, /exit forfeits, the timer cost of a death, hardcore deaths. The empty
+  "My lobby" tab shows a "How this run works" card, and a new "?" tab shows it at any time.
+- **Personal best on a win:** a dungeon win says where you placed on that difficulty's leaderboard ("New best! #2 on
+  Hard", "#2 on Hard", or "Your best: #2 on Hard"); a raid win in the top 10 gets the same gold line. The Leaderboard
+  tab shows "Your best: #N · time" and highlights your name. Fixed: its difficulty description was always English.
+- **Rewards tab items:** the run details Rewards tab shows the items the run gave you as icons with counts and
+  tooltips (your own; staff see everyone's). Gear shows as its base item, without affixes or names.
+- Leaving an arena with /exit before the run ends now counts as a forfeit, as in dungeons and raids. An arena
+  hardcore death out removes your run timer, and a player offline past the arena's disconnect grace is removed like
+  in dungeons and raids (the party is told, and the player is sent home on next login).
+- Lobbies follow the same rules in dungeons, raids and arenas: joining a party clears your other invites and join
+  requests at that activity; leaving or being kicked clears only that party's. A kicked player can no longer rejoin
+  a raid or arena lobby with an old invite, and leaving a dungeon lobby keeps the invites other parties sent you.
+  Raid and arena lobbies show the right Ready/Forming state after joins, leaves and kicks. Players busy elsewhere (a
+  duel, the tutorial) can no longer be invited to, join or be accepted into arena lobbies, or join raid lobbies.
+- Raid players are recognized as being in their raid right after a restart, before the raid's first tick (before,
+  they could briefly die for real, take unscaled damage, or not be sent back in on login). A raid still counts its
+  players while the boss spawner's chunk is unloaded.
+
+### Admin and builders
+
+- **Console settings:** `/arenasld activity show <id> [tier]`, `activity set <id> <field> <value>` and
+  `activity tier <id> <tier> <field> <value>` read and change a controller's settings and tiers with checked values,
+  read-back, an ops broadcast and an old → new log line, instead of `data modify block`.
+  `activity settings <id> keys | get <key> | set <key> <value>` puts every setting under one key, including the run
+  settings and `<tier>.reward_commands` as a JSON list, so reward commands can be set from the console.
+- **Instances:** `/arenasld instance list <activity>` shows each instance's state; `instance remove <activity> <pos>
+  [dim]` unlinks one (a busy one leaves when its run ends); `instance keep` cancels a pending removal.
+- **Instance sync:** `/arenasld instance diff <activity> [from]` shows which blocks of each pasted copy differ from
+  instance `from`. `instance sync <activity> <from>` previews, then (after [Confirm sync] within 120 seconds) copies
+  that setup into every matching copy, skipping copies with a different structure, a run, a pending removal or a
+  failed save, each with its reason. `instance sync undo` puts back what your last sync replaced.
+- **Dungeon Tool "Copy settings" mode** (under "Copying"): click a mob spawner, room controller, dungeon or raid boss
+  spawner or arena spawner to copy from it, then click blocks of the same type to paste its setup (sneak-click also
+  copies the name). Positions, links and run state are never copied; busy instances and mid-fight rooms are refused.
+- **Presets:** `/arenasld activity preset export|import|copy` saves a controller's settings (with tiers and reward
+  commands) to `config/arenas_ld/presets/`, loads them back after an old → new preview and `confirm`, and copies one
+  tier onto another. Bad values, unknown keys or a different controller type apply nothing.
+- **Automatic snapshots:** every dungeon, raid and arena keeps a settings snapshot in `<world>/arenas_ld/snapshots/`
+  (written after admin changes and once per session, previous version kept). `/arenasld activity restore <id>
+  [backup] [at <pos>] [confirm]` puts it back onto a lost or broken controller after a preview.
+- **Change log:** every staff change to a controller, room or spawner (screens, editors, commands, presets, syncs)
+  plus run ends, cooldown resets and season resets goes to `<world>/arenas_ld/admin_log.jsonl` with who, when and
+  old → new values (rotates at 1 MB, keeps 3 files). `/arenasld activity log [all <count> | <id> [count] | near
+  [radius]]` shows it. Rapid edits by one op on one block are merged. Dungeon Tool clicks and vanilla `/data` edits
+  are not logged yet.
+- **Content check:** `/arenasld activity check <id> [full]` reports missing loot tables, tiers without a run level or
+  without pay, reward commands that don't parse, unknown mob, attribute and effect ids, bad summon SNBT, and blocks
+  still on their default setup, grouped across instance copies. `full` prints an outline of tiers and the first
+  instance.
+- **Status and start reasons:** `/arenasld activity status <id>` shows live instances, runs, lobbies, the queue's
+  wait reason and the last refused start, without loading chunks. Start now always says why a run did not begin
+  (member not ready or offline, party too large, instance taken, on cooldown or used by another activity, missing
+  spawner), and queued lobbies are told when their wait reason changes (at most every 30 seconds).
+- **Config check:** unknown keys in `config/arenas_ld.json` are logged with their path, and the file as written is
+  saved to `config/arenas_ld.json.unknown` before the rewrite drops them. `/arenasld reload`, server start and the
+  new `/arenasld config check` list unknown item, block, effect and tag ids, broken run modifier settings, and
+  `activity_modifiers` or reward event entries that point at missing things.
+- **Reward dry run:** `/arenasld activity rewards <id> <tier> [hardcore] [as <player>] [simulate <n>]` shows what one
+  completion pays now (loot table, rolls, loot/currency/XP breakdown with every modifier, the activity's reward table
+  and gated pools); `simulate` rolls the table n times and counts the items. Nothing is given and no commands run.
+- **Run level per tier:** set a dungeon or raid tier's run level on the Tiers tab, with `activity settings <id> level
+  <tier> <n>|default` or `activity tier <id> <tier> run_level <n>`. The default (-1) still reads `level_N` from the
+  loot table id. The rental level cap, run records, difficulty card and content check use it. Saving a tier from an
+  older client resets it to "from the loot table".
+- **Difficulty card switch:** hide its mob-health part on controllers whose spawners have no max_health row (General
+  → Run settings → Difficulty card, or `activity settings <id> tier_health show|hide`; shown by default).
+- **Season reset:** `/arenasld activity season reset leaderboards|stats [preview|confirm]` empties every leaderboard
+  (unloaded controllers included) or every player's lifetime runs, wins and best wave. Both refuse while any run is
+  going on and are logged.
+- **Failed saves are kept:** a controller, room or spawner whose save fails to load keeps the original save and
+  writes it back unchanged, with an ERROR in the log, so the restart after a fix loads everything again.
+  `instance check` and `activity check` report such blocks; `/arenasld instance accept_loaded <pos> [dim]` (or
+  `activity restore` for a controller) keeps what the block holds now. A bad number in a save falls back to its
+  default instead of failing the whole save.
+- The raid and arena admin screens now say "Invalid value — change not applied." when a value is refused or
+  clamped, like the dungeon screen.
+- New config key `run_briefing_runs` (default 3; 0 turns the run-start line off).
+- A "Run index: ... repaired" warning in the server log means a player was missing from the new run index and was
+  put back; please report it.
+
+### Rewards (hooks, mostly off by default)
+
+- **Reward tables:** data-pack files in `data/<namespace>/arenas_ld/reward_tables/` give a dungeon or raid its own
+  completion items per tier: guaranteed items, extra loot-table pools, a chance to pay, fractional draws. Pools are
+  not multiplied unless marked `scaled`; `replace_tier_loot` takes over the tier's own loot table (by default a
+  table adds to it). Items are delivered like normal loot and show in the Rewards tab and the hub's possible drops.
+  A run keeps the table it started with; a broken file is skipped with a log error. `/arenasld activity rewards
+  tables` lists the loaded tables. Arenas (wave runs) don't use them.
+- **Gated pools:** `first_clear` (once per player and difficulty), `weekly_limit` (N per week, reset Monday 00:00
+  server time) and `pity` (guaranteed after N empty completions); they need an `id`. The Rewards tab says when a
+  pool was skipped or guaranteed. `/arenasld activity rewards claims <player>` and `rewards reset <player>
+  [<activity> [<pool>]] | everyone [confirm]` show and remove claims (logged).
+- **Contribution floor and top damage:** `requires_contribution` gives players who did too little (damage, healing,
+  tanked, alive time, boss time; any one minimum is enough) half a pool's share by default, or none with a hard gate.
+  `"distribution": "top_damage"` pays a pool only to the top damage dealer. Nobody loses loot when run stats are off.
+- **Party size:** config `party_size_rewards` (off by default) raises or lowers loot, XP and currency by the number of
+  players who started a run (keys like "1", "2", "4+"). It shows as "Party size" in the reward breakdown.
+- **Loot condition `arenas_ld:run`:** entries in any loot table Arenas rolls as a reward can depend on hardcore, mode,
+  activity, difficulty, run modifiers (required or excluded) and party size. Outside an Arenas reward roll it is
+  false.
+- Dungeon and raid wins pay out through one shared step (`CompletionPayout`), so the two can no longer pay
+  differently by accident; rewards, inbox reasons, popups and the Rewards tab are unchanged. The dry run reads tier
+  rewards the same way.
+- **API:** `ArenasApi.registerCompletionRewardSource(name, source)` gives each dungeon or raid winner extra items,
+  delivered like Arenas loot and not scaled by bonuses. `ArenasApi.registerRewardModifierContextSource` adds
+  run-aware reward modifiers (party size at start, run modifiers, hardcore). `ArenasApi.settingKeys`, `setting` and
+  `setSetting` read and write the keyed settings table. `RewardDelivery.rollLoot` and `CompletionPayout.payPools`
+  take the run, and `RunLootCondition.with(run, ...)` sets it for your own rolls.
+
+### Performance
+
+- The server builds the run timer HUD only once a second, when it is sent, instead of every tick.
+- Ending a run writes the full run record in the background, and autosaves of long runs only extend the saved event
+  log instead of rebuilding it. Saves stay compatible.
+- Finding a player's raid (on every hit, lethal-damage and block-break check) is faster, and arena lethal hits no
+  longer check every arena controller.
+- Dungeon and arena runs check held chunks only when a run mob can't be found. Instance cooldowns count down once a
+  second and save only when an instance frees up; staff resets still free it at once.
+- The run-minion tick check skips players, dropped items and experience orbs straight away.
+- The live Run Details screen no longer copies every event log once a second or re-reads class book icons, and no
+  longer re-sends unchanged rows.
+- The client run timer bar and ally health sidebar do less work each frame.
+- Controllers send clients only their instance list, name and activity id (run data, lobbies, tier configs with
+  reward commands and leaderboards stay on the server), and block updates no longer build a full save.
+
+### Code health
+
+- Dungeons, raids and arenas share one "player leaves the run" routine (`RunExit`) for /exit, disconnect grace and
+  the arena hardcore death, and one core for run player state (`RunCore`). Saved runs load unchanged.
+- One run index (`RunIndex`) answers who is in which run, checked against the controllers every 10 seconds.
+- Removed the one-time cleanup for runs started before 4.7.0 (force-loaded chunks); such a leftover run is ignored.
+- New game tests: dungeon and raid wins end to end (paid once, only eligible players, practice pays nothing),
+  controller save and reload, disconnect grace, runs ending while a player is offline, lobby cleanup and start
+  diagnostics. CI runs the Fabric game tests as a non-blocking step and uploads `gametest-report.xml`;
+  `-PgametestSkipSlow=true` skips the long minion tests.
+
+## 4.46.0
+
+Review fixes for the season. **Client and server update:** the spawner editor menus carry more data, so install
+matching builds on both sides. Includes 4.45.2.
+
+### API
+
+- **`ArenasApi.RunResult.finishers()`:** the players still in the run at its end, the ones a win belongs to.
+  Players who left, forfeited or ran out of disconnect grace are not in it; a player who died out on a hardcore
+  dungeon or raid is (they watch and are revived at a win). An arena hardcore death leaves the run, so that player
+  is not. The old seven-argument constructor stays and sets `finishers` to `players`.
+- **Friends-only lobbies are enforced on the server.** A FRIENDS lobby shows on the controller screens and takes
+  join requests (screen, packet or `joinOpenLobby`) only from its members, invited players and players the
+  `setPlayerRelations` provider reports as `FRIEND` of the owner. With no provider, it works like a private lobby
+  (members and invites only). Invites work as before. `joinOpenLobby` refuses others with "Only the lobby owner's
+  friends can ask to join."
+
+### Fixes from the 2026-11-28 review
+
+- Fixed: using /kill (or any instant kill) on run mobs or players could stop the dungeon/raid controller from
+  saving and crash the server when the run ended.
+- Fixed: a modified client could flood the server with run Timeline requests. Timeline pages now load on a per-
+  player budget. Normal use is unchanged, though very large party logs may take a few seconds to fill in.
+- Dungeons: copying a dungeon instance with WorldEdit or Axiom while a run is live no longer despawns the original
+  run's mobs or protect target, and no longer clears or fails its rooms.
+- Dungeons: hardcore can no longer be switched on in a dungeon lobby when the server config makes it unavailable
+  for dungeons.
+- Dungeons, raids and arenas: a start, or a start countdown, is now refused or cancelled when a party member is
+  busy elsewhere (for example in a duel), and the busy member is named. Before, that member was pulled out of the
+  duel.
+- Dungeons: in linear dungeons, a room that can't spawn any mobs (no spawners, or a mob id that no longer exists)
+  now clears and opens its door instead of blocking the run until time runs out. Its log warning is printed once
+  instead of every tick.
+- Dungeons: logging out and back in during a run no longer heals you to full health.
+- Raids: a split (slime) raid boss no longer loses track of its parts after a server restart or a chunk unload.
+  Before, a party could win by killing just one part. Parts that are not loaded are now waited for and are never
+  dropped.
+- Raids: a raid starts only when every member is ready, online and not busy in another activity (a duel, the
+  tutorial). This applies to the chat [Start] button as well. Players busy elsewhere can no longer be invited,
+  accept an invite, or be accepted from a join request.
+- Raids: a player who leaves a running raid (with /exit or by staying offline past the grace time), or who was
+  offline when it started, is taken out of its lobby and can join or create other lobbies right away.
+- Raids: ordinary losses (time out, wipe, boss gone) now show as a fail in run details and history. Only a staff
+  end shows as "forced".
+- Fixed: players could lag the server by sending lobby button commands that point at far-away, unloaded locations.
+  Those commands now fail without loading the area.
+- Fixed: opening a far spawner's Attributes editor from the Dungeon Tool crashed the builder's game. The editor
+  now takes the attributes from the server and works from any distance.
+- Fixed: opening a far spawner's Equipment editor from the Dungeon Tool disconnected the builder. The editor now
+  uses the server's current equipment, so it also never shows outdated items.
+- Fixed: if a rental kit could not be restored after a server restart in a run where rentals are optional, the
+  player finished in their own gear and still got the rental reward cut. They now get full rewards.
+- Fixed: the "no reward loot table" log message for possible drops could be spammed with made-up difficulty names.
+  It now logs once per real difficulty tier.
+
+### Lobbies and runs
+
+- Raid and arena **hardcore** switches go through the run modifier checks (the config's selectable list and the
+  pick refusal), as the dungeon one already does.
+- Arena start refuses at once when a party member is busy in another activity (a duel, the tutorial), instead of
+  holding an instance first.
+- An optional rental that couldn't be restored after a restart is saved as abandoned, so the player keeps full
+  rewards even if the server restarts again before the payout.
+- The raid run save gets a new optional `bossSplit` field (older saves load as before).
+
+### Builder tools
+
+- The mob spawner, dungeon boss spawner and raid boss spawner editors take the attribute list from the server, so
+  the attribute editor no longer shows stale values and works for a spawner whose chunk the client hasn't loaded.
+  The raid boss spawner screen no longer crashes in that case.
+- Opening a spawner menu by packet no longer loads the chunk at that position on the server.
+
+## 4.45.2
+
+For Eden_LD 1.3.140 staff `/vanish`. **Server only.**
+- **`ArenasApi.setPlayerVisibility(BiPredicate<ServerPlayer viewer, ServerPlayer candidate>)`:** false hides the
+  candidate from that viewer in the online-player lists Arenas sends: the lobby invite picker and the dungeon and raid
+  controllers' busy-player marks. A party member always shows in their own lobby's picker. A throwing filter is
+  dropped (everyone visible).
+- Inviting by typed name is not covered: use `ArenasApi.setInviteFilter` to refuse invites to a hidden player.
+
 ## 4.45.1
 
 **Server only.** Rental restoration after a restart counts an unavailable rental provider, or a failed

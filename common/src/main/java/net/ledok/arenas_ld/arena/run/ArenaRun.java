@@ -4,8 +4,8 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.ledok.arenas_ld.dungeon.run.DownedPlayer;
 import net.ledok.arenas_ld.dungeon.run.PlayerReturnPoint;
+import net.ledok.arenas_ld.dungeon.run.RunCore;
 import net.ledok.arenas_ld.dungeon.run.RunParticipant;
-import net.ledok.arenas_ld.dungeon.run.RunParticipant.ParticipantStatus;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.Registries;
@@ -14,14 +14,11 @@ import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 /**
  * Mutable runtime state of an active arena run. Mirrors {@link net.ledok.arenas_ld.raid.run.RaidRun}
@@ -63,14 +60,8 @@ public final class ArenaRun {
     private int initialCloseTimerTicks;
 
     private final Set<UUID> aliveMobs;
-    /** The run modifiers the lobby picked (config run_modifiers ids), fixed at run start. */
-    private final java.util.List<String> runModifiers = new java.util.ArrayList<>();
-    /** LuckPerms reward perks captured while each player was online in this run (see EndRewardPerks). */
-    private final Map<UUID, net.ledok.arenas_ld.util.EndRewardPerks> perkSnapshots = new HashMap<>();
-    private final Map<UUID, RunParticipant> participants;
-    private final Map<UUID, PlayerReturnPoint> returnPoints;
-    private final Map<UUID, DownedPlayer> downedPlayers;
-    private final Map<UUID, Long> disconnectedAt;
+    /** Participants, return points, downed/disconnected players, run modifiers and perk snapshots (shared with dungeons and raids). */
+    private final RunCore core;
     /** Mob HP multiplier from the starting party size — frozen at run start. */
     private double partyHealthMultiplier = 1.0;
 
@@ -104,10 +95,7 @@ public final class ArenaRun {
         this.closeTimerTicks = 0;
         this.initialCloseTimerTicks = 0;
         this.aliveMobs = new LinkedHashSet<>();
-        this.participants = new LinkedHashMap<>();
-        this.returnPoints = new HashMap<>();
-        this.downedPlayers = new HashMap<>();
-        this.disconnectedAt = new HashMap<>();
+        this.core = new RunCore();
     }
 
     ArenaRun(
@@ -122,10 +110,7 @@ public final class ArenaRun {
         WaveState waveState,
         ArenaRunTimers timers,
         Set<UUID> aliveMobs,
-        Map<UUID, RunParticipant> participants,
-        Map<UUID, PlayerReturnPoint> returnPoints,
-        Map<UUID, DownedPlayer> downedPlayers,
-        Map<UUID, Long> disconnectedAt,
+        RunCore core,
         double partyHealthMultiplier
     ) {
         this.phase = phase;
@@ -151,10 +136,8 @@ public final class ArenaRun {
         this.closeTimerTicks = timers.closeTimerTicks();
         this.initialCloseTimerTicks = timers.initialCloseTimerTicks();
         this.aliveMobs = new LinkedHashSet<>(aliveMobs);
-        this.participants = new LinkedHashMap<>(participants);
-        this.returnPoints = new HashMap<>(returnPoints);
-        this.downedPlayers = new HashMap<>(downedPlayers);
-        this.disconnectedAt = new HashMap<>(disconnectedAt);
+        this.core = core;
+        core.applyLegacyHardcore(hardcoreEnabled);
         this.partyHealthMultiplier = Math.max(1.0, partyHealthMultiplier);
     }
 
@@ -201,10 +184,14 @@ public final class ArenaRun {
     void setPartyHealthMultiplier(double multiplier) { this.partyHealthMultiplier = Math.max(1.0, multiplier); }
 
     public Set<UUID> aliveMobs() { return Collections.unmodifiableSet(aliveMobs); }
-    public Map<UUID, RunParticipant> participants() { return Collections.unmodifiableMap(participants); }
-    public Map<UUID, PlayerReturnPoint> returnPoints() { return Collections.unmodifiableMap(returnPoints); }
-    public Map<UUID, DownedPlayer> downedPlayers() { return Collections.unmodifiableMap(downedPlayers); }
-    public Map<UUID, Long> disconnectedAt() { return Collections.unmodifiableMap(disconnectedAt); }
+    public Map<UUID, RunParticipant> participants() { return core.participants(); }
+    /** How many players started the run (the party-size reward factor), see {@link RunCore#startPartySize}. */
+    public int startPartySize() { return core.startPartySize(); }
+    /** How many players are still in the run (the winners a payout pays), see {@link RunCore#finishPartySize}. */
+    public int finishPartySize() { return core.finishPartySize(); }
+    public Map<UUID, PlayerReturnPoint> returnPoints() { return core.returnPoints(); }
+    public Map<UUID, DownedPlayer> downedPlayers() { return core.downedPlayers(); }
+    public Map<UUID, Long> disconnectedAt() { return core.disconnectedAt(); }
 
     void setPhase(ArenaPhase phase) { this.phase = phase; }
     void setOutcome(ArenaOutcome outcome) { this.outcome = outcome; }
@@ -224,34 +211,24 @@ public final class ArenaRun {
     void clearAliveMobs() { aliveMobs.clear(); }
 
     /** Mutable on purpose: the lifecycle snapshots at run start and refreshes at payout. */
-    public Map<UUID, net.ledok.arenas_ld.util.EndRewardPerks> perkSnapshots() { return perkSnapshots; }
-    public java.util.List<String> runModifiers() { return java.util.Collections.unmodifiableList(runModifiers); }
-    public void setRunModifiers(java.util.Collection<String> ids) { runModifiers.clear(); runModifiers.addAll(ids); }
-    void addParticipant(RunParticipant p) { participants.put(p.playerUuid(), p); }
-    void updateParticipant(RunParticipant p) { participants.put(p.playerUuid(), p); }
-    void removeParticipant(UUID uuid) { participants.remove(uuid); }
+    public Map<UUID, net.ledok.arenas_ld.util.EndRewardPerks> perkSnapshots() { return core.perkSnapshots(); }
+    public java.util.List<String> runModifiers() { return core.runModifiers(); }
+    public void setRunModifiers(java.util.Collection<String> ids) { core.setRunModifiers(ids); }
+    void addParticipant(RunParticipant p) { core.putParticipant(p); }
+    void updateParticipant(RunParticipant p) { core.putParticipant(p); }
+    void removeParticipant(UUID uuid) { core.removeParticipant(uuid); }
 
-    void setReturnPoint(UUID uuid, PlayerReturnPoint rp) { returnPoints.put(uuid, rp); }
-    void removeReturnPoint(UUID uuid) { returnPoints.remove(uuid); }
+    void setReturnPoint(UUID uuid, PlayerReturnPoint rp) { core.setReturnPoint(uuid, rp); }
+    void removeReturnPoint(UUID uuid) { core.removeReturnPoint(uuid); }
 
-    void setDowned(DownedPlayer dp) { downedPlayers.put(dp.playerUuid(), dp); }
-    void clearDowned(UUID uuid) { downedPlayers.remove(uuid); }
-    void markDisconnected(UUID uuid, long tick) { disconnectedAt.put(uuid, tick); }
-    void clearDisconnected(UUID uuid) { disconnectedAt.remove(uuid); }
+    void setDowned(DownedPlayer dp) { core.setDowned(dp); }
+    void clearDowned(UUID uuid) { core.clearDowned(uuid); }
+    void markDisconnected(UUID uuid, long tick) { core.markDisconnected(uuid, tick); }
+    void clearDisconnected(UUID uuid) { core.clearDisconnected(uuid); }
 
-    public Set<UUID> activeParticipantUuids() {
-        return participants.values().stream()
-            .filter(p -> p.status() == ParticipantStatus.ACTIVE)
-            .map(RunParticipant::playerUuid)
-            .collect(Collectors.toUnmodifiableSet());
-    }
+    public Set<UUID> activeParticipantUuids() { return core.activeParticipantUuids(); }
 
-    public Set<UUID> lootEligibleUuids() {
-        return participants.values().stream()
-            .filter(RunParticipant::isEligibleForLoot)
-            .map(RunParticipant::playerUuid)
-            .collect(Collectors.toUnmodifiableSet());
-    }
+    public Set<UUID> lootEligibleUuids() { return core.lootEligibleUuids(); }
 
     public boolean isFinished() {
         return phase == ArenaPhase.DONE;
@@ -305,7 +282,8 @@ public final class ArenaRun {
         ).apply(i, ArenaRunTimers::new));
     }
 
-    /** The original fields — a flattened map codec, so the saved layout is unchanged; DFU caps group() at 16. */
+    /** The original fields — a flattened map codec, so the saved layout is unchanged (the shared per-player ones come
+     *  from {@link RunCore#MAP_CODEC} under their old keys); DFU caps group() at 16. */
     private static final com.mojang.serialization.MapCodec<ArenaRun> BASE_CODEC = RecordCodecBuilder.mapCodec(instance ->
         instance.group(
             ArenaPhase.CODEC.fieldOf("phase").forGetter(ArenaRun::phase),
@@ -322,14 +300,7 @@ public final class ArenaRun {
                 (java.util.List<UUID> list) -> (Set<UUID>) new LinkedHashSet<>(list),
                 (Set<UUID> set) -> new java.util.ArrayList<>(set))
                 .optionalFieldOf("aliveMobs", new LinkedHashSet<>()).forGetter(ArenaRun::aliveMobs),
-            Codec.unboundedMap(UUIDUtil.STRING_CODEC, RunParticipant.CODEC)
-                .fieldOf("participants").forGetter(ArenaRun::participants),
-            Codec.unboundedMap(UUIDUtil.STRING_CODEC, PlayerReturnPoint.CODEC)
-                .fieldOf("returnPoints").forGetter(ArenaRun::returnPoints),
-            Codec.unboundedMap(UUIDUtil.STRING_CODEC, DownedPlayer.CODEC)
-                .fieldOf("downedPlayers").forGetter(ArenaRun::downedPlayers),
-            Codec.unboundedMap(UUIDUtil.STRING_CODEC, Codec.LONG)
-                .optionalFieldOf("disconnectedAt", Map.of()).forGetter(ArenaRun::disconnectedAt),
+            RunCore.MAP_CODEC.forGetter(run -> run.core),
             Codec.DOUBLE.optionalFieldOf("partyHealthMultiplier", 1.0).forGetter(ArenaRun::partyHealthMultiplier)
         ).apply(instance, ArenaRun::new)
     );
@@ -337,16 +308,11 @@ public final class ArenaRun {
     public static final Codec<ArenaRun> CODEC = RecordCodecBuilder.create(instance ->
         instance.group(
             BASE_CODEC.forGetter(run -> run),
-            net.ledok.arenas_ld.util.EndRewardPerks.SNAPSHOT_CODEC.optionalFieldOf("perkSnapshots", Map.of()).forGetter(ArenaRun::perkSnapshots),
-            Codec.STRING.listOf().optionalFieldOf("runModifiers", java.util.List.of()).forGetter(r -> r.runModifiers),
             Codec.BOOL.optionalFieldOf("survivalMode", false).forGetter(ArenaRun::survivalMode),
             Codec.BOOL.optionalFieldOf("practice", false).forGetter(ArenaRun::practice)
-        ).apply(instance, (run, perkSnapshots, runModifiers, survivalMode, practice) -> {
+        ).apply(instance, (run, survivalMode, practice) -> {
             run.survivalMode = survivalMode;
             run.practice = practice;
-            // Saved before hardcore became the hardcore_run modifier: the flag alone means it.
-            run.runModifiers.addAll(net.ledok.arenas_ld.rewards.RunModifierCatalog.withLegacyHardcore(runModifiers, run.hardcoreEnabled()));
-            run.perkSnapshots.putAll(perkSnapshots);
             return run;
         })
     );

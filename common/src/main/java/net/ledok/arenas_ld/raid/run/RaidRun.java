@@ -4,8 +4,8 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.ledok.arenas_ld.dungeon.run.DifficultyTier;
 import net.ledok.arenas_ld.dungeon.run.DownedPlayer;
-import net.ledok.arenas_ld.dungeon.run.RunParticipant.ParticipantStatus;
 import net.ledok.arenas_ld.dungeon.run.PlayerReturnPoint;
+import net.ledok.arenas_ld.dungeon.run.RunCore;
 import net.ledok.arenas_ld.dungeon.run.RunParticipant;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
@@ -15,13 +15,10 @@ import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 /**
  * Mutable runtime state of an active raid. Mirrors {@link net.ledok.arenas_ld.dungeon.run.DungeonRun}.
@@ -56,14 +53,8 @@ public final class RaidRun {
     private long bossMissingLoadedSince = -1L;
     /** Not saved: the boss chunk this run's tickets cover now (null = none taken yet). */
     @Nullable private net.ledok.arenas_ld.util.RunChunkTickets.HeldChunk heldBossChunk;
-    /** The run modifiers the lobby picked (config run_modifiers ids), fixed at run start. */
-    private final java.util.List<String> runModifiers = new java.util.ArrayList<>();
-    /** LuckPerms reward perks captured while each player was online in this run (see EndRewardPerks). */
-    private final Map<UUID, net.ledok.arenas_ld.util.EndRewardPerks> perkSnapshots = new HashMap<>();
-    private final Map<UUID, RunParticipant> participants;
-    private final Map<UUID, PlayerReturnPoint> returnPoints;
-    private final Map<UUID, DownedPlayer> downedPlayers;
-    private final Map<UUID, Long> disconnectedAt;
+    /** Participants, return points, downed/disconnected players, run modifiers and perk snapshots (shared with dungeons and arenas). */
+    private final RunCore core;
 
     public RaidRun(
         UUID lobbyId,
@@ -90,10 +81,7 @@ public final class RaidRun {
         this.regenerationTickTimer = 0;
         this.startTick = startTick;
         this.bossRef = null;
-        this.participants = new LinkedHashMap<>();
-        this.returnPoints = new HashMap<>();
-        this.downedPlayers = new HashMap<>();
-        this.disconnectedAt = new HashMap<>();
+        this.core = new RunCore();
     }
 
     RaidRun(
@@ -108,10 +96,7 @@ public final class RaidRun {
         RaidRunTimers timers,
         long startTick,
         Optional<BossRef> bossRef,
-        Map<UUID, RunParticipant> participants,
-        Map<UUID, PlayerReturnPoint> returnPoints,
-        Map<UUID, DownedPlayer> downedPlayers,
-        Map<UUID, Long> disconnectedAt
+        RunCore core
     ) {
         this.phase = phase;
         this.outcome = outcome;
@@ -128,10 +113,8 @@ public final class RaidRun {
         this.regenerationTickTimer = timers.regenerationTickTimer();
         this.startTick = startTick;
         this.bossRef = bossRef.orElse(null);
-        this.participants = new LinkedHashMap<>(participants);
-        this.returnPoints = new HashMap<>(returnPoints);
-        this.downedPlayers = new HashMap<>(downedPlayers);
-        this.disconnectedAt = new HashMap<>(disconnectedAt);
+        this.core = core;
+        core.applyLegacyHardcore(hardcoreEnabled);
     }
 
     public RaidPhase phase() { return phase; }
@@ -140,6 +123,9 @@ public final class RaidRun {
     public String ownerName() { return ownerName; }
     public DifficultyTier tier() { return tier; }
     public RaidTierConfig resolvedTierConfig() { return resolvedTierConfig; }
+    /** The activity's reward table, snapshotted at run start like the tier config (not saved with the run). */
+    private final net.ledok.arenas_ld.rewards.RewardTables.Snapshot rewardTable = new net.ledok.arenas_ld.rewards.RewardTables.Snapshot();
+    public net.ledok.arenas_ld.rewards.RewardTables.Snapshot rewardTable() { return rewardTable; }
     public boolean hardcoreEnabled() { return hardcoreEnabled; }
     public BlockPos spawnerPos() { return spawnerPos; }
     public ResourceKey<Level> spawnerDimension() { return spawnerDimension; }
@@ -159,18 +145,14 @@ public final class RaidRun {
     long bossMissingLoadedSince() { return bossMissingLoadedSince; }
     @Nullable net.ledok.arenas_ld.util.RunChunkTickets.HeldChunk heldBossChunk() { return heldBossChunk; }
 
-    public Map<UUID, RunParticipant> participants() {
-        return Collections.unmodifiableMap(participants);
-    }
-    public Map<UUID, PlayerReturnPoint> returnPoints() {
-        return Collections.unmodifiableMap(returnPoints);
-    }
-    public Map<UUID, DownedPlayer> downedPlayers() {
-        return Collections.unmodifiableMap(downedPlayers);
-    }
-    public Map<UUID, Long> disconnectedAt() {
-        return Collections.unmodifiableMap(disconnectedAt);
-    }
+    public Map<UUID, RunParticipant> participants() { return core.participants(); }
+    /** How many players started the run (the party-size reward factor), see {@link RunCore#startPartySize}. */
+    public int startPartySize() { return core.startPartySize(); }
+    /** How many players are still in the run (the winners a payout pays), see {@link RunCore#finishPartySize}. */
+    public int finishPartySize() { return core.finishPartySize(); }
+    public Map<UUID, PlayerReturnPoint> returnPoints() { return core.returnPoints(); }
+    public Map<UUID, DownedPlayer> downedPlayers() { return core.downedPlayers(); }
+    public Map<UUID, Long> disconnectedAt() { return core.disconnectedAt(); }
 
     void setPhase(RaidPhase phase) { this.phase = phase; }
     void setOutcome(RaidOutcome outcome) { this.outcome = outcome; }
@@ -197,8 +179,32 @@ public final class RaidRun {
     void addBossPart(UUID uuid) { bossParts.add(uuid); }
     void removeBossPart(UUID uuid) { bossParts.remove(uuid); }
 
+    /**
+     * The boss has split at least once. Its parts can then die unseen (see
+     * {@code RaidRunLifecycle.waitForMissingBoss}), which a boss that never split can't.
+     */
+    private boolean bossSplit;
+
+    public boolean bossSplit() { return bossSplit; }
+    void markBossSplit() { bossSplit = true; }
+
+    /** The boss reference that died splitting, until a part takes over (not saved: lost only to a restart). */
+    @Nullable private UUID splitRef;
+
+    @Nullable UUID splitRef() { return splitRef; }
+    void setSplitRef(@Nullable UUID uuid) { splitRef = uuid; }
+
+    /**
+     * The boss reference is a split part that took over while not loaded, so {@link #bossLastPos()} is still
+     * the dead part's spot, not this one's, until the part is seen. Saved: it survives a restart.
+     */
+    private boolean bossPosUnseen;
+
+    boolean bossPosUnseen() { return bossPosUnseen; }
+    void setBossPosUnseen(boolean unseen) { bossPosUnseen = unseen; }
+
     /** Mutable on purpose: the lifecycle snapshots at run start and refreshes at payout. */
-    public Map<UUID, net.ledok.arenas_ld.util.EndRewardPerks> perkSnapshots() { return perkSnapshots; }
+    public Map<UUID, net.ledok.arenas_ld.util.EndRewardPerks> perkSnapshots() { return core.perkSnapshots(); }
     /** The run's live combat stats; its totals go into the run's save. */
     private net.ledok.arenas_ld.stats.RunStats runStats;
 
@@ -222,33 +228,23 @@ public final class RaidRun {
         return runStats;
     }
 
-    public java.util.List<String> runModifiers() { return java.util.Collections.unmodifiableList(runModifiers); }
-    public void setRunModifiers(java.util.Collection<String> ids) { runModifiers.clear(); runModifiers.addAll(ids); }
-    void addParticipant(RunParticipant p) { participants.put(p.playerUuid(), p); }
-    void updateParticipant(RunParticipant p) { participants.put(p.playerUuid(), p); }
-    void removeParticipant(UUID uuid) { participants.remove(uuid); }
+    public java.util.List<String> runModifiers() { return core.runModifiers(); }
+    public void setRunModifiers(java.util.Collection<String> ids) { core.setRunModifiers(ids); }
+    void addParticipant(RunParticipant p) { core.putParticipant(p); }
+    void updateParticipant(RunParticipant p) { core.putParticipant(p); }
+    void removeParticipant(UUID uuid) { core.removeParticipant(uuid); }
 
-    void setReturnPoint(UUID uuid, PlayerReturnPoint rp) { returnPoints.put(uuid, rp); }
-    void removeReturnPoint(UUID uuid) { returnPoints.remove(uuid); }
+    void setReturnPoint(UUID uuid, PlayerReturnPoint rp) { core.setReturnPoint(uuid, rp); }
+    void removeReturnPoint(UUID uuid) { core.removeReturnPoint(uuid); }
 
-    void setDowned(DownedPlayer dp) { downedPlayers.put(dp.playerUuid(), dp); }
-    void clearDowned(UUID uuid) { downedPlayers.remove(uuid); }
-    void markDisconnected(UUID uuid, long tick) { disconnectedAt.put(uuid, tick); }
-    void clearDisconnected(UUID uuid) { disconnectedAt.remove(uuid); }
+    void setDowned(DownedPlayer dp) { core.setDowned(dp); }
+    void clearDowned(UUID uuid) { core.clearDowned(uuid); }
+    void markDisconnected(UUID uuid, long tick) { core.markDisconnected(uuid, tick); }
+    void clearDisconnected(UUID uuid) { core.clearDisconnected(uuid); }
 
-    public Set<UUID> activeParticipantUuids() {
-        return participants.values().stream()
-            .filter(p -> p.status() == ParticipantStatus.ACTIVE)
-            .map(RunParticipant::playerUuid)
-            .collect(Collectors.toUnmodifiableSet());
-    }
+    public Set<UUID> activeParticipantUuids() { return core.activeParticipantUuids(); }
 
-    public Set<UUID> lootEligibleUuids() {
-        return participants.values().stream()
-            .filter(RunParticipant::isEligibleForLoot)
-            .map(RunParticipant::playerUuid)
-            .collect(Collectors.toUnmodifiableSet());
-    }
+    public Set<UUID> lootEligibleUuids() { return core.lootEligibleUuids(); }
 
     public boolean isFinished() {
         return phase == RaidPhase.DONE;
@@ -286,7 +282,8 @@ public final class RaidRun {
         ).apply(i, RaidRunTimers::new));
     }
 
-    /** The original fields — a flattened map codec, so the saved layout is unchanged; DFU caps group() at 16. */
+    /** The original fields — a flattened map codec, so the saved layout is unchanged (the shared per-player ones come
+     *  from {@link RunCore#MAP_CODEC} under their old keys); DFU caps group() at 16. */
     private static final com.mojang.serialization.MapCodec<RaidRun> BASE_CODEC = RecordCodecBuilder.mapCodec(instance ->
         instance.group(
             RaidPhase.CODEC.fieldOf("phase").forGetter(RaidRun::phase),
@@ -300,32 +297,25 @@ public final class RaidRun {
             RaidRunTimers.CODEC.optionalFieldOf("timers", RaidRunTimers.ZERO).forGetter(RaidRun::timersSnapshot),
             Codec.LONG.fieldOf("startTick").forGetter(RaidRun::startTick),
             BossRef.CODEC.optionalFieldOf("bossRef").forGetter(RaidRun::bossRefSnapshot),
-            Codec.unboundedMap(UUIDUtil.STRING_CODEC, RunParticipant.CODEC)
-                .fieldOf("participants").forGetter(RaidRun::participants),
-            Codec.unboundedMap(UUIDUtil.STRING_CODEC, PlayerReturnPoint.CODEC)
-                .fieldOf("returnPoints").forGetter(RaidRun::returnPoints),
-            Codec.unboundedMap(UUIDUtil.STRING_CODEC, DownedPlayer.CODEC)
-                .fieldOf("downedPlayers").forGetter(RaidRun::downedPlayers),
-            Codec.unboundedMap(UUIDUtil.STRING_CODEC, Codec.LONG)
-                .optionalFieldOf("disconnectedAt", Map.of()).forGetter(RaidRun::disconnectedAt)
+            RunCore.MAP_CODEC.forGetter(run -> run.core)
         ).apply(instance, RaidRun::new)
     );
 
     public static final Codec<RaidRun> CODEC = RecordCodecBuilder.create(instance ->
         instance.group(
             BASE_CODEC.forGetter(run -> run),
-            net.ledok.arenas_ld.util.EndRewardPerks.SNAPSHOT_CODEC.optionalFieldOf("perkSnapshots", Map.of()).forGetter(RaidRun::perkSnapshots),
             BlockPos.CODEC.optionalFieldOf("bossLastPos").forGetter(run -> Optional.ofNullable(run.bossLastPos)),
-            Codec.STRING.listOf().optionalFieldOf("runModifiers", java.util.List.of()).forGetter(r -> r.runModifiers),
             net.ledok.arenas_ld.stats.RunStatsSave.CODEC.optionalFieldOf("runStats", "").forGetter(RaidRun::runStatsForSave),
             UUIDUtil.STRING_CODEC.listOf().optionalFieldOf("bossParts", java.util.List.of())
-                .forGetter(run -> java.util.List.copyOf(run.bossParts))
-        ).apply(instance, (run, perkSnapshots, bossLastPos, runModifiers, runStats, bossParts) -> {
+                .forGetter(run -> java.util.List.copyOf(run.bossParts)),
+            Codec.BOOL.optionalFieldOf("bossSplit", false).forGetter(RaidRun::bossSplit),
+            Codec.BOOL.optionalFieldOf("bossPosUnseen", false).forGetter(RaidRun::bossPosUnseen)
+        ).apply(instance, (run, bossLastPos, runStats, bossParts, bossSplit, bossPosUnseen) -> {
             run.savedRunStats = runStats;
+            run.bossPosUnseen = bossPosUnseen;
+            // Saved before 4.46.0: a run with parts has split.
+            run.bossSplit = bossSplit || !bossParts.isEmpty();
             run.bossParts.addAll(bossParts);
-            // Saved before hardcore became the hardcore_run modifier: the flag alone means it.
-            run.runModifiers.addAll(net.ledok.arenas_ld.rewards.RunModifierCatalog.withLegacyHardcore(runModifiers, run.hardcoreEnabled()));
-            run.perkSnapshots.putAll(perkSnapshots);
             run.bossLastPos = bossLastPos.orElse(null);
             return run;
         })

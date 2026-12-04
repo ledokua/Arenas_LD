@@ -46,8 +46,8 @@ public class RaidBossSpawnerBlock extends BaseEntityBlock {
             return InteractionResult.PASS;
         }
         if (!world.isClientSide) {
-            if (!player.isCreative() && !player.hasPermissions(2)) {
-                player.sendSystemMessage(Component.literal("You don't have permission to configure this block.").withStyle(net.minecraft.ChatFormatting.RED));
+            if (!net.ledok.arenas_ld.dungeon.build.BuilderAccess.canBuild(player)) { // ops only, like every save (4.48.0)
+                player.sendSystemMessage(Component.translatable("message.arenas_ld.room_controller.no_permission").withStyle(net.minecraft.ChatFormatting.RED));
                 return InteractionResult.FAIL;
             }
 

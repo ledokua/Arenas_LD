@@ -14,7 +14,8 @@ import java.util.List;
  * here: HP/damage scaling, time limit, per-player loot table, skill XP reward, boss regeneration (HP per second for
  * each player in the run, 4.37.0; the old flat {@code regeneration} is no longer read),
  * and per-player HP scale. The spawner is a passive arena. {@code rewardCommands} run as the
- * server on a win (see {@link net.ledok.arenas_ld.util.RewardCommands}).
+ * server on a win (see {@link net.ledok.arenas_ld.util.RewardCommands}). {@code runLevel} is the admin's explicit run
+ * level; -1 reads it from the loot table id ({@code level_N}, the shape before 4.47.0), see {@link #effectiveRunLevel()}.
  */
 public record RaidTierConfig(
     double healthMultiplier,
@@ -27,18 +28,24 @@ public record RaidTierConfig(
     double regenerationPerPlayer,
     double hpScalePerPlayer,
     List<String> rewardCommands,
-    boolean allowBlockBreaking
+    boolean allowBlockBreaking,
+    int runLevel
 ) {
     public RaidTierConfig {
         rewardCommands = rewardCommands == null ? List.of() : List.copyOf(rewardCommands);
     }
+
+    /*
+     * No convenience constructor without runLevel on purpose (see TierConfig): rebuilding the record from its other
+     * components would silently reset an explicit level. Change one field through a with-er instead.
+     */
 
     /** A tier without block breaking (the shape before 4.23.0). */
     public RaidTierConfig(double healthMultiplier, double damageMultiplier, String perPlayerLootTable,
                           int raidTimeSeconds, boolean enabled, long rewardCurrency, int skillExperiencePerWin,
                           double regenerationPerPlayer, double hpScalePerPlayer, List<String> rewardCommands) {
         this(healthMultiplier, damageMultiplier, perPlayerLootTable, raidTimeSeconds, enabled, rewardCurrency,
-            skillExperiencePerWin, regenerationPerPlayer, hpScalePerPlayer, rewardCommands, false);
+            skillExperiencePerWin, regenerationPerPlayer, hpScalePerPlayer, rewardCommands, false, -1);
     }
 
     /** A tier with no reward commands (the shape before 4.11.0). */
@@ -72,20 +79,44 @@ public record RaidTierConfig(
             Codec.DOUBLE.optionalFieldOf("regenerationPerPlayer", 0.0).forGetter(RaidTierConfig::regenerationPerPlayer),
             Codec.DOUBLE.optionalFieldOf("hpScalePerPlayer", 0.10).forGetter(RaidTierConfig::hpScalePerPlayer),
             Codec.STRING.listOf().optionalFieldOf("rewardCommands", List.of()).forGetter(RaidTierConfig::rewardCommands),
-            Codec.BOOL.optionalFieldOf("allowBlockBreaking", false).forGetter(RaidTierConfig::allowBlockBreaking)
+            Codec.BOOL.optionalFieldOf("allowBlockBreaking", false).forGetter(RaidTierConfig::allowBlockBreaking),
+            // 4.47.0: -1 (missing in older saves) keeps the level_N parse, so nothing changes until an admin sets it.
+            Codec.INT.optionalFieldOf("runLevel", -1).forGetter(RaidTierConfig::runLevel)
         ).apply(instance, RaidTierConfig::new)
     );
+
+    /**
+     * What this tier pays each winner, in the shape dungeons and raids share
+     * (see {@link net.ledok.arenas_ld.rewards.CompletionPayout}).
+     */
+    public net.ledok.arenas_ld.rewards.TierRewards rewards() {
+        return new net.ledok.arenas_ld.rewards.TierRewards(perPlayerLootTable, rewardCurrency, skillExperiencePerWin,
+            rewardCommands, effectiveRunLevel());
+    }
 
     /** This tier with other reward commands. */
     public RaidTierConfig withRewardCommands(List<String> commands) {
         return new RaidTierConfig(healthMultiplier, damageMultiplier, perPlayerLootTable, raidTimeSeconds, enabled,
-            rewardCurrency, skillExperiencePerWin, regenerationPerPlayer, hpScalePerPlayer, commands, allowBlockBreaking);
+            rewardCurrency, skillExperiencePerWin, regenerationPerPlayer, hpScalePerPlayer, commands, allowBlockBreaking,
+            runLevel);
     }
 
     /** This tier with block breaking on or off. */
     public RaidTierConfig withAllowBlockBreaking(boolean allow) {
         return new RaidTierConfig(healthMultiplier, damageMultiplier, perPlayerLootTable, raidTimeSeconds, enabled,
-            rewardCurrency, skillExperiencePerWin, regenerationPerPlayer, hpScalePerPlayer, rewardCommands, allow);
+            rewardCurrency, skillExperiencePerWin, regenerationPerPlayer, hpScalePerPlayer, rewardCommands, allow, runLevel);
+    }
+
+    /** This tier with an explicit run level; -1 (or any negative) = read it from the loot table id again. */
+    public RaidTierConfig withRunLevel(int level) {
+        return new RaidTierConfig(healthMultiplier, damageMultiplier, perPlayerLootTable, raidTimeSeconds, enabled,
+            rewardCurrency, skillExperiencePerWin, regenerationPerPlayer, hpScalePerPlayer, rewardCommands,
+            allowBlockBreaking, Math.max(-1, level));
+    }
+
+    /** The run level this tier stands for: the explicit one, else the loot table's {@code level_N}, else -1. */
+    public int effectiveRunLevel() {
+        return net.ledok.arenas_ld.stats.RunGear.levelFor(runLevel, perPlayerLootTable);
     }
 
     public static RaidTierConfig defaultFor(RaidDifficulty tier) {

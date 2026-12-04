@@ -42,7 +42,10 @@ import java.util.Optional;
 import net.ledok.arenas_ld.platform.ExtendedMenuProvider;
 
 public class DungeonBossSpawnerBlockEntity extends BlockEntity implements AttributeProvider, EquipmentProvider, ExtendedMenuProvider<DungeonBossSpawnerData>,
-    net.ledok.arenas_ld.util.MinionScalingHost {
+    net.ledok.arenas_ld.util.MinionScalingHost,
+    net.ledok.arenas_ld.util.BrokenSave.Holder {
+    /** The State tag that failed to parse at the last load, written back unchanged until dealt with (see BrokenSave). */
+    private final transient net.ledok.arenas_ld.util.BrokenSave brokenSave = new net.ledok.arenas_ld.util.BrokenSave();
     /** Whether this spawner's mobs pass their scaling on to their minions (see MinionScalingHost). */
     private boolean scaleMinions = true;
 
@@ -86,6 +89,22 @@ public class DungeonBossSpawnerBlockEntity extends BlockEntity implements Attrib
     public void setEntityDefinition(EntityDefinition def) {
         this.entityDefinition = def;
         markDirtyAndSync();
+    }
+
+    /**
+     * Takes another boss spawner's boss setup (Dungeon Tool copy-settings mode): mob, attributes, equipment,
+     * summon data and minion scaling. The boss spawn position, entrance, linked rooms and start/final room markers
+     * stay this spawner's own.
+     */
+    public net.ledok.arenas_ld.util.ConfigCopy copyConfigFrom(DungeonBossSpawnerBlockEntity source) {
+        net.ledok.arenas_ld.util.ConfigCopy copy = new net.ledok.arenas_ld.util.ConfigCopy();
+        this.entityDefinition = copy.entity(entityDefinition, source.entityDefinition, false);
+        copy.compare("scale_minions", scaleMinions, source.scaleMinions);
+        this.scaleMinions = source.scaleMinions;
+        if (copy.any()) {
+            markDirtyAndSync();
+        }
+        return copy;
     }
 
     @Override
@@ -139,7 +158,9 @@ public class DungeonBossSpawnerBlockEntity extends BlockEntity implements Attrib
         List<String> names = new ArrayList<>(roomOffsets.size());
         for (BlockPos absolutePos : getRooms()) {
             String name = "";
-            if (getLevel() != null && getLevel().getBlockEntity(absolutePos) instanceof RoomControllerBlockEntity room) {
+            // isLoaded first: never load a room's chunk just to read its name (the screen opens from anywhere).
+            if (getLevel() != null && net.ledok.arenas_ld.dungeon.build.BuilderAccess.ready(getLevel(), absolutePos)
+                    && getLevel().getBlockEntity(absolutePos) instanceof RoomControllerBlockEntity room) {
                 name = room.getRoomName();
             }
             names.add(name);
@@ -268,25 +289,35 @@ public class DungeonBossSpawnerBlockEntity extends BlockEntity implements Attrib
     }
 
     @Override
+    public net.ledok.arenas_ld.util.BrokenSave brokenSave() {
+        return brokenSave;
+    }
+
+    @Override
     protected void saveAdditional(CompoundTag nbt, HolderLookup.Provider registries) {
         super.saveAdditional(nbt, registries);
         net.ledok.arenas_ld.util.MinionScalingHost.save(nbt, scaleMinions);
-        State.CODEC.encodeStart(registries.createSerializationContext(NbtOps.INSTANCE),
-                new State(entityDefinition, entranceOffset, entranceDimension, roomOffsets,
-                    Optional.ofNullable(startRoomOffset), Optional.ofNullable(finalRoomOffset)))
-            .resultOrPartial(err -> ArenasLdMod.LOGGER.error(
-                "Failed to save DungeonBossSpawner at {}: {}", worldPosition, err))
-            .ifPresent(tag -> nbt.put("State", tag));
+        if (!brokenSave.writeTo(nbt, "State")) { // a save that failed to load goes back unchanged
+            State.CODEC.encodeStart(registries.createSerializationContext(NbtOps.INSTANCE),
+                    new State(entityDefinition, entranceOffset, entranceDimension, roomOffsets,
+                        Optional.ofNullable(startRoomOffset), Optional.ofNullable(finalRoomOffset)))
+                .resultOrPartial(err -> ArenasLdMod.LOGGER.error(
+                    "Failed to save DungeonBossSpawner at {}: {}", worldPosition, err))
+                .ifPresent(tag -> nbt.put("State", tag));
+        }
     }
 
     @Override
     protected void loadAdditional(CompoundTag nbt, HolderLookup.Provider registries) {
         super.loadAdditional(nbt, registries);
+        brokenSave.clear();
         scaleMinions = net.ledok.arenas_ld.util.MinionScalingHost.load(nbt);
         if (nbt.contains("State")) {
             State.CODEC.parse(registries.createSerializationContext(NbtOps.INSTANCE), nbt.get("State"))
-                .resultOrPartial(err -> ArenasLdMod.LOGGER.error(
-                    "Failed to load DungeonBossSpawner at {}: {}", worldPosition, err))
+                .resultOrPartial(err -> {
+                    brokenSave.keep(this, nbt.get("State"), err);
+                    ArenasLdMod.LOGGER.error("Failed to load DungeonBossSpawner at {}: {}", worldPosition, err);
+                })
                 .ifPresent(state -> {
                     this.entityDefinition = state.entity();
                     this.entranceOffset = state.entranceOffset();
@@ -324,7 +355,8 @@ public class DungeonBossSpawnerBlockEntity extends BlockEntity implements Attrib
     public DungeonBossSpawnerData getScreenOpeningData(ServerPlayer player) {
         return new DungeonBossSpawnerData(worldPosition, entityDefinition.mobId(), entityDefinition.wave(),
             getRooms(), getRoomNames(),
-            Optional.ofNullable(getAbsoluteStartRoomPos()), Optional.ofNullable(getAbsoluteFinalRoomPos()));
+            Optional.ofNullable(getAbsoluteStartRoomPos()), Optional.ofNullable(getAbsoluteFinalRoomPos()),
+            List.copyOf(getAttributes()));
     }
 
     @Override
