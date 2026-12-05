@@ -133,6 +133,10 @@ public class ArenasLdClient {
         ClientEvents.DISCONNECTED.add(net.ledok.arenas_ld.dungeon.screen.BulkEditPanel::clear);
         ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.ToolSourceSyncPayload.TYPE, (payload, context) ->
             context.client().execute(() -> net.ledok.arenas_ld.client.SelectionOverlayRenderer.onToolSourceSync(payload)));
+        ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.DungeonFileViewPayload.TYPE, (payload, context) ->
+            context.client().execute(() -> DungeonFileViewClient.accept(payload)));
+        ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.RaidFileViewPayload.TYPE, (payload, context) ->
+            context.client().execute(() -> DungeonFileViewClient.acceptRaid(payload)));
         ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.LobbyRemovedPayload.TYPE, (payload, context) ->
             context.client().execute(() -> net.ledok.arenas_ld.screen.lobby.LobbyScreen.onRemoved(payload)));
         ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.LobbyNoticePayload.TYPE, (payload, context) ->

@@ -17,22 +17,35 @@ import java.util.Optional;
  * room's linked spawners, picked from the tool screen's list: MOB_SPAWN_POSITION clicks then act
  * on that spawner while the room selection is kept. Always in the source's dimension; cleared
  * whenever the source changes.
+ *
+ * <p>File mode (4.55.0): {@code fileRoom} is the dungeon file room world clicks edit and {@code fileAction} what a click
+ * does there (a {@code DungeonFileTool.Action} ordinal). Kept across source changes of the same file, cleared with the
+ * source.
  */
 public record DungeonToolDataComponent(
         int mode,
         Optional<BlockPos> sourcePos,
         Optional<ResourceKey<Level>> sourceDimension,
-        Optional<BlockPos> spawnerPos
+        Optional<BlockPos> spawnerPos,
+        Optional<String> fileRoom,
+        int fileAction
 ) {
     public static final DungeonToolDataComponent DEFAULT =
         new DungeonToolDataComponent(0, Optional.empty(), Optional.empty(), Optional.empty());
+
+    public DungeonToolDataComponent(int mode, Optional<BlockPos> sourcePos, Optional<ResourceKey<Level>> sourceDimension,
+                                    Optional<BlockPos> spawnerPos) {
+        this(mode, sourcePos, sourceDimension, spawnerPos, Optional.empty(), 0);
+    }
 
     public static final Codec<DungeonToolDataComponent> CODEC = RecordCodecBuilder.create(instance ->
             instance.group(
                     Codec.INT.fieldOf("mode").forGetter(DungeonToolDataComponent::mode),
                     BlockPos.CODEC.optionalFieldOf("source_pos").forGetter(DungeonToolDataComponent::sourcePos),
                     ResourceKey.codec(Registries.DIMENSION).optionalFieldOf("source_dimension").forGetter(DungeonToolDataComponent::sourceDimension),
-                    BlockPos.CODEC.optionalFieldOf("spawner_pos").forGetter(DungeonToolDataComponent::spawnerPos)
+                    BlockPos.CODEC.optionalFieldOf("spawner_pos").forGetter(DungeonToolDataComponent::spawnerPos),
+                    Codec.STRING.optionalFieldOf("file_room").forGetter(DungeonToolDataComponent::fileRoom),
+                    Codec.INT.optionalFieldOf("file_action", 0).forGetter(DungeonToolDataComponent::fileAction)
             ).apply(instance, DungeonToolDataComponent::new)
     );
 
@@ -45,11 +58,20 @@ public record DungeonToolDataComponent(
             DungeonToolDataComponent::sourceDimension,
             ByteBufCodecs.optional(BlockPos.STREAM_CODEC),
             DungeonToolDataComponent::spawnerPos,
+            ByteBufCodecs.optional(ByteBufCodecs.STRING_UTF8),
+            DungeonToolDataComponent::fileRoom,
+            ByteBufCodecs.VAR_INT,
+            DungeonToolDataComponent::fileAction,
             DungeonToolDataComponent::new
     );
 
     public DungeonToolDataComponent withMode(int mode) {
-        return new DungeonToolDataComponent(mode, sourcePos, sourceDimension, spawnerPos);
+        return new DungeonToolDataComponent(mode, sourcePos, sourceDimension, spawnerPos, fileRoom, fileAction);
+    }
+
+    /** File mode: the room clicks edit and what they do. */
+    public DungeonToolDataComponent withFileTarget(Optional<String> room, int action) {
+        return new DungeonToolDataComponent(mode, sourcePos, sourceDimension, spawnerPos, room, action);
     }
 
     /**
@@ -75,6 +97,12 @@ public record DungeonToolDataComponent(
     }
 
     public DungeonToolDataComponent withSpawner(BlockPos pos) {
-        return new DungeonToolDataComponent(mode, sourcePos, sourceDimension, Optional.of(pos));
+        return new DungeonToolDataComponent(mode, sourcePos, sourceDimension, Optional.of(pos), fileRoom, fileAction);
+    }
+
+    /** A new source keeping the file-mode room and action (another instance of the same dungeon file). */
+    public DungeonToolDataComponent withSourceKeepingFileTarget(BlockPos pos, ResourceKey<Level> dimension) {
+        return new DungeonToolDataComponent(mode, Optional.of(pos), Optional.of(dimension), Optional.empty(), fileRoom,
+            fileAction);
     }
 }

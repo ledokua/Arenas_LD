@@ -321,6 +321,29 @@ void ArenasApi.addOpenLobbiesListener(Runnable listener);
 
   It returns null when the join went through; otherwise the reason, which the player is told as well.
 
+## Click prompts (4.58.0+)
+
+Arenas can show clickable buttons (a room's START, later a raid's) through another mod's click layer. Eden_LD
+registers one that maps onto its `EdenClickPrompts`; the types mirror it field for field. Without a provider, Arenas
+falls back to a chat line.
+
+```java
+ArenasApi.setPromptProvider(new ArenasApi.PromptProvider() {
+    public boolean isSupported(ServerPlayer player) { ... }        // false for an older client
+    public boolean show(ServerPlayer player, ArenasApi.Prompt p) { ... } // updates in place; false = can't show
+    public void hide(ServerPlayer player, ResourceLocation id) { ... }
+});
+// On a press of a shown, enabled prompt (after the provider's own checks and rate limit):
+ArenasApi.promptPressed(player, id);
+```
+
+`ArenasApi.Prompt(id, title, subtitle?, style, anchor, enabled, disabledReason?)`, `Prompt.of(id, title)` (enabled,
+`PRIMARY`, `HUD_CENTER_LOW`), withers `withTitle`, `withSubtitle`, `withStyle`, `withAnchor`, `asEnabled()`,
+`asDisabled(reason)`. `ArenasApi.PromptStyle { PRIMARY, DANGER, NEUTRAL }`.
+`ArenasApi.PromptAnchor(kind, pos?, maxDistance)` with `PromptAnchor.HUD_CENTER_LOW` and `PromptAnchor.world(pos, max)`.
+Arenas' ids are `arenas_ld:<kind>/...`; ids of other namespaces passed to `promptPressed` are ignored. Arenas re-checks
+who pressed and the run state on every press, and hides or updates the prompt itself. Server thread only.
+
 ## Invite filter (4.28.0+)
 
 `ArenasApi.setInviteFilter(InviteFilter)` (null removes it; one filter, the last call wins) decides who may invite a

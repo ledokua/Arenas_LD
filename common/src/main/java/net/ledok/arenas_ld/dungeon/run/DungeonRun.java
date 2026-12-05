@@ -58,6 +58,15 @@ public final class DungeonRun {
     private final Set<BlockPos> clearedRooms = new java.util.LinkedHashSet<>();
     /** Grace countdown before the current room activates; -1 = not pending. */
     private int pendingGraceTicks = -1;
+    /**
+     * The START button (4.59.0): {@link #START_NONE}, {@link #START_WAITING} (the start room's way in stays closed and
+     * the party sees the button) or {@link #START_COUNTDOWN} (pressed: the start room's grace runs, its way in opens at
+     * the first wave). Saved, so a restart doesn't leave the party behind a closed door.
+     */
+    private int startButton = START_NONE;
+    public static final int START_NONE = 0;
+    public static final int START_WAITING = 1;
+    public static final int START_COUNTDOWN = 2;
     /** Entrance-door block → room lookup for crossing detection; rebuilt lazily, never persisted. */
     @Nullable private transient Map<BlockPos, BlockPos> entranceDetectionCache = null;
     /** While EXPLORING: each player's most recently touched entrance door's room. A room locks in
@@ -165,6 +174,8 @@ public final class DungeonRun {
     public Set<BlockPos> clearedRooms() { return Collections.unmodifiableSet(clearedRooms); }
     public boolean isRoomCleared(BlockPos roomPos) { return clearedRooms.contains(roomPos); }
     public int pendingGraceTicks() { return pendingGraceTicks; }
+    public int startButton() { return startButton; }
+    public void setStartButton(int state) { this.startButton = state; }
     @Nullable public Map<BlockPos, BlockPos> entranceDetectionCache() { return entranceDetectionCache; }
     public int dungeonTimerTicks() { return dungeonTimerTicks; }
     public int closeTimerTicks() { return closeTimerTicks; }
@@ -282,18 +293,20 @@ public final class DungeonRun {
     // ---- Serialization ----
 
     /** Branching-mode progression snapshot; EMPTY for legacy runs and pre-upgrade saves. */
-    public record RoomProgress(java.util.Optional<BlockPos> currentRoomPos, java.util.List<BlockPos> clearedRooms, int pendingGraceTicks) {
-        public static final RoomProgress EMPTY = new RoomProgress(java.util.Optional.empty(), java.util.List.of(), -1);
+    public record RoomProgress(java.util.Optional<BlockPos> currentRoomPos, java.util.List<BlockPos> clearedRooms, int pendingGraceTicks,
+                               int startButton) {
+        public static final RoomProgress EMPTY = new RoomProgress(java.util.Optional.empty(), java.util.List.of(), -1, 0);
         public static final Codec<RoomProgress> CODEC = RecordCodecBuilder.create(i -> i.group(
             BlockPos.CODEC.optionalFieldOf("currentRoomPos").forGetter(RoomProgress::currentRoomPos),
             BlockPos.CODEC.listOf().optionalFieldOf("clearedRooms", java.util.List.of()).forGetter(RoomProgress::clearedRooms),
-            Codec.INT.optionalFieldOf("pendingGraceTicks", -1).forGetter(RoomProgress::pendingGraceTicks)
+            Codec.INT.optionalFieldOf("pendingGraceTicks", -1).forGetter(RoomProgress::pendingGraceTicks),
+            Codec.INT.optionalFieldOf("startButton", 0).forGetter(RoomProgress::startButton)
         ).apply(i, RoomProgress::new));
     }
 
     private RoomProgress snapshotRoomProgress() {
         return new RoomProgress(java.util.Optional.ofNullable(currentRoomPos),
-            java.util.List.copyOf(clearedRooms), pendingGraceTicks);
+            java.util.List.copyOf(clearedRooms), pendingGraceTicks, startButton);
     }
 
     private void applyRoomProgress(RoomProgress progress) {
@@ -301,6 +314,7 @@ public final class DungeonRun {
         this.clearedRooms.clear();
         this.clearedRooms.addAll(progress.clearedRooms());
         this.pendingGraceTicks = progress.pendingGraceTicks();
+        this.startButton = progress.startButton();
     }
 
     /** The original fields, the shared per-player ones flattened in from {@link RunCore#MAP_CODEC} under their old keys

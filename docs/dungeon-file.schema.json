@@ -4,102 +4,311 @@
   "title": "Arenas_LD dungeon file",
   "description": "A dungeon defined by a file (Arenas_LD 4.52.0+). Every position is [x, y, z] relative to the dungeon's boss spawner (its anchor). See docs/DUNGEON-FILES.md.",
   "type": "object",
-  "required": ["startRoom", "finalRoom", "rooms"],
+  "required": [
+    "startRoom",
+    "finalRoom",
+    "rooms"
+  ],
   "additionalProperties": false,
   "properties": {
-    "activity": { "type": "string", "description": "The dungeon controller's activity id (namespace:path); its instances are checked in the world." },
-    "startRoom": { "type": "string", "description": "Key of the room entered first; it needs a door of its own (the way in)." },
-    "finalRoom": { "type": "string", "description": "Key of the room whose clear wins the run." },
+    "activity": {
+      "type": "string",
+      "description": "The dungeon controller's activity id (namespace:path); its instances are checked in the world."
+    },
+    "startRoom": {
+      "type": "string",
+      "description": "Key of the room entered first; it needs a door of its own (the way in)."
+    },
+    "finalRoom": {
+      "type": "string",
+      "description": "Key of the room whose clear wins the run."
+    },
     "rooms": {
       "type": "object",
       "description": "Rooms by key (a short id such as \"hall\").",
       "minProperties": 1,
-      "additionalProperties": { "$ref": "#/$defs/room" }
+      "additionalProperties": {
+        "$ref": "#/$defs/room"
+      }
+    },
+    "startButton": {
+      "type": "boolean",
+      "default": false,
+      "description": "4.59.0: the run starts with a START button (any party member; a 3 s countdown, then the start room's way in opens with its first wave) instead of the walk-in lock-in. No teleport inside the dungeon."
     }
   },
   "$defs": {
     "pos": {
-      "type": "array", "items": { "type": "integer" }, "minItems": 3, "maxItems": 3,
+      "type": "array",
+      "items": {
+        "type": "integer"
+      },
+      "minItems": 3,
+      "maxItems": 3,
       "description": "[x, y, z] relative to the dungeon anchor (or to a spawn's \"at\" for spawnOffsets)."
     },
     "room": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "name": { "type": "string", "description": "Display name.", "maxLength": 48 },
-        "box": { "type": "array", "items": { "$ref": "#/$defs/pos" }, "minItems": 2, "maxItems": 2,
-                 "description": "Two corner blocks of the room's space (inclusive, any order)." },
-        "boxGuessed": { "type": "boolean", "default": false, "description": "Set by the export; remove after checking the box." },
-        "doors": { "type": "array", "items": { "$ref": "#/$defs/pos" },
-                   "description": "Any one phase block of each doorway. Two rooms listing the same doorway are connected; a doorway only one room lists is a boundary door (the start room's way in)." },
-        "respawns": { "type": "array", "items": { "$ref": "#/$defs/pos" }, "description": "Entry and respawn points; the nearest is used." },
-        "objective": { "$ref": "#/$defs/objective" },
-        "reward": { "$ref": "#/$defs/reward" },
-        "spawns": { "type": "array", "items": { "$ref": "#/$defs/spawn" } }
+        "name": {
+          "type": "string",
+          "description": "Display name.",
+          "maxLength": 48
+        },
+        "box": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pos"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Two corner blocks of the room's space (inclusive, any order)."
+        },
+        "boxGuessed": {
+          "type": "boolean",
+          "default": false,
+          "description": "Set by the export; remove after checking the box."
+        },
+        "doors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pos"
+          },
+          "description": "Any one phase block of each doorway. Two rooms listing the same doorway are connected; a doorway only one room lists is a boundary door (the start room's way in)."
+        },
+        "respawns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pos"
+          },
+          "description": "Entry and respawn points; the nearest is used."
+        },
+        "objective": {
+          "$ref": "#/$defs/objective"
+        },
+        "reward": {
+          "$ref": "#/$defs/reward"
+        },
+        "spawns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/spawn"
+          }
+        }
       }
     },
     "objective": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "type": { "enum": ["kill_all", "survive", "kill_boss", "protect", "reach_zone"], "default": "kill_all" },
-        "surviveSeconds": { "type": "integer", "minimum": 1, "maximum": 3600, "default": 60 },
-        "surviveWaveIntervalSeconds": { "type": "integer", "minimum": 5, "maximum": 600, "default": 15 },
-        "protectMobId": { "type": "string", "default": "minecraft:villager" },
-        "protectStationary": { "type": "boolean", "default": true },
-        "protectOffset": { "$ref": "#/$defs/pos", "description": "PROTECT target position (relative to the dungeon anchor)." },
-        "protectAttributes": { "type": "array", "items": { "$ref": "#/$defs/attribute" } },
-        "entryPercent": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25,
-                          "description": "Share of the party at the doors that starts the room; REACH_ZONE: share needed in the zone." },
-        "zoneCornerA": { "$ref": "#/$defs/pos" },
-        "zoneCornerB": { "$ref": "#/$defs/pos" },
-        "maxAliveMobs": { "type": "integer", "minimum": 0, "maximum": 500, "default": 0, "description": "SURVIVE / REACH_ZONE mob cap (0 = none)." },
-        "autoStart": { "type": "boolean", "default": false,
-                       "description": "Start as soon as the room before it is cleared (its one uncleared neighbor): no lock-in, 3 s countdown." }
+        "type": {
+          "enum": [
+            "kill_all",
+            "survive",
+            "kill_boss",
+            "protect",
+            "reach_zone"
+          ],
+          "default": "kill_all"
+        },
+        "surviveSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600,
+          "default": 60
+        },
+        "surviveWaveIntervalSeconds": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 600,
+          "default": 15
+        },
+        "protectMobId": {
+          "type": "string",
+          "default": "minecraft:villager"
+        },
+        "protectStationary": {
+          "type": "boolean",
+          "default": true
+        },
+        "protectOffset": {
+          "$ref": "#/$defs/pos",
+          "description": "PROTECT target position (relative to the dungeon anchor)."
+        },
+        "protectAttributes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attribute"
+          }
+        },
+        "entryPercent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 25,
+          "description": "Share of the party at the doors that starts the room; REACH_ZONE: share needed in the zone."
+        },
+        "zoneCornerA": {
+          "$ref": "#/$defs/pos"
+        },
+        "zoneCornerB": {
+          "$ref": "#/$defs/pos"
+        },
+        "maxAliveMobs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500,
+          "default": 0,
+          "description": "SURVIVE / REACH_ZONE mob cap (0 = none)."
+        },
+        "autoStart": {
+          "type": "boolean",
+          "default": false,
+          "description": "Start as soon as the room before it is cleared (its one uncleared neighbor): no lock-in, 3 s countdown."
+        }
       }
     },
     "reward": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "lootTableId": { "type": "string", "default": "" },
-        "effects": { "type": "array", "items": {
-          "type": "object", "required": ["effectId"], "additionalProperties": false,
-          "properties": {
-            "effectId": { "type": "string" },
-            "durationSeconds": { "type": "integer", "default": 30 },
-            "amplifier": { "type": "integer", "default": 0, "description": "0 = level I." }
-          } } },
-        "currency": { "type": "integer", "minimum": 0, "default": 0 },
-        "skillXp": { "type": "integer", "minimum": 0, "default": 0 },
-        "commands": { "type": "array", "items": { "type": "string" } }
+        "lootTableId": {
+          "type": "string",
+          "default": ""
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "effectId"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "effectId": {
+                "type": "string"
+              },
+              "durationSeconds": {
+                "type": "integer",
+                "default": 30
+              },
+              "amplifier": {
+                "type": "integer",
+                "default": 0,
+                "description": "0 = level I."
+              }
+            }
+          }
+        },
+        "currency": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "skillXp": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     },
     "attribute": {
-      "type": "object", "required": ["id", "value"], "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "value"
+      ],
+      "additionalProperties": false,
       "properties": {
-        "id": { "type": "string", "description": "Attribute id, e.g. minecraft:generic.max_health." },
-        "value": { "type": "number" },
-        "maxValue": { "type": "number" }
+        "id": {
+          "type": "string",
+          "description": "Attribute id, e.g. minecraft:generic.max_health."
+        },
+        "value": {
+          "type": "number"
+        },
+        "maxValue": {
+          "type": "number"
+        }
       }
     },
     "spawn": {
       "type": "object",
-      "required": ["at", "mobId"],
+      "required": [
+        "at",
+        "mobId"
+      ],
       "additionalProperties": false,
       "properties": {
-        "at": { "$ref": "#/$defs/pos", "description": "The spawner position; mobs appear 1 block above it unless spawnOffsets are set." },
-        "mobId": { "type": "string", "description": "Entity id, e.g. minecraft:zombie." },
-        "spawnCount": { "type": "integer", "minimum": 0, "maximum": 64, "default": 0, "description": "Mobs per wave (0 = 1)." },
-        "spawnOffsets": { "type": "array", "items": { "$ref": "#/$defs/pos" }, "description": "Mob positions relative to \"at\", used in turn." },
-        "wave": { "type": "integer", "minimum": 1, "maximum": 100, "default": 1 },
-        "attributes": { "type": "array", "items": { "$ref": "#/$defs/attribute" } },
-        "equipment": { "type": "object", "description": "As the Mob Spawner's equipment: \"items\" (item stacks per slot) and \"chances\"." },
-        "nbt": { "type": "string", "default": "", "description": "Extra mob data as SNBT, e.g. {Size:3}." },
-        "splitStrength": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 },
-        "name": { "type": "string", "default": "" },
-        "scaleMinions": { "type": "boolean", "default": true },
-        "boss": { "type": "boolean", "default": false, "description": "A boss: when every boss of a wave dies, the wave's adds go too." }
+        "at": {
+          "$ref": "#/$defs/pos",
+          "description": "The spawner position; mobs appear 1 block above it unless spawnOffsets are set."
+        },
+        "mobId": {
+          "type": "string",
+          "description": "Entity id, e.g. minecraft:zombie."
+        },
+        "spawnCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64,
+          "default": 0,
+          "description": "Mobs per wave (0 = 1)."
+        },
+        "spawnOffsets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pos"
+          },
+          "description": "Mob positions relative to \"at\", used in turn."
+        },
+        "wave": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 1
+        },
+        "attributes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attribute"
+          }
+        },
+        "equipment": {
+          "type": "object",
+          "description": "As the Mob Spawner's equipment: \"items\" (item stacks per slot) and \"chances\"."
+        },
+        "nbt": {
+          "type": "string",
+          "default": "",
+          "description": "Extra mob data as SNBT, e.g. {Size:3}."
+        },
+        "splitStrength": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 100
+        },
+        "name": {
+          "type": "string",
+          "default": ""
+        },
+        "scaleMinions": {
+          "type": "boolean",
+          "default": true
+        },
+        "boss": {
+          "type": "boolean",
+          "default": false,
+          "description": "A boss: when every boss of a wave dies, the wave's adds go too."
+        }
       }
     }
   }

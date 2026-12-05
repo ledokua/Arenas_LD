@@ -135,6 +135,10 @@ public final class SpawnerPacketHandlers {
 
                     DungeonToolItem.Mode mode = DungeonToolItem.Mode.values()[newMode];
                     DungeonToolItem.tell(context.player(), Component.translatable("message.arenas_ld.linker.mode_changed", mode.getName()));
+                    if (mode == DungeonToolItem.Mode.DUNGEON_FILE) {
+                        net.ledok.arenas_ld.dungeon.file.DungeonFileTool.sendSelectedView(context.player(),
+                            stack.getOrDefault(DataComponentRegistry.DUNGEON_TOOL_DATA, DungeonToolDataComponent.DEFAULT));
+                    }
                 }
             });
         });
@@ -153,6 +157,20 @@ public final class SpawnerPacketHandlers {
 
                     DungeonToolItem.Mode mode = DungeonToolItem.Mode.values()[newMode];
                     DungeonToolItem.tell(context.player(), Component.translatable("message.arenas_ld.linker.mode_changed", mode.getName()));
+                    if (mode == DungeonToolItem.Mode.DUNGEON_FILE) {
+                        net.ledok.arenas_ld.dungeon.file.DungeonFileTool.sendSelectedView(context.player(),
+                            stack.getOrDefault(DataComponentRegistry.DUNGEON_TOOL_DATA, DungeonToolDataComponent.DEFAULT));
+                    }
+                }
+            });
+        });
+
+        ArenasNetwork.registerServerReceiver(ModPackets.SetDungeonToolFileTargetPayload.TYPE, (payload, context) -> {
+            context.execute(() -> {
+                ServerPlayer player = context.player();
+                ItemStack stack = payload.mainHand() ? player.getMainHandItem() : player.getOffhandItem();
+                if (stack.getItem() instanceof DungeonToolItem) {
+                    net.ledok.arenas_ld.dungeon.file.DungeonFileTool.setTarget(player, stack, payload.room(), payload.action());
                 }
             });
         });

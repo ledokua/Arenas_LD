@@ -52,7 +52,7 @@ public final class DungeonFileCheck {
     public static final class Report {
         private final List<Issue> issues = new ArrayList<>();
 
-        void add(Severity severity, String code, String template, Object... args) {
+        public void add(Severity severity, String code, String template, Object... args) {
             List<String> strings = new ArrayList<>(args.length);
             for (Object arg : args) {
                 strings.add(String.valueOf(arg));
@@ -60,15 +60,15 @@ public final class DungeonFileCheck {
             issues.add(new Issue(severity, code, List.copyOf(strings), String.format(java.util.Locale.ROOT, template, args)));
         }
 
-        void error(String code, String template, Object... args) {
+        public void error(String code, String template, Object... args) {
             add(Severity.ERROR, code, template, args);
         }
 
-        void warn(String code, String template, Object... args) {
+        public void warn(String code, String template, Object... args) {
             add(Severity.WARNING, code, template, args);
         }
 
-        void note(String code, String template, Object... args) {
+        public void note(String code, String template, Object... args) {
             add(Severity.NOTE, code, template, args);
         }
 
@@ -93,7 +93,7 @@ public final class DungeonFileCheck {
         return "#" + (index + 1) + " (" + (spawn.name().isBlank() ? spawn.mobId() : spawn.name()) + ")";
     }
 
-    static String pos(BlockPos pos) {
+    public static String pos(BlockPos pos) {
         return pos.getX() + " " + pos.getY() + " " + pos.getZ();
     }
 
@@ -316,7 +316,7 @@ public final class DungeonFileCheck {
     }
 
     /** Whether a mob standing at {@code pos} would be inside a block (feet or head). */
-    private static boolean solid(ServerLevel level, BlockPos pos) {
+    public static boolean solid(ServerLevel level, BlockPos pos) {
         return !level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()
             || !level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty();
     }

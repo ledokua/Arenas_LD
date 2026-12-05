@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ledokua/Arenas_LD/docs/raid-file.schema.json",
+  "title": "Arenas_LD raid file",
+  "description": "A raid's boss and positions (4.56.0, docs/PLAN-raid-files.md). Every position is relative to the instance's Raid Boss Spawner. Unknown keys are ignored.",
+  "type": "object",
+  "required": [
+    "entrance",
+    "boss"
+  ],
+  "properties": {
+    "activity": {
+      "type": "string",
+      "description": "The raid controller's activity id (namespace:path); its instances are checked in the world and linked by /arenasld raid link <id>."
+    },
+    "box": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/pos"
+      },
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "The arena: two corner blocks (inclusive). When set, the stray-boss sweep (this box plus 8 blocks) and the chunk preload use it."
+    },
+    "entrance": {
+      "$ref": "#/$defs/pos",
+      "description": "Where the party lands, in the spawner's dimension. It may be inside the arena."
+    },
+    "respawns": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/pos"
+      },
+      "description": "Respawn points; a downed player comes back at the nearest one, else at the entrance."
+    },
+    "boss": {
+      "$ref": "#/$defs/spawn"
+    }
+  },
+  "$defs": {
+    "pos": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      },
+      "minItems": 3,
+      "maxItems": 3,
+      "description": "[x, y, z] relative to the Raid Boss Spawner (or to the boss's \"at\" for spawnOffsets)."
+    },
+    "attribute": {
+      "type": "object",
+      "required": [
+        "id",
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Attribute id, e.g. minecraft:generic.max_health."
+        },
+        "value": {
+          "type": "number"
+        },
+        "maxValue": {
+          "type": "number"
+        }
+      }
+    },
+    "spawn": {
+      "type": "object",
+      "required": [
+        "at",
+        "mobId"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/pos",
+          "description": "The spawner position; mobs appear 1 block above it unless spawnOffsets are set."
+        },
+        "mobId": {
+          "type": "string",
+          "description": "Entity id, e.g. minecraft:zombie."
+        },
+        "spawnCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64,
+          "default": 0,
+          "description": "Mobs per wave (0 = 1)."
+        },
+        "spawnOffsets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pos"
+          },
+          "description": "Mob positions relative to \"at\", used in turn."
+        },
+        "wave": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 1
+        },
+        "attributes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attribute"
+          }
+        },
+        "equipment": {
+          "type": "object",
+          "description": "As the Mob Spawner's equipment: \"items\" (item stacks per slot) and \"chances\"."
+        },
+        "nbt": {
+          "type": "string",
+          "default": "",
+          "description": "Extra mob data as SNBT, e.g. {Size:3}."
+        },
+        "splitStrength": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 100
+        },
+        "name": {
+          "type": "string",
+          "default": ""
+        },
+        "scaleMinions": {
+          "type": "boolean",
+          "default": true
+        },
+        "boss": {
+          "type": "boolean",
+          "default": false,
+          "description": "A boss: when every boss of a wave dies, the wave's adds go too."
+        }
+      },
+      "description": "The boss, with the dungeon file's spawn fields. It appears at \"at\" + 1 up, or at \"at\" + spawnOffsets[0]. spawnCount, wave, name and boss are not used."
+    }
+  }
+}

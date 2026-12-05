@@ -210,6 +210,11 @@ public class PhaseBlockEntity extends BlockEntity {
         tag.putLongArray("WatchedSpawnerOffsets", watchedSpawnerOffsets.stream().mapToLong(BlockPos::asLong).toArray());
     }
 
+    /** A legacy raid door's main block (old Linker): it closes while a watched raid runs. */
+    public boolean isMain() {
+        return isMain;
+    }
+
     public void setIsMain(boolean isMain) {
         this.isMain = isMain;
         trackIfMain();

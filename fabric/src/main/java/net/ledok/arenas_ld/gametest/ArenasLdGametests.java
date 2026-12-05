@@ -221,9 +221,39 @@ public final class ArenasLdGametests implements FabricGameTest {
         net.ledok.arenas_ld.gametest.AutoStartGameTests.autoStart(helper);
     }
 
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void dungeonFileTool(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.DungeonFileToolGameTests.fileTool(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void dungeonExport(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.DungeonExportGameTests.export(helper);
+    }
+
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 600)
     public void fileDungeonRun(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.FileDungeonRunGameTests.fileDungeonRun(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 400)
+    public void startButtonRun(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.FileDungeonRunGameTests.startButtonRun(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void fileRaid(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RaidFileGameTests.fileRaid(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
+    public void legacyDoorScan(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RaidFileGameTests.legacyDoorScan(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void raidFileTool(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RaidFileGameTests.raidFileTool(helper);
     }
 
     @GameTest(template = EMPTY_STRUCTURE)

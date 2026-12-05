@@ -440,6 +440,11 @@ public final class ActivityCheck {
             BlockEntity be = level.getBlockEntity(pos);
             switch (be) {
                 case DungeonBossSpawnerBlockEntity dbs -> dungeon(dbs);
+                case RaidBossSpawnerBlockEntity raid when raid.getRaidFileId() != null ->
+                    // 4.56.0: the file's own check covers its boss and positions.
+                    line(Component.translatableWithFallback("message.arenas_ld.check.outline_raid_file",
+                        "Runs the raid file %s (/arenasld raid check %s)", raid.getRaidFileId().toString(),
+                        raid.getRaidFileId().toString()));
                 case RaidBossSpawnerBlockEntity raid -> {
                     Component where = Component.translatable("message.arenas_ld.check.where_boss");
                     entity(where, raid.getEntityDefinition(), RAID_BOSS_DEFAULT, pos);

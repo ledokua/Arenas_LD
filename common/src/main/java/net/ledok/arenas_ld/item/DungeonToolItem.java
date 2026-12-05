@@ -69,7 +69,12 @@ public class DungeonToolItem extends Item {
          * Paste one block's setup onto others of the same type (4.47.0): click a source, then each target. Kept last
          * so the saved mode indexes of the modes above stay the same.
          */
-        COPY_SETTINGS("item.arenas_ld.dungeon_tool.mode.copy_settings");
+        COPY_SETTINGS("item.arenas_ld.dungeon_tool.mode.copy_settings"),
+        /**
+         * Edit a dungeon file in the world (4.55.0): select a boss spawner that runs one, pick a room and an action in
+         * the tool screen, click blocks. Appended last so saved mode indexes stay the same.
+         */
+        DUNGEON_FILE("item.arenas_ld.dungeon_tool.mode.dungeon_file");
 
         private final String translationKey;
 
@@ -104,6 +109,8 @@ public class DungeonToolItem extends Item {
                     || blockEntity instanceof DungeonBossSpawnerBlockEntity
                     || blockEntity instanceof RaidBossSpawnerBlockEntity
                     || blockEntity instanceof ArenaSpawnerBlockEntity;
+                case DUNGEON_FILE -> blockEntity instanceof DungeonBossSpawnerBlockEntity
+                    || blockEntity instanceof RaidBossSpawnerBlockEntity; // 4.57.0 raid files
             };
         }
 
@@ -117,6 +124,7 @@ public class DungeonToolItem extends Item {
                 case PROTECT_POSITION -> "message.arenas_ld.configurator.select_source.protect";
                 case GOAL_ZONE -> "message.arenas_ld.configurator.select_source.goal_zone";
                 case COPY_SETTINGS -> "message.arenas_ld.dungeon_tool.copy.select_source";
+                case DUNGEON_FILE -> "message.arenas_ld.dungeon_file.tool.select_source";
             };
         }
     }
@@ -149,6 +157,13 @@ public class DungeonToolItem extends Item {
             case MOB_SPAWN_POSITION, ENTRANCE_POSITION, RESPAWN_POSITION, PROTECT_POSITION, GOAL_ZONE ->
                 handlePosition(world, pos, player, stack, clicked, data);
             case COPY_SETTINGS -> handleCopy(world, pos, player, stack, clicked, data);
+            case DUNGEON_FILE -> {
+                if (player instanceof net.minecraft.server.level.ServerPlayer serverPlayer
+                        && world instanceof ServerLevel serverWorld) {
+                    net.ledok.arenas_ld.dungeon.file.DungeonFileTool.click(serverPlayer, serverWorld, pos, stack, data);
+                }
+                yield InteractionResult.SUCCESS;
+            }
         };
         syncFarSource(player, stack);
         if (player instanceof net.minecraft.server.level.ServerPlayer serverPlayer) {
@@ -500,6 +515,17 @@ public class DungeonToolItem extends Item {
         // mode-specific hint instead of silently no-opping.
         if (!currentMode.isValidSource(sourceBlockEntity)) {
             tell(player, Component.translatable(currentMode.selectSourceMessageKey()), roomContext);
+            return InteractionResult.FAIL;
+        }
+
+        // A raid spawner linked to a raid file (4.56.0): its own positions aren't used, the file's are.
+        if (sourceBlockEntity instanceof RaidBossSpawnerBlockEntity linked && linked.getRaidFileId() != null
+                && (currentMode == Mode.ENTRANCE_POSITION || currentMode == Mode.MOB_SPAWN_POSITION
+                || currentMode == Mode.RESPAWN_POSITION)) {
+            tell(player, Component.translatableWithFallback("message.arenas_ld.raid_file.edit_the_file",
+                "This instance runs the raid file %s: edit it with the Dungeon file mode (or /arenasld raid edit %s), or unlink it first.",
+                linked.getRaidFileId().toString(), linked.getRaidFileId().toString()).withStyle(net.minecraft.ChatFormatting.RED),
+                roomContext);
             return InteractionResult.FAIL;
         }
 

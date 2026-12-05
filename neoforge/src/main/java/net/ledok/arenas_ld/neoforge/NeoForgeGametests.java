@@ -227,9 +227,39 @@ public final class NeoForgeGametests {
         net.ledok.arenas_ld.gametest.AutoStartGameTests.autoStart(helper);
     }
 
+    @GameTest(template = "empty")
+    public static void dungeonFileTool(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.DungeonFileToolGameTests.fileTool(helper);
+    }
+
+    @GameTest(template = "empty")
+    public static void dungeonExport(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.DungeonExportGameTests.export(helper);
+    }
+
     @GameTest(template = "empty", timeoutTicks = 600)
     public static void fileDungeonRun(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.FileDungeonRunGameTests.fileDungeonRun(helper);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 400)
+    public static void startButtonRun(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.FileDungeonRunGameTests.startButtonRun(helper);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 200)
+    public static void fileRaid(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RaidFileGameTests.fileRaid(helper);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 100)
+    public static void legacyDoorScan(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RaidFileGameTests.legacyDoorScan(helper);
+    }
+
+    @GameTest(template = "empty")
+    public static void raidFileTool(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RaidFileGameTests.raidFileTool(helper);
     }
 
     @GameTest(template = "empty")

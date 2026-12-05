@@ -85,6 +85,7 @@ final class ModPacketTypeRegistry {
         ArenasNetwork.playC2S(CycleDungeonToolModePayload.TYPE, CycleDungeonToolModePayload.CODEC);
         ArenasNetwork.playC2S(SetDungeonToolModePayload.TYPE, SetDungeonToolModePayload.CODEC);
         ArenasNetwork.playC2S(net.ledok.arenas_ld.networking.ModPackets.SetDungeonToolSpawnerPayload.TYPE, net.ledok.arenas_ld.networking.ModPackets.SetDungeonToolSpawnerPayload.CODEC);
+        ArenasNetwork.playC2S(net.ledok.arenas_ld.networking.ModPackets.SetDungeonToolFileTargetPayload.TYPE, net.ledok.arenas_ld.networking.ModPackets.SetDungeonToolFileTargetPayload.CODEC);
         ArenasNetwork.playC2S(net.ledok.arenas_ld.networking.ModPackets.OpenBlockMenuPayload.TYPE, net.ledok.arenas_ld.networking.ModPackets.OpenBlockMenuPayload.STREAM_CODEC);
         ArenasNetwork.playC2S(net.ledok.arenas_ld.dungeon.packet.MobSpawnerSetNamePayload.TYPE, net.ledok.arenas_ld.dungeon.packet.MobSpawnerSetNamePayload.STREAM_CODEC);
         ArenasNetwork.playC2S(RoomRemoveSpawnerPayload.TYPE, RoomRemoveSpawnerPayload.STREAM_CODEC);
@@ -202,6 +203,8 @@ final class ModPacketTypeRegistry {
         ArenasNetwork.playS2C(net.ledok.arenas_ld.packet.LobbyRemovedPayload.TYPE, net.ledok.arenas_ld.packet.LobbyRemovedPayload.STREAM_CODEC);
         ArenasNetwork.playS2C(net.ledok.arenas_ld.packet.LobbyNoticePayload.TYPE, net.ledok.arenas_ld.packet.LobbyNoticePayload.STREAM_CODEC);
         ArenasNetwork.playS2C(net.ledok.arenas_ld.packet.ToolSourceSyncPayload.TYPE, net.ledok.arenas_ld.packet.ToolSourceSyncPayload.STREAM_CODEC);
+        ArenasNetwork.playS2C(net.ledok.arenas_ld.packet.DungeonFileViewPayload.TYPE, net.ledok.arenas_ld.packet.DungeonFileViewPayload.STREAM_CODEC);
+        ArenasNetwork.playS2C(net.ledok.arenas_ld.packet.RaidFileViewPayload.TYPE, net.ledok.arenas_ld.packet.RaidFileViewPayload.STREAM_CODEC);
         ArenasNetwork.playS2C(net.ledok.arenas_ld.packet.InstanceOverviewPayloads.Data.TYPE, net.ledok.arenas_ld.packet.InstanceOverviewPayloads.Data.STREAM_CODEC);
         ArenasNetwork.playS2C(net.ledok.arenas_ld.dungeon.packet.SetupPayloads.Plan.TYPE, net.ledok.arenas_ld.dungeon.packet.SetupPayloads.Plan.STREAM_CODEC);
         ArenasNetwork.playS2C(net.ledok.arenas_ld.dungeon.packet.SetupPayloads.State.TYPE, net.ledok.arenas_ld.dungeon.packet.SetupPayloads.State.STREAM_CODEC);

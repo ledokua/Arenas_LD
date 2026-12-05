@@ -838,7 +838,11 @@ public final class SelectionOverlayRenderer {
         List<Fill> fills = overlay.fills();
         if (be != null) {
             Sink sink = new Sink(mc, DungeonToolItem.selectedMode(data), boxes, fills);
-            collectAttachments(sink, sourcePos, be, pickedPos);
+            if (DungeonToolItem.selectedMode(data) == DungeonToolItem.Mode.DUNGEON_FILE) {
+                collectFile(sink, sourcePos, data.fileRoom().orElse(null));
+            } else {
+                collectAttachments(sink, sourcePos, be, pickedPos);
+            }
             // The selection keeps its mode-agnostic attachments, so a mode that owns none of them (any
             // controller outside LINK mode, for one) would leave the whole overlay dimmed, which reads as
             // a lost selection. Drop the dimming instead. Must run before the gold boxes are appended.
@@ -1049,6 +1053,8 @@ public final class SelectionOverlayRenderer {
             case RESPAWN_POSITION -> kind == Kind.RESPAWN;
             case PROTECT_POSITION -> kind == Kind.PROTECT;
             case GOAL_ZONE -> kind == Kind.ZONE;
+            // File mode dims by room instead (collectFile): every kind is the mode's own.
+            case DUNGEON_FILE -> true;
             // Copying settings touches no link or position: everything the source owns stays dimmed.
             case COPY_SETTINGS -> false;
         };
@@ -1137,6 +1143,71 @@ public final class SelectionOverlayRenderer {
             addEntrance(out, spawner.getEntranceOffset(), spawner.getEntranceDimension(),
                 spawner.getAbsoluteEntrancePos());
         }
+    }
+
+    /**
+     * File mode (4.55.0): the selected boss spawner's dungeon file as the server last sent it. Every room's box (lime,
+     * the start room azure, the final room rose), doorways, respawn points, spawn blocks and the mobs' spots (yellow;
+     * bosses red); the picked room at full strength, the others dimmed.
+     */
+    private static void collectFile(Sink out, BlockPos anchor, @Nullable String picked) {
+        collectRaidFile(out, anchor);
+        net.ledok.arenas_ld.packet.DungeonFileViewPayload view = DungeonFileViewClient.view();
+        if (view == null || !view.anchor().equals(anchor) || !out.mc().level.dimension().equals(view.dimension())) {
+            return;
+        }
+        for (net.ledok.arenas_ld.packet.DungeonFileViewPayload.Room room : view.rooms()) {
+            int boxesFrom = out.boxes().size();
+            int fillsFrom = out.fills().size();
+            if (room.boxA().isPresent() && room.boxB().isPresent()) {
+                BlockPos a = anchor.offset(room.boxA().get());
+                BlockPos b = anchor.offset(room.boxB().get());
+                Kind kind = room.key().equals(view.finalRoom()) ? Kind.FINAL_ROOM
+                    : room.key().equals(view.startRoom()) ? Kind.START_ROOM : Kind.ZONE;
+                out.addOutline(kind, new BlockPos(Math.min(a.getX(), b.getX()), Math.min(a.getY(), b.getY()),
+                    Math.min(a.getZ(), b.getZ())), new BlockPos(Math.max(a.getX(), b.getX()),
+                    Math.max(a.getY(), b.getY()), Math.max(a.getZ(), b.getZ())), 0.04f);
+            }
+            for (Bounds door : doorGroups(out.mc(), anchor, room.doors())) {
+                out.addDoor(door);
+            }
+            out.addOffsets(Kind.RESPAWN, anchor, room.respawns());
+            out.addOffsets(Kind.LINK, anchor, room.spawns());
+            out.addOffsets(Kind.MOB_SPAWN, anchor, room.mobs());
+            out.addOffsets(Kind.OTHER_MOB_SPAWN, anchor, room.bosses());
+            if (!room.key().equals(picked)) {
+                for (int i = boxesFrom; i < out.boxes().size(); i++) {
+                    Box box = out.boxes().get(i);
+                    out.boxes().set(i, new Box(box.min(), box.max(), box.color(), DIM_ALPHA, box.inflate()));
+                }
+                for (int i = fillsFrom; i < out.fills().size(); i++) {
+                    Fill fill = out.fills().get(i);
+                    out.fills().set(i, new Fill(fill.pos(), fill.faceMask(), fill.color(), DIM_ALPHA, fill.tint(),
+                        fill.priority(), fill.group()));
+                }
+            }
+        }
+    }
+
+    /**
+     * File mode on a raid spawner (4.57.0): the raid file as the server last sent it. The arena box (lime), the
+     * entrance, the respawn points and the boss's spot (red).
+     */
+    private static void collectRaidFile(Sink out, BlockPos anchor) {
+        net.ledok.arenas_ld.packet.RaidFileViewPayload view = DungeonFileViewClient.raidView();
+        if (view == null || !view.anchor().equals(anchor) || !out.mc().level.dimension().equals(view.dimension())) {
+            return;
+        }
+        if (view.boxA().isPresent() && view.boxB().isPresent()) {
+            BlockPos a = anchor.offset(view.boxA().get());
+            BlockPos b = anchor.offset(view.boxB().get());
+            out.addOutline(Kind.ZONE, new BlockPos(Math.min(a.getX(), b.getX()), Math.min(a.getY(), b.getY()),
+                Math.min(a.getZ(), b.getZ())), new BlockPos(Math.max(a.getX(), b.getX()),
+                Math.max(a.getY(), b.getY()), Math.max(a.getZ(), b.getZ())), 0.04f);
+        }
+        out.add(Kind.ENTRANCE, anchor.offset(view.entrance()));
+        out.addOffsets(Kind.RESPAWN, anchor, view.respawns());
+        out.addOffsets(Kind.OTHER_MOB_SPAWN, anchor, java.util.List.of(view.boss()));
     }
 
     /**

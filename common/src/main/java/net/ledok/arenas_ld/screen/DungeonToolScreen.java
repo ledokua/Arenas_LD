@@ -43,7 +43,7 @@ public class DungeonToolScreen extends CanvasScreen {
 
     private static final float W = 210;
     /** Fixed: the mode sections (the last one, Copy settings, adds a header and a button: 5 + 10 + 5 + 18). */
-    private static final float H = 267;
+    private static final float H = 305;
     private static final int SPAWNER_ROW_H = 18;
     private static final int SPAWNER_ROW_GAP = 3;
     private static final int SPAWNER_MAX_VISIBLE = 6;
@@ -105,8 +105,119 @@ public class DungeonToolScreen extends CanvasScreen {
         root.item(ArenasUi.sectionHeader(Component.translatable("screen.arenas_ld.dungeon_tool.section.copy")));
         root.item(modeButton(DungeonToolItem.Mode.COPY_SETTINGS, current));
 
+        root.item(ArenasUi.sectionHeader(Component.translatable("screen.arenas_ld.dungeon_tool.section.file")));
+        root.item(modeButton(DungeonToolItem.Mode.DUNGEON_FILE, current));
+
         buildSpawnerSection(root);
+        buildFileSection(root);
     }
+
+    // ---- Dungeon file (4.55.0) ----
+
+    /** The file view of the tool's selected boss spawner, in file mode; null otherwise. */
+    @Nullable
+    private static net.ledok.arenas_ld.packet.DungeonFileViewPayload fileView(InteractionHand hand) {
+        DungeonToolDataComponent data = currentData(hand);
+        var view = net.ledok.arenas_ld.client.DungeonFileViewClient.view();
+        if (DungeonToolItem.selectedMode(data) != DungeonToolItem.Mode.DUNGEON_FILE || view == null
+                || data.sourcePos().isEmpty() || !view.anchor().equals(data.sourcePos().get())) {
+            return null;
+        }
+        return view;
+    }
+
+    /** The raid file view of the tool's selected raid spawner, in file mode (4.57.0); null otherwise. */
+    @Nullable
+    private static net.ledok.arenas_ld.packet.RaidFileViewPayload raidView(InteractionHand hand) {
+        DungeonToolDataComponent data = currentData(hand);
+        var view = net.ledok.arenas_ld.client.DungeonFileViewClient.raidView();
+        if (DungeonToolItem.selectedMode(data) != DungeonToolItem.Mode.DUNGEON_FILE || view == null
+                || data.sourcePos().isEmpty() || !view.anchor().equals(data.sourcePos().get())) {
+            return null;
+        }
+        return view;
+    }
+
+    /** One row of action buttons; a click sends the action and closes the screen. */
+    private Flex actionRow(java.util.List<net.ledok.arenas_ld.dungeon.file.DungeonFileTool.Action> offered,
+                           net.ledok.arenas_ld.dungeon.file.DungeonFileTool.Action current) {
+        Flex actions = Flex.row().gap(3);
+        actions.sizing(Sizing.fill(), Sizing.fixed(SPAWNER_ROW_H));
+        for (var action : offered) {
+            Component label = action == current ? Component.literal("▶").append(action.label()) : action.label();
+            Button button = new Button(35, SPAWNER_ROW_H, label, () -> {
+                ArenasNetwork.sendToServer(new ModPackets.SetDungeonToolFileTargetPayload(
+                    "", action.ordinal(), hand == InteractionHand.MAIN_HAND));
+                onClose();
+            }).tooltipWhenCut(true);
+            button.sizing(Sizing.expand(), Sizing.fixed(SPAWNER_ROW_H));
+            actions.item(button);
+        }
+        return actions;
+    }
+
+    private void buildFileSection(Flex root) {
+        var raid = raidView(hand);
+        if (raid != null) {
+            var currentAction = net.ledok.arenas_ld.dungeon.file.DungeonFileTool.Action.of(currentData(hand).fileAction());
+            root.item(ArenasUi.sectionHeader(Component.translatable("screen.arenas_ld.dungeon_tool.raid_file.header",
+                raid.fileId())));
+            root.item(actionRow(net.ledok.arenas_ld.dungeon.file.DungeonFileTool.Action.RAID, currentAction));
+            var info = net.ledok.vectorlib.client.canvas.widget.Label.of(W - 20, Component.translatable(
+                "screen.arenas_ld.dungeon_tool.raid_file.info", raid.bossMob(), raid.respawns().size(),
+                Component.translatable(raid.boxA().isPresent() ? "screen.arenas_ld.dungeon_tool.raid_file.box_set"
+                    : "screen.arenas_ld.dungeon_tool.raid_file.box_none"))).tooltipWhenCut(true);
+            root.item(info);
+            return;
+        }
+        var view = fileView(hand);
+        if (view == null) {
+            return;
+        }
+        DungeonToolDataComponent data = currentData(hand);
+        String picked = data.fileRoom().orElse("");
+        var current = net.ledok.arenas_ld.dungeon.file.DungeonFileTool.Action.of(data.fileAction());
+        root.item(ArenasUi.sectionHeader(Component.translatable("screen.arenas_ld.dungeon_tool.file.header", view.fileId())));
+        root.item(actionRow(net.ledok.arenas_ld.dungeon.file.DungeonFileTool.Action.DUNGEON, current));
+
+        Flex list = Flex.column().gap(SPAWNER_ROW_GAP);
+        list.sizing(Sizing.fill(), Sizing.content());
+        for (var room : view.rooms()) {
+            Component text = Component.literal(room.key().equals(picked) ? "▶ " : "").append(room.label());
+            if (room.key().equals(view.startRoom())) {
+                text = text.copy().append(Component.translatable("screen.arenas_ld.dungeon_tool.file.start"));
+            }
+            if (room.key().equals(view.finalRoom())) {
+                text = text.copy().append(Component.translatable("screen.arenas_ld.dungeon_tool.file.final"));
+            }
+            if (room.autoStart()) {
+                text = text.copy().append(Component.translatable("screen.arenas_ld.dungeon_tool.file.auto_start"));
+            }
+            Button pick = new Button(W - 20, SPAWNER_ROW_H, text, () -> {
+                ArenasNetwork.sendToServer(new ModPackets.SetDungeonToolFileTargetPayload(
+                    room.key(), current.ordinal(), hand == InteractionHand.MAIN_HAND));
+                onClose();
+            }).tooltipWhenCut(true);
+            pick.sizing(Sizing.fill(), Sizing.fixed(SPAWNER_ROW_H));
+            list.item(pick);
+        }
+        if (view.rooms().size() > SPAWNER_MAX_VISIBLE) {
+            ScrollPanel scroll = new ScrollPanel(100, SPAWNER_ROW_H, list);
+            scroll.sizing(Sizing.fill(), Sizing.fixed(visibleListHeight(view.rooms().size())));
+            scroll.barWidth(4);
+            scroll.wheelStep(SPAWNER_ROW_H + SPAWNER_ROW_GAP);
+            root.item(scroll);
+        } else if (!view.rooms().isEmpty()) {
+            root.item(list);
+        }
+        root.item(new Button(W - 20, SPAWNER_ROW_H, Component.translatable("screen.arenas_ld.dungeon_tool.file.new_room"),
+            () -> {
+                ArenasNetwork.sendToServer(new ModPackets.SetDungeonToolFileTargetPayload(
+                    "+", current.ordinal(), hand == InteractionHand.MAIN_HAND));
+                onClose();
+            }));
+    }
+
 
     private Button modeButton(DungeonToolItem.Mode mode, DungeonToolItem.Mode current) {
         Component label = mode == current
@@ -259,12 +370,21 @@ public class DungeonToolScreen extends CanvasScreen {
 
     /** The canvas is fixed at construction, so the spawner section's height is decided up front. */
     private static float computeHeight(InteractionHand hand) {
+        float height = H;
         List<BlockPos> spawners = roomSpawners(hand);
-        if (spawners == null) {
-            return H;
+        if (spawners != null) {
+            // gap + section header (one text line) + gap + the room row + gap + the list itself.
+            height += 5 + 10 + 5 + SPAWNER_ROW_H + 5 + visibleListHeight(spawners.size());
         }
-        // gap + section header (one text line) + gap + the room row + gap + the list itself.
-        return H + 5 + 10 + 5 + SPAWNER_ROW_H + 5 + visibleListHeight(spawners.size());
+        var view = fileView(hand);
+        if (view != null) {
+            // gap + header + gap + actions + (gap + room list) + gap + new-room button.
+            height += 5 + 10 + 5 + SPAWNER_ROW_H + 5 + SPAWNER_ROW_H;
+            if (!view.rooms().isEmpty()) {
+                height += 5 + visibleListHeight(view.rooms().size());
+            }
+        }
+        return height;
     }
 
     private static DungeonToolDataComponent currentData(InteractionHand hand) {

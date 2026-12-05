@@ -2,6 +2,9 @@ package net.ledok.arenas_ld.dungeon.file;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.mojang.brigadier.arguments.BoolArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
@@ -31,7 +34,8 @@ import static net.minecraft.commands.Commands.literal;
 
 /**
  * {@code /arenasld dungeon list}, {@code check <id>} (4.52.0), {@code link <id> [pos]} and
- * {@code unlink <pos> | all <activity>} (4.53.0). The check prints one line per
+ * {@code unlink <pos> | all <activity>} (4.53.0), {@code export <activity> [instance [id [replace]]]} (4.54.0),
+ * {@code new <id> [pos]} and {@code edit <id> …} (4.55.0). The check prints one line per
  * finding and ends with one JSON line ({@code {"id", "where", "ok", "errors", "warnings", "issues": [...]}}) for agents.
  */
 public final class DungeonFileCommands {
@@ -54,12 +58,236 @@ public final class DungeonFileCommands {
                     .then(argument("pos", BlockPosArgument.blockPos())
                         .executes(ctx -> linkOne(ctx.getSource(), ResourceLocationArgument.getId(ctx, "id"),
                             BlockPosArgument.getLoadedBlockPos(ctx, "pos"))))))
+            .then(literal("export")
+                .then(argument("activity", ResourceLocationArgument.id())
+                    .executes(ctx -> export(ctx.getSource(), ResourceLocationArgument.getId(ctx, "activity"), 1, null, false))
+                    .then(argument("instance", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1))
+                        .executes(ctx -> export(ctx.getSource(), ResourceLocationArgument.getId(ctx, "activity"),
+                            com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "instance"), null, false))
+                        .then(argument("id", ResourceLocationArgument.id())
+                            .executes(ctx -> export(ctx.getSource(), ResourceLocationArgument.getId(ctx, "activity"),
+                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "instance"),
+                                ResourceLocationArgument.getId(ctx, "id"), false))
+                            .then(literal("replace")
+                                .executes(ctx -> export(ctx.getSource(), ResourceLocationArgument.getId(ctx, "activity"),
+                                    com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "instance"),
+                                    ResourceLocationArgument.getId(ctx, "id"), true)))))))
+            .then(newNode())
+            .then(editNode())
             .then(literal("unlink")
                 .then(literal("all")
                     .then(argument("activity", ResourceLocationArgument.id())
                         .executes(ctx -> unlinkAll(ctx.getSource(), ResourceLocationArgument.getId(ctx, "activity")))))
                 .then(argument("pos", BlockPosArgument.blockPos())
                     .executes(ctx -> linkOne(ctx.getSource(), null, BlockPosArgument.getLoadedBlockPos(ctx, "pos")))));
+    }
+
+    /**
+     * Writes a block dungeon's instance as a config copy (4.54.0) and checks it: the file id defaults to the activity
+     * id. Refuses to overwrite an existing copy unless {@code replace}.
+     */
+    private static int export(CommandSourceStack source, ResourceLocation activity, int instance,
+                              @org.jetbrains.annotations.Nullable ResourceLocation id, boolean replace) {
+        DungeonControllerBlockEntity controller = controllerOf(source, activity);
+        if (controller == null) {
+            return 0;
+        }
+        List<BlockPos> instances = controller.getInstances();
+        if (instance > instances.size()) {
+            source.sendFailure(Component.translatableWithFallback("message.arenas_ld.dungeon_file.export.no_instance",
+                "%s has %s instances; there is no instance %s.", activity.toString(), instances.size(), instance));
+            return 0;
+        }
+        BlockPos anchor = instances.get(instance - 1);
+        ServerLevel level = source.getServer().getLevel(controller.getInstanceDimension(anchor));
+        if (level == null || !(level.getBlockEntity(anchor)
+                instanceof net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity dbs)) {
+            source.sendFailure(Component.translatableWithFallback("message.arenas_ld.dungeon_file.link.not_spawner",
+                "There is no Dungeon Boss Spawner at %s.", anchor.toShortString()));
+            return 0;
+        }
+        ResourceLocation fileId = id != null ? id : activity;
+        java.nio.file.Path target = DungeonFiles.configDir().resolve(fileId.getNamespace()).resolve(fileId.getPath() + ".json");
+        if (!replace && java.nio.file.Files.exists(target)) {
+            source.sendFailure(Component.translatableWithFallback("message.arenas_ld.dungeon_file.export.exists",
+                "config/arenas_ld/dungeons/%s/%s.json already exists. Add the id and \"replace\" to overwrite it: "
+                    + "/arenasld dungeon export %s %s %s replace", fileId.getNamespace(), fileId.getPath(),
+                activity.toString(), instance, fileId.toString()));
+            return 0;
+        }
+        DungeonFileExport.Result result = DungeonFileExport.export(level, dbs, activity);
+        try {
+            DungeonFiles.writeConfigCopy(fileId, result.file(),
+                DungeonFileExport.toJson(result.file(), source.getServer().registryAccess()));
+        } catch (Exception e) {
+            source.sendFailure(Component.translatableWithFallback("message.arenas_ld.dungeon_file.export.failed",
+                "Could not write the file: %s", String.valueOf(e.getMessage())));
+            return 0;
+        }
+        int rooms = result.file().rooms().size();
+        source.sendSuccess(() -> Component.translatableWithFallback("message.arenas_ld.dungeon_file.export.done",
+            "Exported %s rooms of %s (instance %s at %s) to config/arenas_ld/dungeons/%s/%s.json. Nothing runs it "
+                + "until you link it: /arenasld dungeon link %s", rooms, activity.toString(), instance,
+            anchor.toShortString(), fileId.getNamespace(), fileId.getPath(), fileId.toString())
+            .withStyle(ChatFormatting.GREEN), true);
+        for (String note : result.notes()) {
+            source.sendSuccess(() -> Component.literal("· " + note).withStyle(ChatFormatting.GRAY), false);
+        }
+        ActivityFiles.Entry<DungeonFile> entry = DungeonFiles.get(fileId);
+        if (entry != null) {
+            print(source, entry, check(source.getServer(), entry));
+        }
+        return rooms;
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> newNode() {
+        return literal("new")
+            .then(argument("id", ResourceLocationArgument.id())
+                .executes(ctx -> newFile(ctx.getSource(), ResourceLocationArgument.getId(ctx, "id"), null))
+                .then(argument("pos", BlockPosArgument.blockPos())
+                    .executes(ctx -> newFile(ctx.getSource(), ResourceLocationArgument.getId(ctx, "id"),
+                        BlockPosArgument.getLoadedBlockPos(ctx, "pos")))));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> editNode() {
+        var room = literal("room");
+        room.then(literal("add").then(argument("key", StringArgumentType.word())
+            .executes(ctx -> edit(ctx, file -> DungeonFileEdit.addRoom(file, word(ctx, "key"), "").getKey()))
+            .then(argument("name", StringArgumentType.greedyString())
+                .executes(ctx -> edit(ctx, file -> DungeonFileEdit.addRoom(file, word(ctx, "key"),
+                    StringArgumentType.getString(ctx, "name")).getKey())))));
+        room.then(literal("remove").then(roomArg()
+            .executes(ctx -> edit(ctx, file -> DungeonFileEdit.removeRoom(file, word(ctx, "room"))))));
+        room.then(literal("name").then(roomArg().then(argument("name", StringArgumentType.greedyString())
+            .executes(ctx -> edit(ctx, file -> DungeonFileEdit.rename(file, word(ctx, "room"),
+                StringArgumentType.getString(ctx, "name")))))));
+
+        var number = argument("number", IntegerArgumentType.integer(1));
+        number.then(literal("remove")
+            .executes(ctx -> edit(ctx, file -> DungeonFileEdit.removeSpawn(file, word(ctx, "room"), number(ctx)))));
+        number.then(literal("mob").then(argument("mob", ResourceLocationArgument.id())
+            .suggests((c, b) -> SharedSuggestionProvider.suggestResource(BuiltInRegistries.ENTITY_TYPE.keySet(), b))
+            .executes(ctx -> spawn(ctx, s -> DungeonFileEdit.withMob(s,
+                ResourceLocationArgument.getId(ctx, "mob").toString())))));
+        number.then(literal("count").then(argument("count", IntegerArgumentType.integer(0, 64))
+            .executes(ctx -> spawn(ctx, s -> DungeonFileEdit.withCount(s, IntegerArgumentType.getInteger(ctx, "count"))))));
+        number.then(literal("wave").then(argument("wave", IntegerArgumentType.integer(1, 100))
+            .executes(ctx -> spawn(ctx, s -> DungeonFileEdit.withWave(s, IntegerArgumentType.getInteger(ctx, "wave"))))));
+        number.then(literal("boss").then(argument("on", BoolArgumentType.bool())
+            .executes(ctx -> spawn(ctx, s -> DungeonFileEdit.withBoss(s, BoolArgumentType.getBool(ctx, "on"))))));
+
+        var id = argument("id", ResourceLocationArgument.id()).suggests(IDS);
+        id.then(room);
+        id.then(literal("start").then(roomArg()
+            .executes(ctx -> edit(ctx, file -> DungeonFileEdit.setStart(file, word(ctx, "room"))))));
+        id.then(literal("final").then(roomArg()
+            .executes(ctx -> edit(ctx, file -> DungeonFileEdit.setFinal(file, word(ctx, "room"))))));
+        id.then(literal("startbutton").then(argument("on", BoolArgumentType.bool())
+            .executes(ctx -> edit(ctx, file -> DungeonFileEdit.setStartButton(file, BoolArgumentType.getBool(ctx, "on"))))));
+        id.then(literal("autostart").then(roomArg().then(argument("on", BoolArgumentType.bool())
+            .executes(ctx -> edit(ctx, file -> DungeonFileEdit.setAutoStart(file, word(ctx, "room"),
+                BoolArgumentType.getBool(ctx, "on")))))));
+        id.then(literal("spawn").then(roomArg().then(number)));
+        return literal("edit").then(id);
+    }
+
+    private static int spawn(CommandContext<CommandSourceStack> ctx, java.util.function.UnaryOperator<DungeonFile.Spawn> change) {
+        return edit(ctx, file -> DungeonFileEdit.editSpawn(file, word(ctx, "room"), number(ctx), change));
+    }
+
+    private static String word(CommandContext<CommandSourceStack> ctx, String name) {
+        return StringArgumentType.getString(ctx, name);
+    }
+
+    private static int number(CommandContext<CommandSourceStack> ctx) {
+        return IntegerArgumentType.getInteger(ctx, "number");
+    }
+
+    /** A room key of the command's file id, suggested from the loaded file. */
+    private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> roomArg() {
+        return argument("room", StringArgumentType.word()).suggests((ctx, builder) -> {
+            ActivityFiles.Entry<DungeonFile> entry = DungeonFiles.get(ResourceLocationArgument.getId(ctx, "id"));
+            return SharedSuggestionProvider.suggest(entry == null || !entry.ok() ? Set.of() : entry.file().rooms().keySet(),
+                builder);
+        });
+    }
+
+    /**
+     * {@code edit}: applies one change to the loaded file and writes the working copy (4.55.0). Builders and agents
+     * can also edit the JSON and {@code /reload}.
+     */
+    private static int edit(CommandContext<CommandSourceStack> ctx, java.util.function.UnaryOperator<DungeonFile> change) {
+        CommandSourceStack source = ctx.getSource();
+        ResourceLocation id = ResourceLocationArgument.getId(ctx, "id");
+        ActivityFiles.Entry<DungeonFile> entry = DungeonFiles.get(id);
+        if (entry == null || !entry.ok()) {
+            source.sendFailure(entry == null
+                ? Component.translatable("message.arenas_ld.dungeon_file.unknown", id.toString(),
+                    "data/" + id.getNamespace() + "/" + DungeonFiles.DIRECTORY + "/" + id.getPath() + ".json",
+                    "config/arenas_ld/dungeons/" + id.getNamespace() + "/" + id.getPath() + ".json")
+                : Component.translatable("message.arenas_ld.dungeon_file.list.broken", id.toString(), entry.where(),
+                    entry.error()));
+            return 0;
+        }
+        DungeonFile changed;
+        try {
+            changed = change.apply(entry.file());
+            DungeonFileTool.save(source.getServer(), id, changed);
+        } catch (DungeonFileEdit.EditException e) {
+            source.sendFailure(Component.translatableWithFallback("message.arenas_ld.dungeon_file.edit." + e.code(),
+                e.getMessage(), e.args()));
+            return 0;
+        } catch (java.io.IOException e) {
+            source.sendFailure(Component.translatableWithFallback("message.arenas_ld.dungeon_file.export.failed",
+                "Could not write the file: %s", String.valueOf(e.getMessage())));
+            return 0;
+        }
+        source.sendSuccess(() -> Component.translatableWithFallback("message.arenas_ld.dungeon_file.edit.done",
+            "Saved config/arenas_ld/dungeons/%s/%s.json (%s rooms).", id.getNamespace(), id.getPath(),
+            changed.rooms().size()), true);
+        return 1;
+    }
+
+    /**
+     * {@code new <id> [pos]}: an empty dungeon file as a working copy (4.55.0). With the position of a boss spawner it
+     * also links that spawner, and takes its activity when one controller lists it. Then the Dungeon Tool's file mode
+     * draws the rooms.
+     */
+    private static int newFile(CommandSourceStack source, ResourceLocation id, @org.jetbrains.annotations.Nullable BlockPos pos) {
+        if (DungeonFiles.get(id) != null) {
+            source.sendFailure(Component.translatableWithFallback("message.arenas_ld.dungeon_file.new.exists",
+                "A dungeon file %s is already loaded (/arenasld dungeon list).", id.toString()));
+            return 0;
+        }
+        java.util.Optional<ResourceLocation> activity = java.util.Optional.empty();
+        if (pos != null) {
+            if (!(source.getLevel().getBlockEntity(pos) instanceof net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity)) {
+                source.sendFailure(Component.translatableWithFallback("message.arenas_ld.dungeon_file.link.not_spawner",
+                    "There is no Dungeon Boss Spawner at %s.", pos.toShortString()));
+                return 0;
+            }
+            List<ResourceLocation> owners = net.ledok.arenas_ld.activity.InstanceCheck.linkedTo(source.getServer(),
+                source.getLevel().dimension(), pos);
+            if (owners.size() == 1) {
+                activity = java.util.Optional.of(owners.getFirst());
+            }
+        }
+        DungeonFile file = new DungeonFile(activity, "", "", java.util.Map.of());
+        try {
+            DungeonFileTool.save(source.getServer(), id, file);
+        } catch (java.io.IOException e) {
+            source.sendFailure(Component.translatableWithFallback("message.arenas_ld.dungeon_file.export.failed",
+                "Could not write the file: %s", String.valueOf(e.getMessage())));
+            return 0;
+        }
+        source.sendSuccess(() -> Component.translatableWithFallback("message.arenas_ld.dungeon_file.new.done",
+            "Made config/arenas_ld/dungeons/%s/%s.json (no rooms yet).", id.getNamespace(), id.getPath()), true);
+        if (pos != null && setLink(source, source.getLevel(), pos, id)) {
+            source.sendSuccess(() -> Component.translatableWithFallback("message.arenas_ld.dungeon_file.new.linked",
+                "Linked the boss spawner at %s to it. Take the Dungeon Tool, pick \"Dungeon file\" mode, click the "
+                    + "boss spawner, then right-click the air to add rooms.", pos.toShortString()), true);
+        }
+        return 1;
     }
 
     /** The dungeon controller of {@code activity}, loading its chunk; null (with a message) when there is none. */
@@ -127,7 +355,7 @@ public final class DungeonFileCommands {
     }
 
     private static int linkAll(CommandSourceStack source, ResourceLocation id) {
-        DungeonFiles.Entry entry = DungeonFiles.get(id);
+        ActivityFiles.Entry<DungeonFile> entry = DungeonFiles.get(id);
         if (entry == null || !entry.ok()) {
             source.sendFailure(entry == null
                 ? Component.translatable("message.arenas_ld.dungeon_file.unknown", id.toString(),
@@ -190,7 +418,7 @@ public final class DungeonFileCommands {
         }
         source.sendSuccess(() -> Component.translatable("message.arenas_ld.dungeon_file.list.header", all.size())
             .withStyle(ChatFormatting.GOLD), false);
-        for (DungeonFiles.Entry entry : all.values()) {
+        for (ActivityFiles.Entry<DungeonFile> entry : all.values()) {
             Component line = entry.ok()
                 ? Component.translatable("message.arenas_ld.dungeon_file.list.entry", entry.id().toString(), entry.where(),
                     entry.file().rooms().size())
@@ -204,7 +432,7 @@ public final class DungeonFileCommands {
     private static int check(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
         ResourceLocation id = ResourceLocationArgument.getId(ctx, "id");
-        DungeonFiles.Entry entry = DungeonFiles.get(id);
+        ActivityFiles.Entry<DungeonFile> entry = DungeonFiles.get(id);
         if (entry == null) {
             source.sendFailure(Component.translatable("message.arenas_ld.dungeon_file.unknown", id.toString(),
                 "data/" + id.getNamespace() + "/" + DungeonFiles.DIRECTORY + "/" + id.getPath() + ".json",
@@ -217,7 +445,7 @@ public final class DungeonFileCommands {
     }
 
     /** Checks a loaded entry: parse error, the file, then every loaded instance of its activity. */
-    public static DungeonFileCheck.Report check(MinecraftServer server, DungeonFiles.Entry entry) {
+    public static DungeonFileCheck.Report check(MinecraftServer server, ActivityFiles.Entry<DungeonFile> entry) {
         DungeonFileCheck.Report report = new DungeonFileCheck.Report();
         if (!entry.ok()) {
             report.error("parse", "The file does not parse: %s", entry.error());
@@ -281,11 +509,21 @@ public final class DungeonFileCommands {
         }
     }
 
-    private static void print(CommandSourceStack source, DungeonFiles.Entry entry, DungeonFileCheck.Report report) {
+    private static void print(CommandSourceStack source, ActivityFiles.Entry<DungeonFile> entry, DungeonFileCheck.Report report) {
+        print(source, "message.arenas_ld.dungeon_file.check.header", entry, report);
+    }
+
+    /**
+     * Prints a check report: a header ({@code headerKey} with the id, where, and the error, warning and note counts),
+     * one line per finding (lang key {@code message.arenas_ld.dungeon_file.<code>}) and one JSON line for agents. The
+     * raid file check (4.56.0) prints with it too.
+     */
+    public static void print(CommandSourceStack source, String headerKey, ActivityFiles.Entry<?> entry,
+                             DungeonFileCheck.Report report) {
         long errors = report.count(DungeonFileCheck.Severity.ERROR);
         long warnings = report.count(DungeonFileCheck.Severity.WARNING);
         long notes = report.count(DungeonFileCheck.Severity.NOTE);
-        source.sendSuccess(() -> Component.translatable("message.arenas_ld.dungeon_file.check.header",
+        source.sendSuccess(() -> Component.translatable(headerKey,
             entry.id().toString(), entry.where(), errors, warnings, notes)
             .withStyle(errors > 0 ? ChatFormatting.RED : ChatFormatting.GREEN), false);
         for (DungeonFileCheck.Issue issue : report.issues()) {

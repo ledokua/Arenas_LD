@@ -1,5 +1,6 @@
 package net.ledok.arenas_ld.gametest;
 
+import net.ledok.arenas_ld.dungeon.file.ActivityFiles;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import net.ledok.arenas_ld.ArenasLdMod;
@@ -85,9 +86,9 @@ public final class FileDungeonRunGameTests {
             helper.assertTrue(missing != null && missing.errors() > 0, "the instance check flags it");
 
             DungeonFile file = DungeonFile.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(FILE)).getOrThrow();
-            Map<ResourceLocation, DungeonFiles.Entry> before = DungeonFiles.all();
-            Map<ResourceLocation, DungeonFiles.Entry> with = new HashMap<>(before);
-            with.put(fileId, new DungeonFiles.Entry(fileId, DungeonFiles.Source.CONFIG, "test", file, null));
+            Map<ResourceLocation, ActivityFiles.Entry<DungeonFile>> before = DungeonFiles.all();
+            Map<ResourceLocation, ActivityFiles.Entry<DungeonFile>> with = new HashMap<>(before);
+            with.put(fileId, new ActivityFiles.Entry<>(fileId, ActivityFiles.Source.CONFIG, "test", file, null));
             DungeonFiles.setForTest(with);
             dbs.setDungeonFileId(fileId);
             dbs.setEntrancePosition(helper.absolutePos(ENTRANCE_DOOR), level.dimension());
@@ -157,6 +158,91 @@ public final class FileDungeonRunGameTests {
                             });
                         });
                     });
+                });
+            });
+        });
+    }
+
+    /**
+     * 4.59.0 START button: a file with {@code startButton} keeps the hall's way in closed at run start and shows every
+     * party member the START prompt (through a registered provider); a press (any member) starts the hall's countdown,
+     * the way in opens fully with its first wave, and nobody is teleported or locked in.
+     */
+    public static void startButtonRun(GameTestHelper helper) {
+        helper.setBlock(ANCHOR, BlockRegistry.DUNGEON_BOSS_SPAWNER_BLOCK);
+        helper.setBlock(CONTROLLER, BlockRegistry.DUNGEON_CONTROLLER_BLOCK);
+        helper.setBlock(ENTRANCE_DOOR, BlockRegistry.PHASE_BLOCK);
+        helper.setBlock(MIDDLE_DOOR, BlockRegistry.PHASE_BLOCK);
+        helper.setBlock(ANCHOR.offset(0, -1, 4), net.minecraft.world.level.block.Blocks.STONE);
+        helper.setBlock(ANCHOR.offset(5, -1, 6), net.minecraft.world.level.block.Blocks.STONE);
+        helper.runAfterDelay(3, () -> {
+            ServerLevel level = helper.getLevel();
+            DungeonBossSpawnerBlockEntity dbs = helper.getBlockEntity(ANCHOR);
+            DungeonControllerBlockEntity controller = helper.getBlockEntity(CONTROLLER);
+            String suffix = UUID.randomUUID().toString().substring(0, 8);
+            ResourceLocation fileId = ResourceLocation.fromNamespaceAndPath("arenas_ld", "gt_start_" + suffix);
+            DungeonFile file = DungeonFile.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(
+                FILE.replace("\"startRoom\"", "\"startButton\": true, \"startRoom\""))).getOrThrow();
+            helper.assertTrue(file.startButton(), "the file asks for the START button");
+            Map<ResourceLocation, ActivityFiles.Entry<DungeonFile>> before = DungeonFiles.all();
+            Map<ResourceLocation, ActivityFiles.Entry<DungeonFile>> with = new HashMap<>(before);
+            with.put(fileId, new ActivityFiles.Entry<>(fileId, ActivityFiles.Source.CONFIG, "test", file, null));
+            DungeonFiles.setForTest(with);
+            dbs.setDungeonFileId(fileId);
+            BlockPos entrance = helper.absolutePos(HOME);
+            dbs.setEntrancePosition(entrance, level.dimension());
+            FileRoom hall = dbs.fileDungeon().room("hall");
+
+            java.util.List<net.ledok.arenas_ld.api.ArenasApi.Prompt> shown = new java.util.concurrent.CopyOnWriteArrayList<>();
+            java.util.List<ResourceLocation> hidden = new java.util.concurrent.CopyOnWriteArrayList<>();
+            var oldProvider = net.ledok.arenas_ld.api.ArenasApi.promptProvider();
+            net.ledok.arenas_ld.api.ArenasApi.setPromptProvider(new net.ledok.arenas_ld.api.ArenasApi.PromptProvider() {
+                public boolean isSupported(ServerPlayer p) { return true; }
+                public boolean show(ServerPlayer p, net.ledok.arenas_ld.api.ArenasApi.Prompt prompt) { shown.add(prompt); return true; }
+                public void hide(ServerPlayer p, ResourceLocation id) { hidden.add(id); }
+            });
+            helper.assertTrue(ActivityRegistry.changeId(controller, "arenas_ld:gt_start_run_" + suffix) == null, "test id");
+            controller.addInstance(dbs.getBlockPos(), level.dimension());
+            ServerPlayer player = survivalPlayer(helper, helper.absolutePos(HOME.offset(0, 0, 1)));
+            Runnable cleanup = () -> {
+                net.ledok.arenas_ld.api.ArenasApi.setPromptProvider(oldProvider);
+                DungeonRunLifecycle.exitEarly(level.getServer(), player);
+                level.getServer().getPlayerList().remove(player);
+                DungeonFiles.setForTest(before);
+            };
+            try {
+                helper.assertTrue(controller.createLobby(player).isPresent(), "lobby created");
+                controller.toggleReady(player);
+                net.ledok.arenas_ld.networking.SpawnerPacketHandlers.performStartRun(player, controller);
+            } catch (RuntimeException e) {
+                cleanup.run();
+                throw e;
+            }
+            DungeonRun run = controller.getActiveRuns().get(dbs.getBlockPos());
+            check(helper, cleanup, run != null && run.startButton() == DungeonRun.START_WAITING, "the run waits for START");
+            check(helper, cleanup, level.getBlockState(helper.absolutePos(ENTRANCE_DOOR)).getValue(PhaseBlock.SOLID),
+                "the hall's way in stays closed");
+            whenTrue(helper, cleanup, 40, () -> !shown.isEmpty(), () -> "the START prompt is shown", () -> {
+                var prompt = shown.getFirst();
+                check(helper, cleanup, prompt.enabled() && prompt.id().getPath().startsWith("dungeon_start/"),
+                    "an enabled START prompt: " + prompt);
+                check(helper, cleanup, run.currentRoomPos() == null, "no room starts before the press");
+                net.ledok.arenas_ld.api.ArenasApi.promptPressed(player, prompt.id());
+                check(helper, cleanup, run.startButton() == DungeonRun.START_COUNTDOWN
+                    && hall.getBlockPos().equals(run.currentRoomPos()), "the press starts the hall's countdown");
+                check(helper, cleanup, hidden.contains(prompt.id()), "the prompt is hidden");
+                check(helper, cleanup, !DungeonRunLifecycle.pressStart(player), "a second press does nothing");
+                check(helper, cleanup, level.getBlockState(helper.absolutePos(ENTRANCE_DOOR)).getValue(PhaseBlock.SOLID),
+                    "the way in stays closed during the countdown");
+                whenTrue(helper, cleanup, 120, hall::isActivated, () -> "the hall starts after the countdown", () -> {
+                    BlockState way = level.getBlockState(helper.absolutePos(ENTRANCE_DOOR));
+                    check(helper, cleanup, !way.getValue(PhaseBlock.SOLID) && !way.getValue(PhaseBlock.ARMED),
+                        "the way in is fully open: " + way);
+                    check(helper, cleanup, run.startButton() == DungeonRun.START_NONE, "the START state is done");
+                    check(helper, cleanup, player.blockPosition().equals(entrance),
+                        "nobody is teleported: " + player.blockPosition() + " vs entrance " + entrance);
+                    cleanup.run();
+                    helper.succeed();
                 });
             });
         });

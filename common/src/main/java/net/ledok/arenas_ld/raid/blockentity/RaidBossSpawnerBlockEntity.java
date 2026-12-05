@@ -63,6 +63,11 @@ public class RaidBossSpawnerBlockEntity extends BlockEntity implements ExtendedM
         }
     }
 
+    /** The raid file this instance runs (4.56.0); null = the spawner's own setup below. */
+    @Nullable private ResourceLocation raidFileId = null;
+    /** The file a run in this instance started with, kept while it runs so a /reload doesn't move its respawns. */
+    @Nullable private net.ledok.arenas_ld.raid.file.RaidFile runFile = null;
+
     // --- Config (arena geometry + mob definition only) ---
     private String groupId = "";
     private BlockPos entranceOffset = BlockPos.ZERO;
@@ -98,6 +103,41 @@ public class RaidBossSpawnerBlockEntity extends BlockEntity implements ExtendedM
     private RaidRun findRun() {
         if (!(level instanceof ServerLevel sl)) return null;
         return RaidRunLifecycle.findRun(sl.getServer(), new net.ledok.arenas_ld.activity.InstanceKey(sl.dimension(), worldPosition));
+    }
+
+    @Nullable
+    public ResourceLocation getRaidFileId() {
+        return raidFileId;
+    }
+
+    /** Links this instance to a raid file, or with null back to its own setup. */
+    public void setRaidFileId(@Nullable ResourceLocation id) {
+        this.raidFileId = id;
+        this.runFile = null;
+        markDirtyAndSync();
+    }
+
+    /**
+     * Where this instance's boss and positions come from (see RaidSource). A linked file is read from the loaded files,
+     * except while a run is in this instance: then the file it started with stays (until a restart).
+     */
+    public net.ledok.arenas_ld.raid.run.RaidSource source() {
+        var own = new net.ledok.arenas_ld.raid.run.RaidSource.Block(this);
+        if (raidFileId == null) {
+            return own;
+        }
+        boolean running = isRaidRunning();
+        net.ledok.arenas_ld.raid.file.RaidFile file = running ? runFile : null;
+        if (file == null) {
+            var entry = net.ledok.arenas_ld.raid.file.RaidFiles.FILES.get(raidFileId);
+            file = entry != null && entry.ok() ? entry.file() : null;
+        }
+        runFile = running ? file : null;
+        if (file == null) {
+            return new net.ledok.arenas_ld.raid.run.RaidSource.MissingFile(raidFileId, own);
+        }
+        return new net.ledok.arenas_ld.raid.run.RaidSource.File(raidFileId, file, worldPosition,
+            level != null ? level.dimension() : Level.OVERWORLD);
     }
 
     public BlockPos getEntranceOffset() { return entranceOffset; }
@@ -237,6 +277,9 @@ public class RaidBossSpawnerBlockEntity extends BlockEntity implements ExtendedM
     protected void saveAdditional(CompoundTag nbt, HolderLookup.Provider registryLookup) {
         super.saveAdditional(nbt, registryLookup);
         net.ledok.arenas_ld.util.MinionScalingHost.save(nbt, scaleMinions);
+        if (raidFileId != null) {
+            nbt.putString("RaidFile", raidFileId.toString());
+        }
         if (!brokenSave.writeTo(nbt, "State")) { // a save that failed to load goes back unchanged
             State.CODEC.encodeStart(registryLookup.createSerializationContext(NbtOps.INSTANCE), new State(
                     entityDefinition, entranceOffset, entranceDimension,
@@ -251,6 +294,11 @@ public class RaidBossSpawnerBlockEntity extends BlockEntity implements ExtendedM
         super.loadAdditional(nbt, registryLookup);
         brokenSave.clear();
         scaleMinions = net.ledok.arenas_ld.util.MinionScalingHost.load(nbt);
+        ResourceLocation fileId = nbt.contains("RaidFile") ? ResourceLocation.tryParse(nbt.getString("RaidFile")) : null;
+        if (!java.util.Objects.equals(fileId, raidFileId)) {
+            runFile = null;
+        }
+        raidFileId = fileId;
         if (nbt.contains("State")) {
             State.CODEC.parse(registryLookup.createSerializationContext(NbtOps.INSTANCE), nbt.get("State"))
                 .resultOrPartial(err -> {

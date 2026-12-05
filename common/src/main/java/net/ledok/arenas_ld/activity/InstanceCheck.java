@@ -75,6 +75,9 @@ public final class InstanceCheck {
             return checkDungeon(level, pos, dbs);
         }
         if (be instanceof RaidBossSpawnerBlockEntity raid) {
+            if (raid.getRaidFileId() != null) {
+                return checkFileRaid(level, pos, raid, raid.getRaidFileId());
+            }
             return checkSpawner(level, pos, be, raid.getEntranceDimension(), raid.getAbsoluteEntrancePos(),
                 raid.getRespawnPointOffsets());
         }
@@ -187,6 +190,34 @@ public final class InstanceCheck {
         checkEntrance(level, pos, dbs.getEntranceDimension(), dbs.getAbsoluteEntrancePos(), false, problems);
         return report(level, pos, dbs, Component.translatableWithFallback("message.arenas_ld.instance.summary_file",
             "Dungeon file %s, %s rooms", id.toString(), rooms), problems);
+    }
+
+    /**
+     * A raid linked to a raid file (4.56.0): the file's world checks at this instance (entrance, boss spot and respawn
+     * points; see RaidFileCheck). The spawner's own setup is not checked: runs ignore it.
+     */
+    private static Report checkFileRaid(ServerLevel level, BlockPos pos, RaidBossSpawnerBlockEntity raid,
+                                        ResourceLocation id) {
+        List<Problem> problems = new ArrayList<>();
+        var entry = net.ledok.arenas_ld.raid.file.RaidFiles.FILES.get(id);
+        if (entry == null || !entry.ok()) {
+            problems.add(new Problem(Severity.ERROR, Component.translatableWithFallback(
+                "message.arenas_ld.raid.file_missing",
+                "This raid's file %s isn't loaded (see /arenasld raid list).", id.toString())));
+        } else {
+            var report = new net.ledok.arenas_ld.dungeon.file.DungeonFileCheck.Report();
+            net.ledok.arenas_ld.raid.file.RaidFileCheck.checkInstance(entry.file(), level, pos, 1, report);
+            for (var issue : report.issues()) {
+                if (issue.severity() == net.ledok.arenas_ld.dungeon.file.DungeonFileCheck.Severity.NOTE) {
+                    continue;
+                }
+                problems.add(new Problem(issue.severity() == net.ledok.arenas_ld.dungeon.file.DungeonFileCheck.Severity.ERROR
+                    ? Severity.ERROR : Severity.WARNING, Component.translatableWithFallback(
+                    "message.arenas_ld.dungeon_file." + issue.code(), issue.english(), issue.args().toArray())));
+            }
+        }
+        return report(level, pos, raid, Component.translatableWithFallback("message.arenas_ld.instance.summary_raid_file",
+            "Raid file %s", id.toString()), problems);
     }
 
     /** How problems name a room: its builder-given name, else "#index" (1-based). */

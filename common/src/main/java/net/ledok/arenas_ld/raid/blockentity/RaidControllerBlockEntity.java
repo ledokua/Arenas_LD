@@ -1916,6 +1916,15 @@ public class RaidControllerBlockEntity extends BlockEntity
             net.ledok.arenas_ld.activity.StartDiagnostics.refuse(this, lobby, lobby.members(), true, net.ledok.arenas_ld.activity.StartDiagnostics.Reason.SPAWNER_MISSING);
             return false;
         }
+        // A linked raid file that isn't loaded (4.56.0): no run until it is.
+        Component unavailable = ((RaidBossSpawnerBlockEntity) spawnerLevel.getBlockEntity(instance.spawnerPos())).source().unavailable();
+        if (unavailable != null) {
+            freeReservation(instance.key());
+            net.ledok.arenas_ld.activity.StartDiagnostics.record(this, unavailable);
+            notifyLobbyMembers(lobby, unavailable.copy().withStyle(net.minecraft.ChatFormatting.RED));
+            markDirtyAndSync();
+            return false;
+        }
 
         List<ServerPlayer> players = resolveOnlinePlayers(lobby, serverLevel.getServer());
         if (players.isEmpty()) {

@@ -722,6 +722,99 @@ public final class ArenasApi {
         return net.ledok.arenas_ld.util.RunRentals.provider;
     }
 
+    // ── Click prompts (4.58.0+) ──────────────────────────────────────────────
+
+    /**
+     * Shows clickable buttons (e.g. a room's START) on a player's screen. Arenas_LD has no click layer of its own: a mod
+     * that has one (Eden_LD's EdenClickPrompts) registers a provider with {@link #setPromptProvider} and reports presses
+     * with {@link #promptPressed}. Without one, Arenas uses a chat line instead. All calls come on the server thread.
+     * The types mirror EdenClickPrompts field for field.
+     */
+    public interface PromptProvider {
+        /** Whether the player's client can show prompts (an older client can't). */
+        boolean isSupported(ServerPlayer player);
+
+        /**
+         * Shows the prompt, or updates it in place when one with its id is shown already. Returns false when the
+         * player's client can't show it (Arenas then falls back to chat).
+         */
+        boolean show(ServerPlayer player, Prompt prompt);
+
+        /** Hides the prompt with this id (nothing when it isn't shown). */
+        void hide(ServerPlayer player, ResourceLocation id);
+    }
+
+    /** A prompt's look. */
+    public enum PromptStyle { PRIMARY, DANGER, NEUTRAL }
+
+    /**
+     * Where a prompt shows. {@code WORLD} is reserved: a provider may show it as {@code HUD_CENTER_LOW} while the player
+     * is within {@code maxDistance} of {@code pos}.
+     */
+    public record PromptAnchor(Kind kind, @Nullable net.minecraft.world.phys.Vec3 pos, double maxDistance) {
+        public enum Kind { HUD_CENTER_LOW, WORLD }
+
+        public static final PromptAnchor HUD_CENTER_LOW = new PromptAnchor(Kind.HUD_CENTER_LOW, null, 0);
+
+        public static PromptAnchor world(net.minecraft.world.phys.Vec3 pos, double maxDistance) {
+            return new PromptAnchor(Kind.WORLD, pos, maxDistance);
+        }
+    }
+
+    /**
+     * One button. A disabled one shows {@code disabledReason} (e.g. "Only the party leader can start") and can't be
+     * pressed.
+     */
+    public record Prompt(ResourceLocation id, Component title, @Nullable Component subtitle, PromptStyle style,
+                         PromptAnchor anchor, boolean enabled, @Nullable Component disabledReason) {
+        /** Enabled, PRIMARY, HUD_CENTER_LOW. */
+        public static Prompt of(ResourceLocation id, Component title) {
+            return new Prompt(id, title, null, PromptStyle.PRIMARY, PromptAnchor.HUD_CENTER_LOW, true, null);
+        }
+
+        public Prompt withTitle(Component value) {
+            return new Prompt(id, value, subtitle, style, anchor, enabled, disabledReason);
+        }
+
+        public Prompt withSubtitle(@Nullable Component value) {
+            return new Prompt(id, title, value, style, anchor, enabled, disabledReason);
+        }
+
+        public Prompt withStyle(PromptStyle value) {
+            return new Prompt(id, title, subtitle, value, anchor, enabled, disabledReason);
+        }
+
+        public Prompt withAnchor(PromptAnchor value) {
+            return new Prompt(id, title, subtitle, style, value, enabled, disabledReason);
+        }
+
+        public Prompt asEnabled() {
+            return new Prompt(id, title, subtitle, style, anchor, true, null);
+        }
+
+        public Prompt asDisabled(@Nullable Component reason) {
+            return new Prompt(id, title, subtitle, style, anchor, false, reason);
+        }
+    }
+
+    /** Registers the prompt provider (null removes it). The last call wins. */
+    public static void setPromptProvider(@Nullable PromptProvider provider) {
+        net.ledok.arenas_ld.util.RunPrompts.provider = provider;
+    }
+
+    /** The registered prompt provider, or null. */
+    public static @Nullable PromptProvider promptProvider() {
+        return net.ledok.arenas_ld.util.RunPrompts.provider;
+    }
+
+    /**
+     * The provider reports a press of a shown, enabled prompt (after its own checks and rate limit). Arenas re-checks
+     * who pressed and the run's state, then hides or updates the prompt. Ids that aren't Arenas' are ignored.
+     */
+    public static void promptPressed(ServerPlayer player, ResourceLocation id) {
+        net.ledok.arenas_ld.util.RunPrompts.pressed(player, id);
+    }
+
     // ── Invite filter (4.28.0+) ──────────────────────────────────────────────
 
     /**

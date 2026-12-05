@@ -1,5 +1,107 @@
 # Changelog
 
+## 4.59.0
+
+The dungeon START button (LeDok 2026-12-05). **Server only** (the button itself is Eden_LD 1.3.149's click layer).
+Includes 4.58.0.
+
+- A dungeon file with `"startButton": true` (`/arenasld dungeon edit <id> startbutton true`) starts its run with a
+  START button instead of the walk-in lock-in: the start room's way in stays closed, every party member sees START
+  at once (no waiting for the others), any member presses it, a 3 s "Get ready" countdown with the spawn markers
+  follows, then the way in opens fully with the first wave. No teleport inside the dungeon, no lock-in. Later rooms
+  keep their door or auto start.
+- Without Eden's click layer (or on an older client) the player gets one clickable chat line, **[START]**, which runs
+  the new player command `/arenasld start`.
+- The waiting state is saved with the run (a restart keeps the button).
+- Block-built dungeons and raids (where the press will spawn the boss) come later.
+- Tests: game test `startButtonRun`.
+
+## 4.58.0
+
+API only (no behavior change). Includes 4.57.0.
+
+- `ArenasApi.PromptProvider`, `Prompt`, `PromptStyle`, `PromptAnchor`, `setPromptProvider`, `promptPressed`: the seam
+  for clickable buttons through Eden_LD's click layer (mirrors `EdenClickPrompts`). Nothing shows a prompt yet; the
+  room START button (no walk-in teleport, no lock-in) comes next. API.md "Click prompts".
+- Tests: unit `RunPromptsTest`.
+
+## 4.57.0
+
+Raid files step 5 (docs/PLAN-raid-files.md): the Dungeon Tool edits raid files. **Server and client** (screen and
+overlay). Includes 4.56.1.
+
+- The Dungeon Tool's **Dungeon file** mode also takes a Raid Boss Spawner that runs a raid file: the arena box, the
+  entrance, the respawn points and the boss's spot are drawn in the world. Right-click the air to pick what clicks do:
+  Box A, Box B, Entrance, Respawn (toggles), Boss. Entrance, respawns and the boss stand on top of the clicked block.
+  Every edit writes the working copy in `config/arenas_ld/raids/` and loads it; a raid already running keeps its file.
+- New S2C `raid_file_view` packet, only sent to clients that know it. No change to the tool's item data, so older
+  clients don't break: they just get no raid view or raid buttons.
+- Tests: game test `raidFileTool`.
+
+## 4.56.1
+
+**Server only.** Includes 4.56.0.
+
+- `/arenasld raid doors` loads its chunks 2 a server tick instead of all at once (on TEST the one-tick scan of 28
+  raid instances stalled the server 8 s). The command says how long the search takes and prints the result when it's
+  done; one search at a time. Safe to run on live with players online.
+- Tests: game test `legacyDoorScan`.
+
+## 4.56.0
+
+Raid files, phases 1–4 of docs/PLAN-raid-files.md (dungeon files phase 6). **Server only.** Includes 4.55.0 (which
+still needs the client update for the Dungeon Tool).
+
+- **Raid files**: a raid's boss, entrance, respawn points and optional arena box in
+  `data/<ns>/arenas_ld/raids/<name>.json` or a working copy in `config/arenas_ld/raids/<ns>/`. Schema
+  `docs/raid-file.schema.json`. Raids keep their own run code; only the setup moves (why: docs/PLAN-raid-files.md).
+- **`/arenasld raid list|check|export|new|link|unlink|edit|doors`**. `link` refuses while an instance's own setup
+  differs from the file (`instance_differs`), unless `force`. `doors` lists the legacy raid doors still in use.
+- A linked instance runs the file: boss, entrance (always in the spawner's dimension), respawns. With a box, the
+  stray-boss sweep searches the box (plus 8 blocks) and the start preload loads the box's chunks. A `/reload` during a
+  run doesn't move it. A missing file refuses the start with the reason.
+- The Dungeon Tool's entrance, mob-spawn and respawn modes refuse on a linked raid spawner; its screen says its setup
+  is unused. `instance check` and `activity check` read the file.
+- Internal: the file loader is shared (`ActivityFiles<T>`); dungeon files behave as before.
+- Tests: unit `RaidFileTest`, game test `fileRaid`.
+
+## 4.55.0
+
+Dungeon files, phase 5 of 5 (docs/PLAN-dungeon-files.md). **Server and client** (the tool screen and overlay).
+Includes 4.54.1.
+
+- **Dungeon Tool "Dungeon file" mode** (operators): click a boss spawner that runs a dungeon file; the file is drawn
+  in the world (room boxes, doorways, respawn points, spawn blocks, mob spots; the picked room bright). In the tool
+  screen pick what clicks do (box corner A/B, doorway, respawn point, spawn) and the room, or add a new room. Clicks
+  add, or remove when clicked again; every edit writes the working copy in `config/arenas_ld/dungeons/` and loads it.
+- **`/arenasld dungeon new <id> [x y z]`**: an empty file, linked to the boss spawner at x y z (taking its activity).
+- **`/arenasld dungeon edit <id> …`**: rooms (add, remove, name), start and final room, auto start, and a spawn's mob,
+  count, wave, boss flag or removal.
+- New S2C `dungeon_file_view` and C2S `set_dungeon_tool_file_target` packets; the tool keeps the picked room and
+  action (`file_room`, `file_action`).
+- Tests: unit `DungeonFileEditTest`, game test `dungeonFileTool`.
+
+## 4.54.1
+
+**Server only.** Includes 4.54.0.
+
+- `dungeon export` writes each doorway as its canonical block (the lowest one). Rooms linked before door links were
+  canonicalized may name different blocks of one doorway (Desert Temple did), which made the file's own check warn
+  that rooms weren't connected; runs were unaffected (they always match whole doorways).
+
+## 4.54.0
+
+Dungeon files, phase 4 of 5 (docs/PLAN-dungeon-files.md). **Server only.** Includes 4.53.1.
+
+- **`/arenasld dungeon export <activity> [instance] [id] [replace]`** converts a block-built dungeon into a dungeon
+  file: rooms (keyed by name), spawns (the boss spawner as a `boss` spawn), doors, respawns, objectives (protect
+  position and zone moved to the anchor), rewards, Start/Final rooms; a guessed box per room (`boxGuessed`). It writes
+  the working copy `config/arenas_ld/dungeons/<namespace>/<path>.json` (not a separate `exports/` folder as first
+  planned, so export → check → link needs no file move), loads it at once, and checks it. It never overwrites without
+  `replace`, and nothing runs the file until it's linked.
+- docs/DUNGEON-FILES.md: converting, and the steps for an agent.
+- Game test `dungeonExport` (export, JSON round trip, clean check, the same door graph as the blocks once linked).
+
 ## 4.53.1
 
 **Server only.** Includes 4.53.0.

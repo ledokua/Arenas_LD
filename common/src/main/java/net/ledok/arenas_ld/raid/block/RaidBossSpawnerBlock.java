@@ -52,8 +52,13 @@ public class RaidBossSpawnerBlock extends BaseEntityBlock {
             }
 
             BlockEntity blockEntity = world.getBlockEntity(pos);
-            if (blockEntity instanceof RaidBossSpawnerBlockEntity) {
-                ArenasMenus.open(player, (RaidBossSpawnerBlockEntity) blockEntity);
+            if (blockEntity instanceof RaidBossSpawnerBlockEntity spawner) {
+                if (spawner.getRaidFileId() != null) { // 4.56.0: the screen edits the spawner's own setup, unused while linked
+                    player.sendSystemMessage(Component.translatableWithFallback("message.arenas_ld.raid_file.screen_unused",
+                        "This instance runs the raid file %s, so this screen's boss setup is not used until it is unlinked.",
+                        spawner.getRaidFileId().toString()).withStyle(net.minecraft.ChatFormatting.GOLD));
+                }
+                ArenasMenus.open(player, spawner);
                 return InteractionResult.CONSUME;
             }
         }

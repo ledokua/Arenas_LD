@@ -27,15 +27,28 @@ import java.util.Optional;
  * @param startRoom the key of the room the party enters first (its boundary door is the way in)
  * @param finalRoom the key of the room whose clear wins the run
  * @param rooms     rooms by key (a short id such as {@code "hall"}; the display name is {@link Room#name})
+ * @param startButton 4.59.0: the run starts with a START button (any party member presses it; a 3 s countdown, then
+ *                  the start room's way in opens and its first wave comes) instead of the walk-in lock-in
  */
-public record DungeonFile(Optional<ResourceLocation> activity, String startRoom, String finalRoom, Map<String, Room> rooms) {
+public record DungeonFile(Optional<ResourceLocation> activity, String startRoom, String finalRoom, Map<String, Room> rooms,
+                          boolean startButton) {
 
     public static final Codec<DungeonFile> CODEC = RecordCodecBuilder.create(i -> i.group(
         ResourceLocation.CODEC.optionalFieldOf("activity").forGetter(DungeonFile::activity),
         Codec.STRING.fieldOf("startRoom").forGetter(DungeonFile::startRoom),
         Codec.STRING.fieldOf("finalRoom").forGetter(DungeonFile::finalRoom),
-        Codec.unboundedMap(Codec.STRING, Room.CODEC).fieldOf("rooms").forGetter(DungeonFile::rooms)
+        Codec.unboundedMap(Codec.STRING, Room.CODEC).fieldOf("rooms").forGetter(DungeonFile::rooms),
+        Codec.BOOL.optionalFieldOf("startButton", false).forGetter(DungeonFile::startButton)
     ).apply(i, DungeonFile::new));
+
+    /** Without the START button (the file's default). */
+    public DungeonFile(Optional<ResourceLocation> activity, String startRoom, String finalRoom, Map<String, Room> rooms) {
+        this(activity, startRoom, finalRoom, rooms, false);
+    }
+
+    public DungeonFile withStartButton(boolean on) {
+        return new DungeonFile(activity, startRoom, finalRoom, rooms, on);
+    }
 
     /** A room's box: two corner blocks (inclusive), in either order. */
     public record Box(BlockPos a, BlockPos b) {

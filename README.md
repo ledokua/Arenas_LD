@@ -1066,12 +1066,11 @@ The General tab, alongside the four tier tabs above.
 | Close timer | 30 s (step 5, 0–86400) |
 | Max party size | 10 (clamped 1–20; the admin stepper goes to 64, values above 20 are clamped down) |
 | Invite expiry | 30 s (step 5, 1–86400) |
-| Respawn time | 6000 ticks (step 20, 0–1200000) — the only General field in ticks |
+| Respawn time | 1200 ticks = 60 s (step 20, 0–1200000): downed players come back together this often — the only General field in ticks |
 | Death time penalty | 10 s (step 1, 0–600) |
 
-**One thing to watch.** The post-run instance cooldown uses the **RESPAWN TIME** setting, not
-COOLDOWN — the COOLDOWN field only feeds the queue's wait estimate. Both are 6000 ticks by default
-(COOLDOWN shows that as 300 s), so the difference only shows once you change one. Tier availability
+The post-run instance cooldown is the **COOLDOWN** setting (300 s by default); it also feeds the queue's wait
+estimate. Tier availability
 works as for dungeons: disabled tiers can't be picked in the lobby and Start re-checks the selected one.
 
 ## Lobbies, parties and instances
@@ -1992,8 +1991,17 @@ that registers the same name.
 | Command | What it does |
 |---|---|
 | `/arenasld dungeon list` | Lists the loaded dungeon files, where each came from, and broken ones with their error. |
+| `/arenasld dungeon export <activity> [instance] [id] [replace]` | Writes a block dungeon (instance 1 unless given) as a dungeon file, `config/arenas_ld/dungeons/<namespace>/<path>.json` (id = the activity id unless given), loads it and checks it. Never overwrites a file without `replace`. Nothing runs it until it's linked. |
+| `/arenasld dungeon new <id> [x y z]` | An empty dungeon file (working copy); with a boss spawner's position also links it. Then the Dungeon Tool's **Dungeon file** mode draws and edits it in the world (4.55.0). |
+| `/arenasld start` | Players: presses the dungeon's START (4.59.0; the chat fallback of the START button). |
+| `/arenasld dungeon edit <id> room\|start\|final\|autostart\|startbutton\|spawn …` | Changes a dungeon file's rooms, start/final room, auto start and spawns (mob, count, wave, boss, remove); see [docs/DUNGEON-FILES.md](docs/DUNGEON-FILES.md). |
 | `/arenasld dungeon link <id> [x y z]` | Links a dungeon file to every instance of its `activity` (or to the boss spawner at x y z); runs there then use the file. `/arenasld dungeon unlink <x y z>` or `unlink all <activity>` undoes it. |
 | `/arenasld dungeon check <id>` | Checks a file, then every loaded instance of its activity in the world; one line per finding and a JSON line for agents. See [docs/DUNGEON-FILES.md](docs/DUNGEON-FILES.md). |
+| `/arenasld raid list\|check <id>` | Raid files (4.56.0): `data/<ns>/arenas_ld/raids/` and `config/arenas_ld/raids/<ns>/`; the check works like the dungeon one. See [docs/DUNGEON-FILES.md](docs/DUNGEON-FILES.md#raid-files). |
+| `/arenasld raid export <activity> [instance] [id] [replace]` / `raid new <id> [x y z]` | Writes a raid instance's boss, entrance and respawns as a raid file (working copy); `new` with a raid spawner's position also links it. |
+| `/arenasld raid link <id> [x y z] [force]` | Links a raid file to every instance of its `activity` (or one spawner). Refused while an instance's own setup differs from the file, unless `force`. `raid unlink <x y z>` or `unlink all <activity>` undoes it. |
+| `/arenasld raid edit <id> mob\|scaleminions\|activity\|box clear …` | One change to a raid file's working copy. |
+| `/arenasld raid doors [activity] [radius]` | Lists legacy raid doors (old Linker phase blocks watching a raid spawner) per raid instance, with a JSON line. Loads the chunks it searches, 2 a tick, so the answer comes after a while. |
 
 ## Config
 

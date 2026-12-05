@@ -96,6 +96,7 @@ public class ArenasLdMod {
         // Data-driven completion rewards (4.47.0): data/<ns>/arenas_ld/reward_tables/*.json.
         net.ledok.arenas_ld.rewards.RewardTables.register();
         net.ledok.arenas_ld.dungeon.file.DungeonFiles.register();
+        net.ledok.arenas_ld.raid.file.RaidFiles.FILES.register(); // 4.56.0 raid files
         net.ledok.arenas_ld.activity.LobbyBadges.register();
         net.ledok.arenas_ld.activity.AdminLog.register();
         // Instance Overview + edit chunk tickets (4.48.0).

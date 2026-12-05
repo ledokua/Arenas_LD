@@ -1,6 +1,6 @@
 # Plan: dungeons defined by files
 
-Status: approved by LeDok 2026-12-05 (tool edits a config copy). Phase 1 = 4.51.0, phase 2 = 4.52.0, phase 3 = 4.53.0 (built).
+Status: approved by LeDok 2026-12-05 (tool edits a config copy). Phase 1 = 4.51.0, phase 2 = 4.52.0, phase 3 = 4.53.0, phase 4 = 4.54.0, phase 5 = 4.55.0 (built).
 
 ## Goal
 
@@ -44,9 +44,11 @@ The run engine stays; only the source of rooms changes.
 
 ## Tools
 
-- **`/arenasld dungeon export <activity> [instance]`** writes `config/arenas_ld/exports/<name>.json` from a placed
-  block dungeon (the convert step). Room boxes can't be guessed; export fills them from the furthest spawn, door
-  and respawn of each room plus a margin, and marks them `"box_guessed": true` for a builder to check.
+- **`/arenasld dungeon export <activity> [instance] [id] [replace]`** writes the working copy
+  `config/arenas_ld/dungeons/<namespace>/<path>.json` from a placed block dungeon (the convert step; built 4.54.0 —
+  straight into the working-copy folder instead of a separate `exports/`, so export → check → link needs no file
+  move, and it never overwrites without `replace`). Room boxes can't be guessed; export fills them from the furthest spawn, door
+  and respawn of each room plus a margin, and marks them `"boxGuessed": true` for a builder to check.
 - **`/arenasld dungeon check <id>`** validates a file against every instance: unknown mobs and loot tables, spawns
   or respawns outside their room box, doors that aren't phase blocks, rooms not reachable from the start, a missing
   final room, overlapping boxes. Output is plain text plus one JSON line, so an agent can read it.

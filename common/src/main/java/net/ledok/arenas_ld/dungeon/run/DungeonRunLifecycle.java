@@ -221,7 +221,10 @@ public final class DungeonRunLifecycle {
 
         // Branching: the start room begins like any other — its boundary doors (spawn-side,
         // shared with no other room) open armed/orange; doors into neighbor rooms stay shut.
-        if (!run.practice() && branching && source.startRoom() != null
+        if (!run.practice() && branching && source.startButton() && source.startRoom() != null) {
+            // 4.59.0 START button: the way in stays closed until a party member presses START (tickStartButton).
+            run.setStartButton(DungeonRun.START_WAITING);
+        } else if (!run.practice() && branching && source.startRoom() != null
                 && source.room(source.startRoom()) instanceof RunRoom startRoom) {
             BlockPos startRoomPos = source.startRoom();
             for (RoomGraph.Door door : RoomGraph.build(world, source).doorsOf(startRoomPos)) {
@@ -410,6 +413,10 @@ public final class DungeonRunLifecycle {
         RoomSource source = RoomSource.of(world, dbs);
 
         // ---- EXPLORING ----
+        if (current == null && run.startButton() == DungeonRun.START_WAITING) {
+            tickStartButton(world, run);
+            return;
+        }
         if (current == null) {
             Map<BlockPos, BlockPos> detection = run.entranceDetectionCache();
             if (detection == null) {
@@ -474,6 +481,15 @@ public final class DungeonRunLifecycle {
             run.setPendingGraceTicks(run.pendingGraceTicks() - 1);
             if (run.pendingGraceTicks() == 0) {
                 run.setPendingGraceTicks(-1);
+                if (run.startButton() == DungeonRun.START_COUNTDOWN) {
+                    // START pressed 3 s ago: the start room's way in opens now, with its first wave.
+                    run.setStartButton(DungeonRun.START_NONE);
+                    for (RoomGraph.Door door : RoomGraph.build(world, source).doorsOf(current)) {
+                        if (door.partnerOf(current) == null) {
+                            room.setDoorGroupState(world, door.anchor(), false, false);
+                        }
+                    }
+                }
                 room.activateOrAutoClear(world, run.resolvedTierConfig(), run.partyHealthMultiplier());
                 addProtectTargetToPartyTeam(world, run, room);
                 if (room.isCleared()) {
@@ -512,6 +528,98 @@ public final class DungeonRunLifecycle {
             return;
         }
         updateDungeonTimeBossBar(world, run, room);
+    }
+
+    // ---- START button (4.59.0, LeDok 2026-12-05) ----
+
+    /** Prompt ids: {@code arenas_ld:dungeon_start/<instance>}. */
+    private static final String START_PREFIX = "dungeon_start/";
+    /** Who was sent the chat fallback for which run (no click layer on their client); not saved, resent after a restart. */
+    private static final Map<UUID, BlockPos> START_CHAT_SENT = new java.util.concurrent.ConcurrentHashMap<>();
+    private static boolean startHandlerRegistered;
+
+    private static net.minecraft.resources.ResourceLocation startPromptId(DungeonRun run) {
+        return net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(ArenasLdMod.MOD_ID,
+            START_PREFIX + Long.toUnsignedString(run.dbsPos().asLong(), 36));
+    }
+
+    /**
+     * While the run waits for START: once a second every active party member here sees the button (a client without
+     * Eden's click layer gets one clickable chat line, {@code /arenasld start}), and the HUD says to press it.
+     */
+    private static void tickStartButton(ServerLevel world, DungeonRun run) {
+        if (!startHandlerRegistered) {
+            startHandlerRegistered = true;
+            net.ledok.arenas_ld.util.RunPrompts.handle(START_PREFIX, (player, id) -> pressStart(player));
+        }
+        if (!RunHudSync.isSendTick(world)) {
+            return;
+        }
+        sendRunHud(world, run, Component.translatable("hud.arenas_ld.dungeon.press_start"),
+            net.ledok.arenas_ld.packet.RunHudPayload.NO_BOSS_HP);
+        var prompt = net.ledok.arenas_ld.api.ArenasApi.Prompt.of(startPromptId(run),
+            Component.translatable("prompt.arenas_ld.start.title"))
+            .withSubtitle(Component.translatable("prompt.arenas_ld.start.subtitle"));
+        for (UUID uuid : run.activeParticipantUuids()) {
+            ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
+            if (player == null || player.level() != world) {
+                continue;
+            }
+            if (!net.ledok.arenas_ld.util.RunPrompts.show(player, prompt)
+                    && !run.dbsPos().equals(START_CHAT_SENT.put(uuid, run.dbsPos()))) {
+                player.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon.start_chat",
+                    Component.translatable("message.arenas_ld.dungeon.start_chat.button").withStyle(style -> style
+                        .withColor(ChatFormatting.GREEN).withBold(true)
+                        .withClickEvent(new net.minecraft.network.chat.ClickEvent(
+                            net.minecraft.network.chat.ClickEvent.Action.RUN_COMMAND, "/arenasld start"))
+                        .withHoverEvent(new net.minecraft.network.chat.HoverEvent(
+                            net.minecraft.network.chat.HoverEvent.Action.SHOW_TEXT,
+                            Component.translatable("prompt.arenas_ld.start.subtitle"))))));
+            }
+        }
+    }
+
+    /**
+     * A party member pressed START (the button, or {@code /arenasld start}): the start room gets ready, as an auto start
+     * does (the "Get ready" countdown and the spawn markers, 3 s), and its way in opens with the first wave. No
+     * teleport, no lock-in. Returns false (telling the player why) when there is nothing to start.
+     */
+    public static boolean pressStart(ServerPlayer player) {
+        DungeonRun run = ArenasLdMod.DUNGEON_MANAGER.getRunForPlayer(player.getUUID());
+        if (run == null || run.startButton() != DungeonRun.START_WAITING || run.currentRoomPos() != null
+                || !run.activeParticipantUuids().contains(player.getUUID())) {
+            player.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon.start_nothing")
+                .withStyle(ChatFormatting.GRAY));
+            return false;
+        }
+        ServerLevel world = player.server.getLevel(run.dbsDimension());
+        if (world == null || !(world.getBlockEntity(run.dbsPos()) instanceof DungeonBossSpawnerBlockEntity dbs)) {
+            return false;
+        }
+        RoomSource source = RoomSource.of(world, dbs);
+        BlockPos start = source.startRoom();
+        if (start == null || !(source.room(start) instanceof RunRoom startRoom)) {
+            return false;
+        }
+        run.setStartButton(DungeonRun.START_COUNTDOWN);
+        run.setCurrentRoomPos(start);
+        run.setPendingGraceTicks(ROOM_GRACE_TICKS);
+        run.invalidateEntranceDetectionCache();
+        var id = startPromptId(run);
+        for (UUID uuid : run.participants().keySet()) {
+            START_CHAT_SENT.remove(uuid);
+            ServerPlayer member = world.getServer().getPlayerList().getPlayer(uuid);
+            if (member != null) {
+                net.ledok.arenas_ld.util.RunPrompts.hide(member, id);
+                member.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon.start_pressed",
+                    player.getDisplayName()).withStyle(ChatFormatting.GOLD));
+            }
+        }
+        net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(),
+            Component.translatable("title.arenas_ld.dungeon.get_ready").withStyle(ChatFormatting.YELLOW), null,
+            net.minecraft.sounds.SoundEvents.NOTE_BLOCK_BELL.value(), 0.8f, 0.9f);
+        sendTelegraph(world, run, startRoom.getFirstWaveSpawnPositions(world), ROOM_GRACE_TICKS);
+        return true;
     }
 
     /** Locks the party into the entered room and starts the grace countdown. */

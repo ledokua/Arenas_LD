@@ -71,6 +71,9 @@ public class CommandRegistry {
                 }))
             .then(literal("exit").executes(CommandRegistry::exitDungeon))
             .then(literal("stats").executes(CommandRegistry::showStats))
+            // 4.59.0: the dungeon's START (the chat fallback of the START button).
+            .then(literal("start").executes(ctx ->
+                net.ledok.arenas_ld.dungeon.run.DungeonRunLifecycle.pressStart(ctx.getSource().getPlayerOrException()) ? 1 : 0))
             .then(literal("nextwave").executes(ctx ->
                 net.ledok.arenas_ld.arena.run.ArenaRunLifecycle.readyForNextWave(ctx.getSource().getPlayerOrException()) ? 1 : 0))
             .then(buildLobbyNode())
@@ -99,7 +102,9 @@ public class CommandRegistry {
             .then(net.ledok.arenas_ld.activity.InstanceCommands.node())
             .then(net.ledok.arenas_ld.activity.InstanceOverview.roomNode())
             // 4.52.0: dungeon files (list, check).
-            .then(net.ledok.arenas_ld.dungeon.file.DungeonFileCommands.node());
+            .then(net.ledok.arenas_ld.dungeon.file.DungeonFileCommands.node())
+            // 4.56.0: raid files.
+            .then(net.ledok.arenas_ld.raid.file.RaidFileCommands.node());
 
         dispatcher.register(arenasLdNode);
         // Convenience top-level alias so players can simply type /exit.

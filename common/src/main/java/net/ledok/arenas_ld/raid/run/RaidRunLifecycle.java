@@ -21,6 +21,7 @@ import net.ledok.arenas_ld.util.RunHudSync;
 import net.ledok.arenas_ld.util.RunMinions;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
@@ -204,11 +205,13 @@ public final class RaidRunLifecycle {
         }
     }
 
-    /** Look up the passive spawner block entity that anchors this run. */
+    /**
+     * Where this run's boss and positions come from: the anchoring spawner's own setup or its linked raid file
+     * (4.56.0, see RaidSource); null when the spawner block is gone.
+     */
     @Nullable
-    private static RaidBossSpawnerBlockEntity spawnerFor(ServerLevel world, RaidRun run) {
-        BlockEntity be = world.getBlockEntity(run.spawnerPos());
-        return be instanceof RaidBossSpawnerBlockEntity s ? s : null;
+    private static RaidSource sourceFor(ServerLevel world, RaidRun run) {
+        return RaidSource.of(world, run.spawnerPos());
     }
 
     /**
@@ -224,10 +227,15 @@ public final class RaidRunLifecycle {
             boolean hardcoreEnabled
     ) {
         if (players == null || players.isEmpty()) return;
-        RaidBossSpawnerBlockEntity spawner = spawnerFor(world, run);
+        RaidSource spawner = sourceFor(world, run);
         if (spawner == null) return;
+        if (spawner.unavailable() != null) {
+            // launchRaidOnInstance refuses this; a file unloaded in between still spawns nothing.
+            ArenasLdMod.LOGGER.error("Raid at {}: {}", run.spawnerPos(), spawner.unavailable().getString());
+            return;
+        }
 
-        EntityDefinition entityDefinition = spawner.getEntityDefinition();
+        EntityDefinition entityDefinition = spawner.entity();
         Optional<EntityType<?>> entityTypeOpt = EntityType.byString(entityDefinition.mobId());
         Component mobDisplayName = entityTypeOpt.map(EntityType::getDescription)
             .orElse(Component.literal(entityDefinition.mobId()));
@@ -273,9 +281,10 @@ public final class RaidRunLifecycle {
             net.ledok.arenas_ld.util.RunSplits.markRoot(livingBoss, entityDefinition.splitStrength());
             // For its minions: what reached its own health. Damage to raid players is already
             // multiplied by the tier for every source, so minions get no attack-damage factor.
-            net.ledok.arenas_ld.util.RunMinions.recordScale(livingBoss, spawner,
-                EntityEquipmentHelper.setsMaxHealth(entityDefinition.attributes()) ? healthMult * perPlayerMult : 1.0, 1.0);
-            String groupId = spawner.getGroupId();
+            double minionHealth = EntityEquipmentHelper.setsMaxHealth(entityDefinition.attributes())
+                ? healthMult * perPlayerMult : 1.0;
+            net.ledok.arenas_ld.util.RunMinions.recordScale(livingBoss, spawner.scaleMinions() ? minionHealth : 1.0, 1.0);
+            String groupId = spawner.groupId();
             String teamName = groupId == null || groupId.isBlank() ? "arenas_ld" : groupId;
             Scoreboard scoreboard = world.getScoreboard();
             PlayerTeam team = scoreboard.getPlayerTeam(teamName);
@@ -315,8 +324,8 @@ public final class RaidRunLifecycle {
             RunHudSync.send(world, hudTargets(run), raidHudPayload(run, 100));
         }
 
-        ServerLevel entranceWorld = world.getServer().getLevel(spawner.getEntranceDimension());
-        BlockPos absoluteEntrance = spawner.getAbsoluteEntrancePos();
+        ServerLevel entranceWorld = world.getServer().getLevel(spawner.entranceDimension());
+        BlockPos absoluteEntrance = spawner.entrance();
         for (ServerPlayer player : players) {
             net.ledok.arenas_ld.util.RunPlayerSafety.secure(player);
             player.setGameMode(GameType.ADVENTURE);
@@ -1048,21 +1057,20 @@ public final class RaidRunLifecycle {
 
     private static void respawnAtEntrance(ServerLevel world, RaidRun run, ServerPlayer player) {
         if (player == null) return;
-        RaidBossSpawnerBlockEntity spawner = spawnerFor(world, run);
+        RaidSource spawner = sourceFor(world, run);
         if (spawner == null) return;
 
-        BlockPos target = spawner.getAbsoluteEntrancePos();
-        List<BlockPos> respawnOffsets = spawner.getRespawnPointOffsets();
-        if (!respawnOffsets.isEmpty()) {
+        BlockPos target = spawner.entrance();
+        List<BlockPos> respawnPoints = spawner.respawns();
+        if (!respawnPoints.isEmpty()) {
             Vec3 playerPos = player.position();
-            target = respawnOffsets.stream()
-                    .map(run.spawnerPos()::offset)
+            target = respawnPoints.stream()
                     .min(Comparator.comparingDouble(p ->
                             playerPos.distanceToSqr(p.getX() + 0.5, p.getY(), p.getZ() + 0.5)))
                     .orElse(target);
         }
 
-        ServerLevel entranceWorld = world.getServer().getLevel(spawner.getEntranceDimension());
+        ServerLevel entranceWorld = world.getServer().getLevel(spawner.entranceDimension());
         net.ledok.arenas_ld.util.DownedSpectators.release(player);
         player.setGameMode(GameType.ADVENTURE);
         // Back from downed with a clean slate: every status effect goes, buffs too, as on leaving the run. The
@@ -1180,9 +1188,9 @@ public final class RaidRunLifecycle {
     private static final int BOSS_TRACK_INTERVAL = 20;
     /** How often (ticks) a running raid sweeps its arena for bosses left by earlier runs. */
     private static final int STRAY_SWEEP_INTERVAL = 100;
-    /** The stray-boss sweep box around the spawner: blocks each way horizontally / vertically. */
-    public static final int SWEEP_HORIZONTAL = 96;
-    public static final int SWEEP_VERTICAL = 64;
+    /** The stray-boss sweep box around a spawner without an arena box: blocks each way horizontally / vertically. */
+    public static final int SWEEP_HORIZONTAL = RaidSource.SWEEP_HORIZONTAL;
+    public static final int SWEEP_VERTICAL = RaidSource.SWEEP_VERTICAL;
 
     /** Who holds this run's chunk tickets: its instance (spawner dimension + position). */
     public static RunChunkTickets.Owner chunkOwner(RaidRun run) {
@@ -1198,11 +1206,9 @@ public final class RaidRunLifecycle {
     static void holdChunks(ServerLevel world, RaidRun run) {
         Set<RunChunkTickets.HeldChunk> chunks = new HashSet<>();
         chunks.add(new RunChunkTickets.HeldChunk(run.spawnerDimension(), new ChunkPos(run.spawnerPos())));
-        RaidBossSpawnerBlockEntity spawner = spawnerFor(world, run);
+        RaidSource spawner = sourceFor(world, run);
         if (spawner != null) {
-            ResourceKey<Level> entranceDim = spawner.getEntranceDimension() != null
-                ? spawner.getEntranceDimension() : run.spawnerDimension();
-            chunks.add(new RunChunkTickets.HeldChunk(entranceDim, new ChunkPos(spawner.getAbsoluteEntrancePos())));
+            chunks.add(new RunChunkTickets.HeldChunk(spawner.entranceDimension(), new ChunkPos(spawner.entrance())));
         }
         RunChunkTickets.HeldChunk bossChunk = bossChunk(run);
         chunks.add(bossChunk);
@@ -1210,19 +1216,42 @@ public final class RaidRunLifecycle {
         RunChunkTickets.hold(world.getServer(), chunkOwner(run), chunks);
     }
 
+    /** Most chunks each way from its center that a file's arena box preloads (a mistyped box can't load thousands). */
+    static final int MAX_ARENA_PRELOAD_RADIUS = 16;
+
     /**
      * What a run on this instance loads while its party waits to start ({@link net.ledok.arenas_ld.util.RunPreparation}):
-     * a square of {@code radius} chunks around the spawner (the boss arena) and around the entrance.
+     * the arena (a raid file's box, 4.56.0; else a square of {@code radius} chunks around the spawner) and a square of
+     * {@code radius} chunks around the entrance.
      */
     public static Set<net.ledok.arenas_ld.util.RunPreparation.HeldChunk> preloadChunks(ServerLevel spawnerLevel, BlockPos spawnerPos, int radius) {
         Set<net.ledok.arenas_ld.util.RunPreparation.HeldChunk> chunks = new HashSet<>();
-        net.ledok.arenas_ld.util.RunPreparation.square(chunks, spawnerLevel.dimension(), spawnerPos, radius);
-        if (spawnerLevel.getBlockEntity(spawnerPos) instanceof RaidBossSpawnerBlockEntity spawner) {
-            ResourceKey<Level> entranceDim = spawner.getEntranceDimension() != null
-                ? spawner.getEntranceDimension() : spawnerLevel.dimension();
-            net.ledok.arenas_ld.util.RunPreparation.square(chunks, entranceDim, spawner.getAbsoluteEntrancePos(), radius);
+        RaidSource spawner = RaidSource.of(spawnerLevel, spawnerPos);
+        var arena = spawner != null ? spawner.arena() : java.util.Optional.<net.minecraft.world.phys.AABB>empty();
+        if (arena.isPresent()) {
+            arenaChunks(chunks, spawnerLevel.dimension(), arena.get());
+        } else {
+            net.ledok.arenas_ld.util.RunPreparation.square(chunks, spawnerLevel.dimension(), spawnerPos, radius);
+        }
+        if (spawner != null) {
+            net.ledok.arenas_ld.util.RunPreparation.square(chunks, spawner.entranceDimension(), spawner.entrance(), radius);
         }
         return chunks;
+    }
+
+    /** Every chunk the box touches, at most {@link #MAX_ARENA_PRELOAD_RADIUS} chunks each way from its center. */
+    static void arenaChunks(Set<net.ledok.arenas_ld.util.RunPreparation.HeldChunk> into, ResourceKey<Level> dimension,
+                            net.minecraft.world.phys.AABB box) {
+        ChunkPos center = new ChunkPos(BlockPos.containing(box.getCenter()));
+        int minX = Math.max(center.x - MAX_ARENA_PRELOAD_RADIUS, SectionPos.blockToSectionCoord(box.minX));
+        int maxX = Math.min(center.x + MAX_ARENA_PRELOAD_RADIUS, SectionPos.blockToSectionCoord(box.maxX - 1));
+        int minZ = Math.max(center.z - MAX_ARENA_PRELOAD_RADIUS, SectionPos.blockToSectionCoord(box.minZ));
+        int maxZ = Math.min(center.z + MAX_ARENA_PRELOAD_RADIUS, SectionPos.blockToSectionCoord(box.maxZ - 1));
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                into.add(new net.ledok.arenas_ld.util.RunPreparation.HeldChunk(dimension, new ChunkPos(x, z)));
+            }
+        }
     }
 
     /** The chunk the boss was last seen in, in its dimension (the spawner's when not known yet). */
@@ -1337,15 +1366,18 @@ public final class RaidRunLifecycle {
      * Discards loaded mobs of the boss's type around a raid spawner that were spawned by a run
      * (they carry the run-mob tag) but are the boss of no raid going on now: bosses left behind
      * by runs that ended while their chunk was unloaded. Minions are left to {@code RunMinions}
-     * (they vanish with their discarded summoner). The box is {@link #SWEEP_HORIZONTAL} blocks
-     * each way horizontally and {@link #SWEEP_VERTICAL} up and down, within the build height.
+     * (they vanish with their discarded summoner). The box is a raid file's arena box plus
+     * {@link RaidSource#SWEEP_BOX_MARGIN} blocks (4.56.0), else {@link #SWEEP_HORIZONTAL} blocks each way
+     * horizontally and {@link #SWEEP_VERTICAL} up and down, within the build height.
      *
      * @return how many were discarded
      */
     public static int sweepStrayBosses(ServerLevel level, BlockPos spawnerPos, EntityType<?> bossType) {
         String ownership = raidBossTag(level, spawnerPos);
         Set<UUID> active = activeRaidBosses(level.getServer());
-        AABB box = new AABB(
+        // A raid file's arena box (plus a margin) when it has one (4.56.0), else the fixed box around the spawner.
+        RaidSource source = RaidSource.of(level, spawnerPos);
+        AABB box = source != null ? source.sweepBox(level) : new AABB(
             spawnerPos.getX() - SWEEP_HORIZONTAL, Math.max(level.getMinBuildHeight(), spawnerPos.getY() - SWEEP_VERTICAL),
             spawnerPos.getZ() - SWEEP_HORIZONTAL,
             spawnerPos.getX() + SWEEP_HORIZONTAL + 1, Math.min(level.getMaxBuildHeight(), spawnerPos.getY() + SWEEP_VERTICAL + 1),

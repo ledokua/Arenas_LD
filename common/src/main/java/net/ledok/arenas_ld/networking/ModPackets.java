@@ -278,6 +278,27 @@ public class ModPackets {
     }
 
     /**
+     * The Dungeon Tool's file mode (4.55.0): the dungeon file room world clicks edit ({@code "+"} adds a new room) and
+     * what a click does there (a {@code DungeonFileTool.Action} ordinal).
+     */
+    public record SetDungeonToolFileTargetPayload(String room, int action, boolean mainHand) implements CustomPacketPayload {
+        public static final CustomPacketPayload.Type<SetDungeonToolFileTargetPayload> TYPE = new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(ArenasLdMod.MOD_ID, "set_dungeon_tool_file_target"));
+        public static final StreamCodec<FriendlyByteBuf, SetDungeonToolFileTargetPayload> CODEC = StreamCodec.of(
+                (buf, payload) -> {
+                    buf.writeUtf(payload.room(), 64);
+                    buf.writeVarInt(payload.action());
+                    buf.writeBoolean(payload.mainHand());
+                },
+                (buf) -> new SetDungeonToolFileTargetPayload(buf.readUtf(64), buf.readVarInt(), buf.readBoolean())
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /**
      * Picks a spawner from the Dungeon Tool screen's list (source must be a room the spawner is
      * linked to). The server stores it as the tool's acting spawner and switches the tool to
      * MOB_SPAWN_POSITION, so world clicks edit that spawner's spawn positions while the room

@@ -38,6 +38,11 @@ public interface RoomSource {
         return startRoom() != null || finalRoom() != null;
     }
 
+    /** 4.59.0: the run starts with the START button instead of the walk-in lock-in (dungeon files with startButton). */
+    default boolean startButton() {
+        return false;
+    }
+
     /** Why no run can start here (a linked file that isn't loaded), or null. */
     @Nullable
     default Component unavailable() {
@@ -102,6 +107,11 @@ public interface RoomSource {
         @Nullable
         public BlockPos finalRoom() {
             return dungeon.finalRoom();
+        }
+
+        @Override
+        public boolean startButton() {
+            return dungeon.file().startButton();
         }
 
         @Override
