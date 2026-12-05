@@ -4,7 +4,7 @@ import net.ledok.arenas_ld.ArenasLdMod;
 import net.ledok.arenas_ld.dungeon.run.RunParticipant.ParticipantStatus;
 import net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity;
 import net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity;
-import net.ledok.arenas_ld.dungeon.blockentity.RoomControllerBlockEntity;
+import net.ledok.arenas_ld.dungeon.room.RunRoom;
 import net.ledok.arenas_ld.dungeon.room.RoomEffectData;
 import net.ledok.arenas_ld.dungeon.room.RoomRewardConfig;
 import net.ledok.arenas_ld.util.BusyStateCompat;
@@ -77,11 +77,12 @@ public final class DungeonRunLifecycle {
             || !controller.getInstances().contains(dbsPos)
             || !controller.getInstanceDimension(dbsPos).equals(world.dimension())
             || controller.holdsInstance(new net.ledok.arenas_ld.activity.InstanceKey(world.dimension(), dbsPos))
-            || !(world.getBlockEntity(dbsPos) instanceof DungeonBossSpawnerBlockEntity dbs)
-            || roomNumber < 1 || roomNumber > dbs.getRooms().size()) return false;
-        BlockPos room = dbs.getRooms().get(roomNumber - 1);
-        if (!(world.getBlockEntity(room) instanceof RoomControllerBlockEntity roomController)
-            || roomController.getRespawnPositions().isEmpty()) return false;
+            || !(world.getBlockEntity(dbsPos) instanceof DungeonBossSpawnerBlockEntity dbs)) return false;
+        RoomSource source = RoomSource.of(world, dbs);
+        if (roomNumber < 1 || roomNumber > source.rooms().size()) return false;
+        BlockPos room = source.rooms().get(roomNumber - 1);
+        RunRoom roomController = source.room(room);
+        if (roomController == null || roomController.getRespawnPositions().isEmpty()) return false;
         DifficultyTier tier = controller.enabledTiers().stream().findFirst().orElse(DifficultyTier.NORMAL);
         return startRun(world, controller, dbsPos, List.of(player.getUUID()), tier, false,
             player.getScoreboardName(), List.of(), null, room) != null;
@@ -127,33 +128,36 @@ public final class DungeonRunLifecycle {
 
         // A dungeon with no rooms would count as cleared on its first tick and pay out in full.
         // Branching dungeons also need explicit Start/Final markers before a run may begin.
-        boolean branching = isBranching(world, dbs);
-        if (practiceRoom == null && (dbs.getRooms().isEmpty() || branching)) {
-            BlockPos startRoom = dbs.getAbsoluteStartRoomPos();
-            BlockPos finalRoom = dbs.getAbsoluteFinalRoomPos();
-            String errorKey = null;
-            if (dbs.getRooms().isEmpty()) {
-                errorKey = "message.arenas_ld.dungeon.no_rooms";
+        RoomSource source = RoomSource.of(world, dbs);
+        boolean branching = source.branching();
+        if (practiceRoom == null && (source.rooms().isEmpty() || branching)) {
+            BlockPos startRoom = source.startRoom();
+            BlockPos finalRoom = source.finalRoom();
+            Component error = source.unavailable();
+            if (error != null) {
+                // a linked dungeon file that isn't loaded
+            } else if (source.rooms().isEmpty()) {
+                error = Component.translatable("message.arenas_ld.dungeon.no_rooms");
             } else if (startRoom == null || finalRoom == null) {
-                errorKey = "message.arenas_ld.dungeon.no_start_final_marker";
-            } else if (!(world.getBlockEntity(startRoom) instanceof RoomControllerBlockEntity)) {
-                errorKey = "message.arenas_ld.dungeon.start_room_no_entrance";
+                error = Component.translatable("message.arenas_ld.dungeon.no_start_final_marker");
+            } else if (source.room(startRoom) == null) {
+                error = Component.translatable("message.arenas_ld.dungeon.start_room_no_entrance");
             } else {
                 // The way in: the start room needs at least one boundary door (a door no other
                 // room shares) — that's the one opened armed at run start.
                 BlockPos startRoomPos = startRoom;
-                boolean hasBoundaryDoor = RoomGraph.build(world, dbs).doorsOf(startRoomPos).stream()
+                boolean hasBoundaryDoor = RoomGraph.build(world, source).doorsOf(startRoomPos).stream()
                     .anyMatch(door -> door.partnerOf(startRoomPos) == null);
                 if (!hasBoundaryDoor) {
-                    errorKey = "message.arenas_ld.dungeon.start_room_no_entrance";
+                    error = Component.translatable("message.arenas_ld.dungeon.start_room_no_entrance");
                 }
             }
-            if (errorKey != null) {
-                net.ledok.arenas_ld.activity.StartDiagnostics.record(controller, Component.translatable(errorKey));
+            if (error != null) {
+                net.ledok.arenas_ld.activity.StartDiagnostics.record(controller, error);
                 for (UUID uuid : partyUuids) {
                     ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
                     if (player != null) {
-                        player.sendSystemMessage(Component.translatable(errorKey).withStyle(ChatFormatting.RED));
+                        player.sendSystemMessage(error.copy().withStyle(ChatFormatting.RED));
                     }
                 }
                 return null;
@@ -208,19 +212,19 @@ public final class DungeonRunLifecycle {
         // Freeze the per-player HP multiplier at run start — players leaving mid-run don't weaken it.
         run.setPartyHealthMultiplier(controller.resolvePartyHealthMultiplier(run.participants().size()));
 
-        for (BlockPos roomPos : dbs.getRooms()) {
-            BlockEntity roomBe = world.getBlockEntity(roomPos);
-            if (roomBe instanceof RoomControllerBlockEntity roomController) {
+        for (BlockPos roomPos : source.rooms()) {
+            RunRoom roomController = source.room(roomPos);
+            if (roomController != null) {
                 roomController.reset(world);
             }
         }
 
         // Branching: the start room begins like any other — its boundary doors (spawn-side,
         // shared with no other room) open armed/orange; doors into neighbor rooms stay shut.
-        if (!run.practice() && isBranching(world, dbs)
-                && world.getBlockEntity(dbs.getAbsoluteStartRoomPos()) instanceof RoomControllerBlockEntity startRoom) {
-            BlockPos startRoomPos = dbs.getAbsoluteStartRoomPos();
-            for (RoomGraph.Door door : RoomGraph.build(world, dbs).doorsOf(startRoomPos)) {
+        if (!run.practice() && branching && source.startRoom() != null
+                && source.room(source.startRoom()) instanceof RunRoom startRoom) {
+            BlockPos startRoomPos = source.startRoom();
+            for (RoomGraph.Door door : RoomGraph.build(world, source).doorsOf(startRoomPos)) {
                 if (door.partnerOf(startRoomPos) == null) {
                     startRoom.setDoorGroupState(world, door.anchor(), false, true);
                 }
@@ -234,7 +238,7 @@ public final class DungeonRunLifecycle {
         controller.startRun(dbsPos, run);
 
         BlockPos entrance = dbs.getAbsoluteEntrancePos();
-        if (practiceRoom != null && world.getBlockEntity(practiceRoom) instanceof RoomControllerBlockEntity room) {
+        if (practiceRoom != null && source.room(practiceRoom) instanceof RunRoom room) {
             targetLevel = world;
             entrance = room.getRespawnPositions().getFirst();
         }
@@ -285,8 +289,9 @@ public final class DungeonRunLifecycle {
                 }
             }
             if (world.getBlockEntity(run.dbsPos()) instanceof DungeonBossSpawnerBlockEntity dbs) {
-                for (BlockPos roomPos : dbs.getRooms()) {
-                    if (world.getBlockEntity(roomPos) instanceof RoomControllerBlockEntity room) {
+                RoomSource restored = RoomSource.of(world, dbs);
+                for (BlockPos roomPos : restored.rooms()) {
+                    if (restored.room(roomPos) instanceof RunRoom room) {
                         for (UUID mobUuid : room.getAliveMobs()) {
                             ArenasLdMod.DUNGEON_MANAGER.registerMob(mobUuid, run);
                         }
@@ -332,7 +337,8 @@ public final class DungeonRunLifecycle {
             return;
         }
 
-        List<BlockPos> rooms = dbs.getRooms();
+        RoomSource source = RoomSource.of(world, dbs);
+        List<BlockPos> rooms = source.rooms();
         if (rooms.isEmpty()) {
             // Every room was unlinked mid-run: nothing was cleared, so this is no win.
             handleLoss(world, controller, run, DungeonOutcome.LOSS_FORCED);
@@ -344,8 +350,8 @@ public final class DungeonRunLifecycle {
         }
 
         BlockPos currentRoomPos = rooms.get(run.currentRoomIndex());
-        BlockEntity roomBe = world.getBlockEntity(currentRoomPos);
-        if (!(roomBe instanceof RoomControllerBlockEntity room)) {
+        RunRoom room = source.room(currentRoomPos);
+        if (room == null) {
             return;
         }
 
@@ -388,7 +394,7 @@ public final class DungeonRunLifecycle {
     /** Branching mode iff the DBS has a Start or Final room marker set (doors are direction-free
      *  and can't tell the modes apart); legacy marker-less dungeons keep the index walk. */
     private static boolean isBranching(ServerLevel world, DungeonBossSpawnerBlockEntity dbs) {
-        return dbs.getAbsoluteStartRoomPos() != null || dbs.getAbsoluteFinalRoomPos() != null;
+        return RoomSource.of(world, dbs).branching();
     }
 
     private static final int ROOM_GRACE_TICKS = 60; // 3 s between lock-in and the first wave
@@ -401,14 +407,15 @@ public final class DungeonRunLifecycle {
     private static void tickBranching(ServerLevel world, DungeonControllerBlockEntity controller,
                                       DungeonRun run, DungeonBossSpawnerBlockEntity dbs) {
         BlockPos current = run.currentRoomPos();
+        RoomSource source = RoomSource.of(world, dbs);
 
         // ---- EXPLORING ----
         if (current == null) {
             Map<BlockPos, BlockPos> detection = run.entranceDetectionCache();
             if (detection == null) {
-                RoomGraph graph = RoomGraph.build(world, dbs);
+                RoomGraph graph = RoomGraph.build(world, source);
                 detection = graph.buildEntranceDetectionMap(roomPos ->
-                    world.getBlockEntity(roomPos) instanceof RoomControllerBlockEntity room
+                    source.room(roomPos) instanceof RunRoom room
                         && !room.isActivated() && !room.isCleared());
                 run.setEntranceDetectionCache(detection);
             }
@@ -448,13 +455,13 @@ public final class DungeonRunLifecycle {
                 evaluateRoomEntry(world, run, registrations, online);
             }
             if (RunHudSync.isSendTick(world)) {
-                sendRunHud(world, run, exploreHudLabel(run, dbs), net.ledok.arenas_ld.packet.RunHudPayload.NO_BOSS_HP);
+                sendRunHud(world, run, exploreHudLabel(run, source), net.ledok.arenas_ld.packet.RunHudPayload.NO_BOSS_HP);
             }
             return;
         }
 
-        BlockEntity roomBe = world.getBlockEntity(current);
-        if (!(roomBe instanceof RoomControllerBlockEntity room)) {
+        RunRoom room = source.room(current);
+        if (room == null) {
             // Controller broken/removed mid-run: treat as cleared so the party isn't caged.
             ArenasLdMod.LOGGER.warn("Dungeon run at {}: current room {} lost its controller; auto-clearing",
                 run.dbsPos(), current);
@@ -509,7 +516,8 @@ public final class DungeonRunLifecycle {
 
     /** Locks the party into the entered room and starts the grace countdown. */
     private static void beginRoomEntry(ServerLevel world, DungeonRun run, BlockPos roomPos, ServerPlayer enterer) {
-        if (!(world.getBlockEntity(roomPos) instanceof RoomControllerBlockEntity room)) {
+        RunRoom room = roomOf(world, run, roomPos);
+        if (room == null) {
             return;
         }
         run.setCurrentRoomPos(roomPos);
@@ -530,7 +538,7 @@ public final class DungeonRunLifecycle {
 
         // Rooms can be entered from any side: each player teleports to the respawn point
         // nearest their own position, so a party split across two doors enters on both sides.
-        boolean hasRespawns = !room.getRespawnPointOffsets().isEmpty();
+        boolean hasRespawns = !room.getRespawnPositions().isEmpty();
         for (UUID uuid : run.activeParticipantUuids()) {
             boolean isEnterer = uuid.equals(enterer.getUUID());
             if (isEnterer && !hasRespawns) {
@@ -557,7 +565,7 @@ public final class DungeonRunLifecycle {
     /** Room cleared (or unrecoverable): grant reward, unlock, and advance — win if it was the final room. */
     private static void finishRoom(ServerLevel world, DungeonControllerBlockEntity controller, DungeonRun run,
                                    DungeonBossSpawnerBlockEntity dbs, BlockPos roomPos,
-                                   @Nullable RoomControllerBlockEntity room) {
+                                   @Nullable RunRoom room) {
         if (run.practice()) {
             run.setOutcome(DungeonOutcome.WIN);
             broadcastToParty(world, run, Component.translatableWithFallback("message.arenas_ld.instance.test_complete",
@@ -573,12 +581,59 @@ public final class DungeonRunLifecycle {
         run.setCurrentRoomPos(null);
         run.setPendingGraceTicks(-1);
         run.invalidateEntranceDetectionCache();
-        if (roomPos.equals(dbs.getAbsoluteFinalRoomPos())) {
+        if (roomPos.equals(RoomSource.of(world, dbs).finalRoom())) {
             handleWin(world, controller, run);
             return;
         }
         net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(),
             null, null, net.minecraft.sounds.SoundEvents.PLAYER_LEVELUP, 0.6f, 1.4f);
+        if (room != null) {
+            autoStartNext(world, run, dbs, roomPos, room);
+        }
+    }
+
+    /**
+     * Auto start (4.50.0, LeDok 2026-12-05, for linear dungeons): when the cleared room has exactly one uncleared
+     * neighbor and that room has {@link net.ledok.arenas_ld.dungeon.room.RoomObjectiveConfig#autoStart}, the doors
+     * between them open fully and that room starts at once — no door to cross, no lock-in, no teleport; the usual 3 s
+     * "Get ready" countdown and spawn markers, then its first wave. Cleared rooms stay open behind the party, so it can
+     * fall back while mobs are alive. At a branch (two or more uncleared neighbors) nothing starts: the doors stay armed.
+     *
+     * @return whether a room was started
+     */
+    public static boolean autoStartNext(ServerLevel world, DungeonRun run, DungeonBossSpawnerBlockEntity dbs,
+                                 BlockPos clearedPos, RunRoom cleared) {
+        RoomSource source = RoomSource.of(world, dbs);
+        BlockPos next = null;
+        List<RoomGraph.Door> between = new ArrayList<>();
+        for (RoomGraph.Door door : RoomGraph.build(world, source).doorsOf(clearedPos)) {
+            BlockPos partner = door.partnerOf(clearedPos);
+            if (partner == null || !(source.room(partner) instanceof RunRoom other)
+                    || other.isCleared() || other.isActivated()) {
+                continue;
+            }
+            if (next != null && !next.equals(partner)) {
+                return false; // a branch: the party picks a side through the armed doors
+            }
+            next = partner;
+            between.add(door);
+        }
+        if (next == null || !(source.room(next) instanceof RunRoom nextRoom)
+                || !nextRoom.getObjective().autoStart()) {
+            return false;
+        }
+        for (RoomGraph.Door door : between) {
+            cleared.setDoorGroupState(world, door.anchor(), false, false);
+        }
+        clearEntryRegistrations(world, run);
+        run.setCurrentRoomPos(next);
+        run.setPendingGraceTicks(ROOM_GRACE_TICKS);
+        run.invalidateEntranceDetectionCache();
+        net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(),
+            Component.translatable("title.arenas_ld.dungeon.get_ready").withStyle(ChatFormatting.YELLOW), null,
+            net.minecraft.sounds.SoundEvents.NOTE_BLOCK_BELL.value(), 0.8f, 0.9f);
+        sendTelegraph(world, run, nextRoom.getFirstWaveSpawnPositions(world), ROOM_GRACE_TICKS);
+        return true;
     }
 
     /**
@@ -588,11 +643,12 @@ public final class DungeonRunLifecycle {
      * shared door of a previously-cleared neighbor from armed to fully open.
      */
     private static void openClearedRoomDoors(ServerLevel world, DungeonBossSpawnerBlockEntity dbs,
-                                             BlockPos roomPos, RoomControllerBlockEntity room) {
-        for (RoomGraph.Door door : RoomGraph.build(world, dbs).doorsOf(roomPos)) {
+                                             BlockPos roomPos, RunRoom room) {
+        RoomSource source = RoomSource.of(world, dbs);
+        for (RoomGraph.Door door : RoomGraph.build(world, source).doorsOf(roomPos)) {
             BlockPos partnerPos = door.partnerOf(roomPos);
             boolean partnerPending = partnerPos != null
-                && world.getBlockEntity(partnerPos) instanceof RoomControllerBlockEntity partner
+                && source.room(partnerPos) instanceof RunRoom partner
                 && !partner.isCleared();
             room.setDoorGroupState(world, door.anchor(), false, partnerPending);
         }
@@ -612,7 +668,7 @@ public final class DungeonRunLifecycle {
         int bestCount = 0;
         int bestRequired = 1;
         for (Map.Entry<BlockPos, Integer> entry : counts.entrySet()) {
-            int percent = world.getBlockEntity(entry.getKey()) instanceof RoomControllerBlockEntity room
+            int percent = roomOf(world, run, entry.getKey()) instanceof RunRoom room
                 ? room.getObjective().clampedEntryPercent()
                 : net.ledok.arenas_ld.dungeon.room.RoomObjectiveConfig.DEFAULT_ENTRY_PERCENT;
             int required = Math.max(1, (int) Math.ceil(online * percent / 100.0));
@@ -673,9 +729,9 @@ public final class DungeonRunLifecycle {
         return null;
     }
 
-    private static Component exploreHudLabel(DungeonRun run, DungeonBossSpawnerBlockEntity dbs) {
+    private static Component exploreHudLabel(DungeonRun run, RoomSource source) {
         Component base = Component.translatable("hud.arenas_ld.dungeon.explore",
-            run.clearedRooms().size(), dbs.getRooms().size());
+            run.clearedRooms().size(), source.rooms().size());
         if (run.entryWaitingRequired() > 1 && run.entryWaitingCount() > 0) {
             return base.copy().append(" · ").append(Component.translatable(
                 "hud.arenas_ld.dungeon.waiting", run.entryWaitingCount(), run.entryWaitingRequired()));
@@ -687,7 +743,7 @@ public final class DungeonRunLifecycle {
      * Puts a freshly spawned PROTECT target on the run's no-friendly-fire party team, so players
      * can't damage the mob they're defending. No-op when the room has no live target.
      */
-    private static void addProtectTargetToPartyTeam(ServerLevel world, DungeonRun run, RoomControllerBlockEntity room) {
+    private static void addProtectTargetToPartyTeam(ServerLevel world, DungeonRun run, RunRoom room) {
         UUID targetUuid = room.getProtectTargetUuid();
         if (targetUuid == null) {
             return;
@@ -701,17 +757,25 @@ public final class DungeonRunLifecycle {
 
     /** The run's current room controller (branching current room or legacy index), or {@code null}. */
     @Nullable
-    private static RoomControllerBlockEntity activeRoomController(ServerLevel world, DungeonBossSpawnerBlockEntity dbs, DungeonRun run) {
+    private static RunRoom activeRoomController(ServerLevel world, DungeonBossSpawnerBlockEntity dbs, DungeonRun run) {
+        RoomSource source = RoomSource.of(world, dbs);
         BlockPos roomPos = run.currentRoomPos();
         if (roomPos == null) {
-            List<BlockPos> rooms = dbs.getRooms();
+            List<BlockPos> rooms = source.rooms();
             int index = run.currentRoomIndex();
             if (index < 0 || index >= rooms.size()) {
                 return null;
             }
             roomPos = rooms.get(index);
         }
-        return world.getBlockEntity(roomPos) instanceof RoomControllerBlockEntity room ? room : null;
+        return source.room(roomPos);
+    }
+
+    /** The room at {@code pos} of the run's dungeon, or null (no boss spawner, no such room). */
+    @Nullable
+    private static RunRoom roomOf(ServerLevel world, DungeonRun run, BlockPos pos) {
+        return world.getBlockEntity(run.dbsPos()) instanceof DungeonBossSpawnerBlockEntity dbs
+            ? RoomSource.of(world, dbs).room(pos) : null;
     }
 
     /** Protect target HP% of the run's active room, or -1 when it has no live protect target. */
@@ -720,7 +784,7 @@ public final class DungeonRunLifecycle {
         if (!(dbsBe instanceof DungeonBossSpawnerBlockEntity dbs)) {
             return -1;
         }
-        RoomControllerBlockEntity room = activeRoomController(world, dbs, run);
+        RunRoom room = activeRoomController(world, dbs, run);
         return room != null ? room.getProtectTargetHealthPercent(world) : -1;
     }
 
@@ -884,7 +948,7 @@ public final class DungeonRunLifecycle {
         BlockPos room = run.currentRoomPos();
         if (room != null) {
             // Branching, locked into a room.
-            if (dbs != null && room.equals(dbs.getAbsoluteFinalRoomPos())) {
+            if (dbs != null && room.equals(RoomSource.of(world, dbs).finalRoom())) {
                 return Component.translatable("status.arenas_ld.dungeon.boss_room");
             }
             return Component.translatable(run.pendingGraceTicks() > 0
@@ -910,13 +974,13 @@ public final class DungeonRunLifecycle {
             return; // already won or lost: never report twice or overwrite the result
         }
         BlockEntity dbsBe = world.getBlockEntity(run.dbsPos());
-        if (dbsBe instanceof DungeonBossSpawnerBlockEntity dbs && !dbs.getRooms().isEmpty() && run.currentRoomIndex() < dbs.getRooms().size()) {
+        RoomSource lossSource = dbsBe instanceof DungeonBossSpawnerBlockEntity lossDbs ? RoomSource.of(world, lossDbs) : null;
+        if (lossSource != null && !lossSource.rooms().isEmpty() && run.currentRoomIndex() < lossSource.rooms().size()) {
             // Branching dungeons name their boss room explicitly; legacy = last room in the list.
-            BlockPos lastRoomPos = dbs.getAbsoluteFinalRoomPos() != null
-                ? dbs.getAbsoluteFinalRoomPos()
-                : dbs.getRooms().get(dbs.getRooms().size() - 1);
-            BlockEntity bossRoomBe = world.getBlockEntity(lastRoomPos);
-            if (bossRoomBe instanceof RoomControllerBlockEntity bossRoom) {
+            BlockPos lastRoomPos = lossSource.finalRoom() != null
+                ? lossSource.finalRoom()
+                : lossSource.rooms().get(lossSource.rooms().size() - 1);
+            if (lossSource.room(lastRoomPos) instanceof RunRoom bossRoom) {
                 for (UUID bossUuid : new ArrayList<>(bossRoom.getAliveMobs())) {
                     Entity entity = world.getEntity(bossUuid);
                     if (entity != null && entity.isAlive()) {
@@ -983,9 +1047,9 @@ public final class DungeonRunLifecycle {
         }
         BlockEntity managerDbsBe = world.getBlockEntity(run.dbsPos());
         if (managerDbsBe instanceof DungeonBossSpawnerBlockEntity managerDbs) {
-            for (BlockPos roomPos : managerDbs.getRooms()) {
-                BlockEntity roomBe = world.getBlockEntity(roomPos);
-                if (roomBe instanceof RoomControllerBlockEntity roomController) {
+            RoomSource managerSource = RoomSource.of(world, managerDbs);
+            for (BlockPos roomPos : managerSource.rooms()) {
+                if (managerSource.room(roomPos) instanceof RunRoom roomController) {
                     for (UUID mobUuid : roomController.getAliveMobs()) {
                         ArenasLdMod.DUNGEON_MANAGER.unregisterMob(mobUuid);
                     }
@@ -1023,9 +1087,9 @@ public final class DungeonRunLifecycle {
 
         BlockEntity dbsBe = world.getBlockEntity(run.dbsPos());
         if (dbsBe instanceof DungeonBossSpawnerBlockEntity dbs) {
-            for (BlockPos roomPos : dbs.getRooms()) {
-                BlockEntity roomBe = world.getBlockEntity(roomPos);
-                if (roomBe instanceof RoomControllerBlockEntity roomController) {
+            RoomSource resetSource = RoomSource.of(world, dbs);
+            for (BlockPos roomPos : resetSource.rooms()) {
+                if (resetSource.room(roomPos) instanceof RunRoom roomController) {
                     roomController.reset(world);
                 }
             }
@@ -1210,7 +1274,7 @@ public final class DungeonRunLifecycle {
         return out;
     }
 
-    private static void updateDungeonTimeBossBar(ServerLevel world, DungeonRun run, RoomControllerBlockEntity room) {
+    private static void updateDungeonTimeBossBar(ServerLevel world, DungeonRun run, RunRoom room) {
         // The HUD draws the countdown itself from remainingTicks, so the label only carries
         // objective context. The boss-HP slot shows a protect target's health, or the health
         // of the current wave's boss mob(s) — any mob flagged as boss, vanilla or modded.
@@ -1253,7 +1317,7 @@ public final class DungeonRunLifecycle {
      * Combined health of the room's live boss mobs as a whole percent (ceil'd so it never
      * reads 0% while a boss lives), or NO_BOSS_HP when the current wave has no boss.
      */
-    private static int roomBossHpPercent(ServerLevel world, RoomControllerBlockEntity room) {
+    private static int roomBossHpPercent(ServerLevel world, RunRoom room) {
         List<Entity> bosses = new ArrayList<>();
         for (UUID uuid : room.getBossMobs()) {
             Entity entity = world.getEntity(uuid);
@@ -1284,8 +1348,9 @@ public final class DungeonRunLifecycle {
         if (dbsLevel == null || !(dbsLevel.getBlockEntity(run.dbsPos()) instanceof DungeonBossSpawnerBlockEntity dbs)) {
             return;
         }
-        for (BlockPos roomPos : dbs.getRooms()) {
-            if (dbsLevel.getBlockEntity(roomPos) instanceof RoomControllerBlockEntity room && room.getAliveMobs().contains(parent)) {
+        RoomSource splitSource = RoomSource.of(dbsLevel, dbs);
+        for (BlockPos roomPos : splitSource.rooms()) {
+            if (splitSource.room(roomPos) instanceof RunRoom room && room.getAliveMobs().contains(parent)) {
                 if (room.getBossMobs().contains(parent)) {
                     room.trackBossMob(part.getUUID());
                 } else {
@@ -1358,7 +1423,7 @@ public final class DungeonRunLifecycle {
      * the economy inbox when available; effects and skill XP require the player to be online.
      */
     private static void grantRoomReward(ServerLevel world, DungeonControllerBlockEntity controller,
-                                        DungeonRun run, RoomControllerBlockEntity room) {
+                                        DungeonRun run, RunRoom room) {
         RoomRewardConfig reward = room.getRoomReward();
         if (reward.isEmpty()) {
             return;
@@ -1524,28 +1589,29 @@ public final class DungeonRunLifecycle {
         // Branching: the locked/pending room is authoritative; while EXPLORING, fall back to the
         // most recently cleared room that has a respawn point, so respawns track the party's
         // progress instead of dumping players back at the dungeon entrance.
+        RoomSource source = RoomSource.of(world, dbs);
         BlockPos branchingRoom = run.currentRoomPos();
         if (branchingRoom != null) {
-            return world.getBlockEntity(branchingRoom) instanceof RoomControllerBlockEntity room
+            return source.room(branchingRoom) instanceof RunRoom room
                 ? room.closestRespawnPos(near)
                 : null;
         }
-        if (isBranching(world, dbs)) {
+        if (source.branching()) {
             List<BlockPos> cleared = new ArrayList<>(run.clearedRooms());
             for (int i = cleared.size() - 1; i >= 0; i--) {
-                if (world.getBlockEntity(cleared.get(i)) instanceof RoomControllerBlockEntity clearedRoom
-                        && !clearedRoom.getRespawnPointOffsets().isEmpty()) {
+                if (source.room(cleared.get(i)) instanceof RunRoom clearedRoom
+                        && !clearedRoom.getRespawnPositions().isEmpty()) {
                     return clearedRoom.closestRespawnPos(near);
                 }
             }
             return null;
         }
-        List<BlockPos> rooms = dbs.getRooms();
+        List<BlockPos> rooms = source.rooms();
         int index = run.currentRoomIndex();
         if (index < 0 || index >= rooms.size()) {
             return null;
         }
-        return world.getBlockEntity(rooms.get(index)) instanceof RoomControllerBlockEntity room
+        return source.room(rooms.get(index)) instanceof RunRoom room
             ? room.closestRespawnPos(near)
             : null;
     }
@@ -1823,11 +1889,19 @@ public final class DungeonRunLifecycle {
         if (!(dbsBe instanceof DungeonBossSpawnerBlockEntity dbs)) {
             return chunks;
         }
+        if (dbs.getDungeonFileId() != null) {
+            // A file dungeon: its rooms' boxes, doors, respawns and mob positions.
+            net.ledok.arenas_ld.dungeon.file.FileDungeon file = dbs.fileDungeon();
+            if (file != null) {
+                chunks.addAll(file.chunks());
+            }
+            return chunks;
+        }
 
         for (BlockPos roomPos : dbs.getRooms()) {
             chunks.add(new ChunkPos(roomPos));
             BlockEntity roomBe = world.getBlockEntity(roomPos);
-            if (roomBe instanceof RoomControllerBlockEntity roomController) {
+            if (roomBe instanceof net.ledok.arenas_ld.dungeon.blockentity.RoomControllerBlockEntity roomController) {
                 for (BlockPos spawnerPos : roomController.getSpawnerPositions()) {
                     chunks.add(new ChunkPos(spawnerPos));
                     // Where the mobs stand, which can be chunks away from the spawner block: a held

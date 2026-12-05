@@ -183,6 +183,10 @@ public final class CompletionPayout {
             EndRewardPerks perks = EndRewardPerks.resolve(win.perkSnapshots(), uuid, player != null, mode.perks);
             List<RewardModifier> modifiers = RewardPayout.join(
                 RewardPayout.join(perks.modifiers(), RunRentals.rewardModifiers(win.stats(), uuid)), runModifiers);
+            String windowMode = mode == Mode.RAID ? "raid" : "dungeon";
+            int classLevel = player != null && puffishLoaded ? RaidExperiencePacing.classLevel(player) : -1;
+            // 4.49.2: a winner who gets no XP (10+ levels above) keeps their loot and currency: no conversions.
+            modifiers = XpLevelWindow.conversionsFor(modifiers, windowMode, classLevel, rewards.runLevel());
             RewardPayout payout = RewardPayout.compute(win.baseRolls(), rewards.currency(), rewards.skillXp(),
                 modifiers, true, world.random);
             // XP last, after every modifier and Prime: the raid pacing cap, then the level window (4.49.0). Both read the
@@ -191,8 +195,7 @@ public final class CompletionPayout {
                 if (mode == Mode.RAID) {
                     payout = RaidExperiencePacing.limit(payout, player, -1);
                 }
-                payout = XpLevelWindow.apply(payout, mode == Mode.RAID ? "raid" : "dungeon",
-                    RaidExperiencePacing.classLevel(player), rewards.runLevel());
+                payout = XpLevelWindow.apply(payout, windowMode, classLevel, rewards.runLevel());
             }
             Vec3 rollAt = player != null ? player.position() : win.origin();
             List<ItemStack> loot = new java.util.ArrayList<>(payout.rolls() <= 0 || !withLoot ? List.of()

@@ -49,39 +49,110 @@ public record RewardPayout(double baseRolls, double expectedRolls, int rolls, lo
             currencyConverted = true;
         }
         long currency = currencyConverted ? 0 : RewardMath.scale(currencyBase, RewardMath.multiplier(effective, Stat.CURRENCY));
-        int xp = RewardMath.scale(xpBase, RewardMath.multiplier(effective, Stat.XP));
+        // Normal XP and conversion XP are rounded apart (4.49.1), so the cap and the window can keep the conversion whole.
+        int xp = RewardMath.scale(xpBase, RewardMath.multiplier(effective.stream().filter(m -> !isConversion(m)).toList(), Stat.XP))
+            + conversionXp(xpBase, effective);
         return new RewardPayout(rollsBase == 0 ? 0 : baseRolls, expected, lootConverted ? 0 : RewardMath.rolls(expected, random.nextDouble()),
             baseCurrency, currency, baseXp, xp, List.copyOf(effective), lootConverted, currencyConverted);
     }
 
     /**
-     * This payout with its XP at most {@code cap} (4.49.0; raid XP pacing). The cut shows as a "Raid XP cap" XP modifier;
-     * loot and currency stay the same.
+     * This payout with its normal XP (base and bonuses) at most {@code cap} (raid XP pacing; 4.49.1). XP from
+     * conversions ("items to XP", "currency to XP") is never capped: players pay loot or currency for it, so it is added
+     * on top in full. With {@code baseOnly} the cap applies to the base XP before the bonuses, so every bonus counts.
+     * The cut shows as a "Raid XP cap" XP modifier, placed before the conversion lines.
      */
-    public RewardPayout withXpCap(int cap) {
-        if (xp <= cap) {
+    public RewardPayout withXpCap(int cap, boolean baseOnly) {
+        int base = xpBase();
+        double normalMultiplier = RewardMath.multiplier(normalXpModifiers(), Stat.XP);
+        int normal = normalXp();
+        int capped = baseOnly ? RewardMath.scale(Math.min(base, Math.max(0, cap)), normalMultiplier)
+            : Math.min(normal, Math.max(0, cap));
+        if (capped >= normal) {
             return this;
         }
-        return withXpShare(xp <= 0 ? 0 : (double) cap / xp, "raid_xp_cap", "message.arenas_ld.reward.source.raid_xp_cap",
-            Math.max(0, cap));
+        return scaleNormalXp(normal, capped, "raid_xp_cap", "message.arenas_ld.reward.source.raid_xp_cap");
+    }
+
+    /** {@link #withXpCap(int, boolean)} capping base and bonuses together (the default). */
+    public RewardPayout withXpCap(int cap) {
+        return withXpCap(cap, false);
     }
 
     /**
-     * This payout with its XP × {@code share} (4.49.0; the XP level window). The cut shows as an XP modifier named
-     * {@code name}; loot and currency stay the same. A share of 1 or more changes nothing.
+     * This payout with its normal XP × {@code share} (the XP level window; 4.49.0). Conversion XP is paid in full (4.49.1,
+     * as for the raid cap). The cut shows as an XP modifier named {@code name}; loot and currency stay the same. A share
+     * of 1 or more changes nothing.
      */
     public RewardPayout withXpShare(double share, String source, String name) {
         if (share >= 1.0 || xp <= 0) {
             return this;
         }
-        return withXpShare(share, source, name, (int) Math.floor(xp * Math.max(0, share)));
+        int normal = normalXp();
+        return scaleNormalXp(normal, (int) Math.floor(normal * Math.max(0, share)), source, name);
     }
 
-    private RewardPayout withXpShare(double share, String source, String name, int newXp) {
+    /** The XP that comes from conversions (loot or currency turned into XP); 0 without one. */
+    public int conversionXp() {
+        return Math.max(0, xp - normalXp());
+    }
+
+    /** The XP from base and bonuses, without conversions. */
+    public int normalXp() {
+        if (modifiers.stream().noneMatch(RewardPayout::isConversion)) {
+            return xp;
+        }
+        return Math.max(0, xp - Math.min(xp, conversionXp(xpBase(), modifiers)));
+    }
+
+    /** Cuts that limit normal XP only (raid cap, level window): they never scale the conversion XP. */
+    private static final java.util.Set<String> NORMAL_ONLY = java.util.Set.of("raid_xp_cap", "xp_level_window");
+
+    /** {@code base × Σ conversion bonuses × the more factors}: what the conversions add, rounded on their own. */
+    private static int conversionXp(int base, List<RewardModifier> modifiers) {
+        double increased = 0;
+        double more = 1;
+        for (RewardModifier modifier : modifiers) {
+            if (modifier.stat() != Stat.XP) {
+                continue;
+            }
+            if (isConversion(modifier) && modifier.kind() == RewardModifier.Kind.INCREASED) {
+                increased += modifier.value();
+            } else if (modifier.kind() == RewardModifier.Kind.MORE && !NORMAL_ONLY.contains(modifier.source())) {
+                more *= Math.max(0, modifier.value());
+            }
+        }
+        return increased <= 0 ? 0 : RewardMath.scale(base, increased * more);
+    }
+
+    private int xpBase() {
+        return (int) Math.max(0, baseXp + Math.round(RewardMath.flat(modifiers, Stat.XP)));
+    }
+
+    private List<RewardModifier> normalXpModifiers() {
+        return modifiers.stream().filter(m -> !isConversion(m)).toList();
+    }
+
+    /** An XP modifier a conversion added ("convert:loot", "convert:currency"). */
+    private static boolean isConversion(RewardModifier modifier) {
+        return modifier.stat() == Stat.XP && modifier.source() != null && modifier.source().startsWith("convert:");
+    }
+
+    /** Normal XP from {@code normal} to {@code newNormal}, conversions kept; the marker goes before the conversion lines. */
+    private RewardPayout scaleNormalXp(int normal, int newNormal, String source, String name) {
+        int conversions = Math.max(0, xp - normal);
+        double ratio = normal <= 0 ? 0 : (double) newNormal / normal;
         List<RewardModifier> all = new ArrayList<>(modifiers);
-        all.add(RewardModifier.more(Stat.XP, Math.max(0, share), source, name));
-        return new RewardPayout(baseRolls, expectedRolls, rolls, baseCurrency, currency, baseXp, newXp, List.copyOf(all),
-            lootConverted, currencyConverted);
+        int at = all.size();
+        for (int k = 0; k < all.size(); k++) {
+            if (isConversion(all.get(k))) {
+                at = k;
+                break;
+            }
+        }
+        all.add(at, RewardModifier.more(Stat.XP, Math.max(0, ratio), source, name));
+        return new RewardPayout(baseRolls, expectedRolls, rolls, baseCurrency, currency, baseXp,
+            Math.max(0, newNormal) + conversions, List.copyOf(all), lootConverted, currencyConverted);
     }
 
     private static String convertName(List<RewardModifier> modifiers, Stat stat) {

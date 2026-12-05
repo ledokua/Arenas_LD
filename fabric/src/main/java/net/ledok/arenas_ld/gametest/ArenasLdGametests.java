@@ -212,6 +212,21 @@ public final class ArenasLdGametests implements FabricGameTest {
     }
 
     @GameTest(template = EMPTY_STRUCTURE)
+    public void dungeonFileWorldChecks(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.DungeonFileGameTests.worldChecks(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void autoStart(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.AutoStartGameTests.autoStart(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 600)
+    public void fileDungeonRun(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.FileDungeonRunGameTests.fileDungeonRun(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
     public void doorGroups(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.ApiGameTests.doorGroups(helper);
     }

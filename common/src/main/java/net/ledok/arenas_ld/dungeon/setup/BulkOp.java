@@ -36,7 +36,8 @@ public sealed interface BulkOp {
     int F_PROTECT_MOB = 8;
     int F_ENTRY = 16;
     int F_MOB_CAP = 32;
-    int F_ALL = 63;
+    int F_AUTO_START = 64;
+    int F_ALL = 127;
 
     /** Scale factor bounds, in percent. */
     int MIN_PERCENT = 10;
@@ -114,7 +115,8 @@ public sealed interface BulkOp {
                 o.protectStationary(), o.protectOffset(), o.protectAttributes(),
                 has(F_ENTRY) ? v.entryPercent() : o.entryPercent(),
                 o.zoneCornerA(), o.zoneCornerB(),
-                has(F_MOB_CAP) ? v.maxAliveMobs() : o.maxAliveMobs());
+                has(F_MOB_CAP) ? v.maxAliveMobs() : o.maxAliveMobs(),
+                has(F_AUTO_START) ? v.autoStart() : o.autoStart());
             return withRoom(room, result, room.reward());
         }
 

@@ -97,7 +97,9 @@ public class CommandRegistry {
                     .then(argument("player", net.minecraft.commands.arguments.GameProfileArgument.gameProfile())
                         .executes(CommandRegistry::releaseRunTeam))))
             .then(net.ledok.arenas_ld.activity.InstanceCommands.node())
-            .then(net.ledok.arenas_ld.activity.InstanceOverview.roomNode());
+            .then(net.ledok.arenas_ld.activity.InstanceOverview.roomNode())
+            // 4.52.0: dungeon files (list, check).
+            .then(net.ledok.arenas_ld.dungeon.file.DungeonFileCommands.node());
 
         dispatcher.register(arenasLdNode);
         // Convenience top-level alias so players can simply type /exit.

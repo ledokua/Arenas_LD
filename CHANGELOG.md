@@ -1,5 +1,108 @@
 # Changelog
 
+## 4.53.1
+
+**Server only.** Includes 4.53.0.
+
+- **Flat loot rolls perk** (LeDok 2026-12-05: Prime = +2 rolls in dungeons and raids, not a percentage, since a dungeon
+  run drops far more than a raid): LuckPerms `arenas_ld.loot_flat`, or per mode `arenas_ld.<mode>.loot_flat`. It adds
+  N rolls to a run's completion payout (dungeon or raid win) before any percentage, once per run: room clears and arena
+  wave rows don't get it. The breakdown shows it as "<bonus_name> +2". Where it applies, the old
+  `dungeon_loot_rolls` / `raid_loot_rolls` keys are no longer read.
+- README: the old `arena_loot_rolls` key isn't read (the config's `arena_player_row_rolls` replaced it); the docs said
+  otherwise.
+- Unit test `LuckPermsFlatLootTest`.
+
+## 4.53.0
+
+Dungeon files, phase 3 of 5 (docs/PLAN-dungeon-files.md). **Server only.** Includes 4.52.0.
+
+- **File dungeons run.** `/arenasld dungeon link <id>` links a file to every instance (boss spawner) of its
+  `activity`; `link <id> <x y z>` links one boss spawner; `unlink <x y z>` and `unlink all <activity>` go back to the
+  linked Room Controllers. Refused while a run is in the instance. The link is saved on the boss spawner (it travels
+  with a pasted copy).
+- A linked instance takes its rooms from the file: spawns (same spawning as the Mob Spawner block, `boss: true`
+  marks bosses), doors (the phase blocks stay in the world), respawn points, objectives (PROTECT, SURVIVE,
+  REACH_ZONE, KILL_BOSS), rewards and auto start all work as with blocks. File dungeons always use the door graph
+  (start and final room). Linked Room Controllers are ignored.
+- Room run state is saved on the boss spawner, so a restart mid-run resumes. After `/reload` a changed file is used
+  from the next run; a run keeps the rooms it started with.
+- A linked file that isn't loaded refuses the run with a message; `/arenasld instance check` runs the file's world
+  checks on file-linked instances; `dungeon check` warns about instances not linked yet.
+- Internals: `RunRoom` (what the run asks of a room; the Room Controller and `FileRoom` implement it) and
+  `RoomSource` (block or file rooms) replace every `RoomControllerBlockEntity` lookup in the run lifecycle and the
+  room graph. Mob spawning moved into `RunMobSpawning`, shared by the block and file spawns.
+- Game test `fileDungeonRun` (a two-room file dungeon from start to win, with auto start and the saved state).
+
+## 4.52.0
+
+Dungeon files, phase 2 of 5 (docs/PLAN-dungeon-files.md). **Server only**; runs don't use the files yet (phase 3).
+Includes 4.51.0.
+
+- **Dungeon files load:** `data/<namespace>/arenas_ld/dungeons/<name>.json` from datapacks, and working copies in
+  `config/arenas_ld/dungeons/<namespace>/<name>.json` that win over the datapack file of the same id (LeDok
+  2026-12-05: the Dungeon Tool will edit those). Both load on `/reload`; a broken file is kept with its error.
+  Format: docs/DUNGEON-FILES.md; JSON schema: docs/dungeon-file.schema.json.
+- **`/arenasld dungeon list`** lists the loaded files; **`/arenasld dungeon check <id>`** checks one: the file itself
+  (rooms, unknown mobs and loot tables, waves and counts, boxes, PROTECT / REACH_ZONE setup, start entrance,
+  connections), then every loaded instance of its activity in the world (the anchor is a boss spawner, doors are
+  phase blocks, doorways connect every room to the start, no mob or respawn inside a block). Never loads chunks.
+  One line per finding, then one JSON line with stable codes for agents.
+- Tests: `DungeonFileTest` (parse, round trip, file checks, config copies), game test `dungeonFileWorldChecks`.
+
+## 4.51.0
+
+Dungeon files, phase 1 of 5 (docs/PLAN-dungeon-files.md, LeDok 2026-12-05). **No visible change**; server and
+client. Includes 4.50.0.
+
+- The room wave machine (alive and boss mobs, waves, SURVIVE / REACH_ZONE / PROTECT progress, activated and
+  cleared) moved out of the Room Controller block into `RoomState`, which runs against a `RoomHost` (the room's
+  objective, spawns, protect position and goal zone) and `RoomSpawn`s (a room's mob sources). The Room Controller is
+  one host, with its spawner blocks as spawns; rooms from dungeon files will be the other. The block's methods and
+  its save format are unchanged, so existing dungeons and saves work as before.
+- New unit test `RoomStateTest` (save round trip, tracking).
+
+## 4.50.0
+
+Room auto start for linear dungeons (LeDok, 2026-12-05). **Client and server update** (room screens). Includes 4.49.2.
+
+- **Auto start** (new room option, off by default): when the room before it is cleared, the door between opens fully and
+  this room starts at once. Nobody is teleported or locked in, and its first wave comes after the usual 3 s "Get
+  ready" countdown with spawn markers. Cleared rooms stay open behind the party, so it can fall back while mobs are
+  alive.
+  - Only when it is the cleared room's one uncleared neighbor. At a branch the doors open armed as before and the party
+    picks a side. The first room starts as before (walk in through the entrance).
+  - Set it on the Room Controller screen ("Auto start: On/Off" next to the entry share), in the instance overview's
+    room objective row, or for many rooms at once with Bulk edit (new "Auto start" field). Copy/paste and template
+    paste carry it.
+- New game test `autoStart` (linear start, option off, branch).
+
+## 4.49.2
+
+No XP, no conversion (LeDok, 2026-12-05). **Client and server update** (one lobby text; an older client falls back to
+English). Includes 4.49.1.
+
+- A winner the XP level window gives 0 XP (by default 10+ levels above the run) no longer has loot or currency
+  converted: "Items to XP", "Currency to XP" and other "to XP" picks are off for them, so they keep their loot and
+  currency. Players with some XP (25% band) still convert, and the conversion XP is paid in full (4.49.1).
+- The lobby's difficulty card says so: "Your level is 12 above this tier: no XP, so loot and currency are not converted".
+- `/arenasld activity rewards` dry runs follow the same rule.
+- LeDok's decision: the raid XP cap stays off (`raid_xp_min_wins_per_level` 0); the level window is the only XP limit.
+
+## 4.49.1
+
+Raid XP cap fix (LeDok, 2026-12-04, after Kohaj's report). **Server only.**
+
+- **Conversions are never capped:** XP from conversion modifiers ("items to XP", "currency to XP", any "X to XP") is
+  paid in full on top of the raid XP cap. The cap limits base XP plus the normal bonuses; the conversion XP is added
+  after it. The XP level window spares conversion XP the same way: the player paid loot or currency for it.
+  - Kohaj's case (class level 22, base 185, hardcore +25%, frozen ground +15%, speed run +10%, items to XP +80%,
+    cap 203): before, 426 was cut to 203; now 203 + 148 = 351.
+- The breakdown lists "Raid XP cap" (and the level window line) before the conversion line.
+- New config `raid_xp_cap_applies_to`: `"base_and_bonuses"` (default, as before) or `"base"` (the cap limits the
+  base XP only, so every bonus counts on top).
+- Normal XP and conversion XP are now rounded separately, so a payout with a conversion can differ by 1 XP from before.
+
 ## 4.49.0
 
 Progression after the season opening (LeDok, 2026-12-04). **Client and server update** (a new lobby packet).

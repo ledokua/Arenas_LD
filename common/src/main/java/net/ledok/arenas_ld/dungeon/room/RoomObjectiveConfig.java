@@ -42,7 +42,17 @@ import java.util.Optional;
 public record RoomObjectiveConfig(Type type, int surviveSeconds, int surviveWaveIntervalSeconds,
                                   String protectMobId, boolean protectStationary, Optional<BlockPos> protectOffset,
                                   List<AttributeData> protectAttributes, int entryPercent,
-                                  Optional<BlockPos> zoneCornerA, Optional<BlockPos> zoneCornerB, int maxAliveMobs) {
+                                  Optional<BlockPos> zoneCornerA, Optional<BlockPos> zoneCornerB, int maxAliveMobs,
+                                  boolean autoStart) {
+
+    /** The 4.44.0–4.49.x shape: no auto start. */
+    public RoomObjectiveConfig(Type type, int surviveSeconds, int surviveWaveIntervalSeconds, String protectMobId,
+                               boolean protectStationary, Optional<BlockPos> protectOffset,
+                               List<AttributeData> protectAttributes, int entryPercent,
+                               Optional<BlockPos> zoneCornerA, Optional<BlockPos> zoneCornerB, int maxAliveMobs) {
+        this(type, surviveSeconds, surviveWaveIntervalSeconds, protectMobId, protectStationary, protectOffset,
+            protectAttributes, entryPercent, zoneCornerA, zoneCornerB, maxAliveMobs, false);
+    }
 
     /** The pre-4.44.0 shape: no zone, no mob cap. */
     public RoomObjectiveConfig(Type type, int surviveSeconds, int surviveWaveIntervalSeconds, String protectMobId,
@@ -94,20 +104,33 @@ public record RoomObjectiveConfig(Type type, int surviveSeconds, int surviveWave
         Codec.INT.optionalFieldOf("entryPercent", DEFAULT_ENTRY_PERCENT).forGetter(RoomObjectiveConfig::entryPercent),
         BlockPos.CODEC.optionalFieldOf("zoneCornerA").forGetter(RoomObjectiveConfig::zoneCornerA),
         BlockPos.CODEC.optionalFieldOf("zoneCornerB").forGetter(RoomObjectiveConfig::zoneCornerB),
-        Codec.INT.optionalFieldOf("maxAliveMobs", 0).forGetter(RoomObjectiveConfig::maxAliveMobs)
+        Codec.INT.optionalFieldOf("maxAliveMobs", 0).forGetter(RoomObjectiveConfig::maxAliveMobs),
+        Codec.BOOL.optionalFieldOf("autoStart", false).forGetter(RoomObjectiveConfig::autoStart)
     ).apply(i, RoomObjectiveConfig::new));
 
     public RoomObjectiveConfig withProtectOffset(Optional<BlockPos> newOffset) {
         return new RoomObjectiveConfig(type, surviveSeconds, surviveWaveIntervalSeconds,
             protectMobId, protectStationary, newOffset, protectAttributes, entryPercent,
-            zoneCornerA, zoneCornerB, maxAliveMobs);
+            zoneCornerA, zoneCornerB, maxAliveMobs, autoStart);
     }
 
     /** The goal zone's corners (offsets from the controller); both empty clears it. */
     public RoomObjectiveConfig withZone(Optional<BlockPos> cornerA, Optional<BlockPos> cornerB) {
         return new RoomObjectiveConfig(type, surviveSeconds, surviveWaveIntervalSeconds,
             protectMobId, protectStationary, protectOffset, protectAttributes, entryPercent,
-            cornerA, cornerB, maxAliveMobs);
+            cornerA, cornerB, maxAliveMobs, autoStart);
+    }
+
+    /**
+     * This objective with {@code autoStart} (4.50.0): the room starts by itself as soon as the room before it is cleared
+     * — the door between opens fully, nobody is teleported or locked in, and the first wave comes after the usual 3 s
+     * countdown. Only when it is the cleared room's one uncleared neighbor (linear dungeons); at a branch the doors open
+     * armed as usual.
+     */
+    public RoomObjectiveConfig withAutoStart(boolean on) {
+        return new RoomObjectiveConfig(type, surviveSeconds, surviveWaveIntervalSeconds,
+            protectMobId, protectStationary, protectOffset, protectAttributes, entryPercent,
+            zoneCornerA, zoneCornerB, maxAliveMobs, on);
     }
 
     /**
@@ -135,7 +158,7 @@ public record RoomObjectiveConfig(Type type, int surviveSeconds, int surviveWave
             Math.clamp(surviveSeconds, 1, 3600), Math.clamp(surviveWaveIntervalSeconds, 5, 600),
             mob, protectStationary, current.protectOffset(), List.copyOf(attributes),
             Math.clamp(entryPercent, 1, 100), current.zoneCornerA(), current.zoneCornerB(),
-            Math.clamp(maxAliveMobs, 0, MAX_MOB_CAP));
+            Math.clamp(maxAliveMobs, 0, MAX_MOB_CAP), autoStart);
     }
 
     /** Whether both zone corners are set. */

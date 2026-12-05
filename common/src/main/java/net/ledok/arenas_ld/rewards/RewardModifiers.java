@@ -78,34 +78,72 @@ public final class RewardModifiers {
 
     // ── per player: LuckPerms ────────────────────────────────────────────────
 
+    /** A player's LuckPerms meta, as read for the perks (a seam for tests). */
+    interface Meta {
+        OptionalDouble number(String key);
+
+        java.util.OptionalInt integer(String key);
+
+        java.util.Optional<String> text(String key);
+    }
+
     /** {@code player}'s LuckPerms modifiers for {@code mode}; empty offline or without LuckPerms. */
     public static List<RewardModifier> luckPerms(UUID player, Mode mode) {
-        String name = LuckPermsCompat.metaString(player, "arenas_ld.bonus_name").orElse(RANK_NAME);
+        return fromMeta(new Meta() {
+            @Override
+            public OptionalDouble number(String key) {
+                return LuckPermsCompat.metaDouble(player, key);
+            }
+
+            @Override
+            public java.util.OptionalInt integer(String key) {
+                return LuckPermsCompat.metaInt(player, key);
+            }
+
+            @Override
+            public java.util.Optional<String> text(String key) {
+                return LuckPermsCompat.metaString(player, key);
+            }
+        }, mode);
+    }
+
+    /** The perks {@code meta} gives in {@code mode} (see the README's "LuckPerms reward perks"). */
+    static List<RewardModifier> fromMeta(Meta meta, Mode mode) {
+        String name = meta.text("arenas_ld.bonus_name").orElse(RANK_NAME);
         String prefix = "arenas_ld." + mode.name().toLowerCase(Locale.ROOT) + ".";
         List<RewardModifier> out = new ArrayList<>();
-        bonus(player, prefix, "loot_bonus").ifPresentOrElse(
-            v -> out.add(RewardModifier.increased(Stat.LOOT, v, "luckperms", name)),
-            () -> oldLootRolls(player, mode).ifPresent(v -> out.add(RewardModifier.increased(Stat.LOOT, v, "luckperms", name))));
-        bonus(player, prefix, "xp_bonus").ifPresentOrElse(
+        // 4.53.1 (LeDok 2026-12-05): flat loot rolls, "+2" whatever the base. Added to the base before any percentage,
+        // and only at a run's completion payout (RewardPayout drops flat bonuses for room clears and arena wave rows).
+        OptionalDouble flat = bonus(meta, prefix, "loot_flat");
+        flat.ifPresent(v -> out.add(new RewardModifier(Stat.LOOT, RewardModifier.Kind.FLAT, Math.clamp(v, 0.0, 20.0),
+            "luckperms", name)));
+        OptionalDouble lootBonus = bonus(meta, prefix, "loot_bonus");
+        if (lootBonus.isPresent()) {
+            out.add(RewardModifier.increased(Stat.LOOT, lootBonus.getAsDouble(), "luckperms", name));
+        } else if (flat.isEmpty()) {
+            // The old roll keys are the old way of the same perk: a flat bonus replaces them too.
+            oldLootRolls(meta, mode).ifPresent(v -> out.add(RewardModifier.increased(Stat.LOOT, v, "luckperms", name)));
+        }
+        bonus(meta, prefix, "xp_bonus").ifPresentOrElse(
             v -> out.add(RewardModifier.increased(Stat.XP, v, "luckperms", name)),
-            () -> oldMultiplier(player, "arenas_ld.xp_multiplier").ifPresent(v -> out.add(RewardModifier.increased(Stat.XP, v, "luckperms", name))));
-        bonus(player, prefix, "currency_bonus").ifPresentOrElse(
+            () -> oldMultiplier(meta, "arenas_ld.xp_multiplier").ifPresent(v -> out.add(RewardModifier.increased(Stat.XP, v, "luckperms", name))));
+        bonus(meta, prefix, "currency_bonus").ifPresentOrElse(
             v -> out.add(RewardModifier.increased(Stat.CURRENCY, v, "luckperms", name)),
-            () -> oldMultiplier(player, "arenas_ld.currency_multiplier").ifPresent(v -> out.add(RewardModifier.increased(Stat.CURRENCY, v, "luckperms", name))));
+            () -> oldMultiplier(meta, "arenas_ld.currency_multiplier").ifPresent(v -> out.add(RewardModifier.increased(Stat.CURRENCY, v, "luckperms", name))));
         out.removeIf(RewardModifier::isNeutral);
         return out;
     }
 
-    private static OptionalDouble bonus(UUID player, String modePrefix, String key) {
-        OptionalDouble perMode = LuckPermsCompat.metaDouble(player, modePrefix + key);
-        return perMode.isPresent() ? perMode : LuckPermsCompat.metaDouble(player, "arenas_ld." + key);
+    private static OptionalDouble bonus(Meta meta, String modePrefix, String key) {
+        OptionalDouble perMode = meta.number(modePrefix + key);
+        return perMode.isPresent() ? perMode : meta.number("arenas_ld." + key);
     }
 
     /**
      * The old integer roll key as an increased bonus over the base rolls. The old arena key is not read:
      * its ×3 for everyone is now the config's {@code arena_player_row_rolls}.
      */
-    private static OptionalDouble oldLootRolls(UUID player, Mode mode) {
+    private static OptionalDouble oldLootRolls(Meta meta, Mode mode) {
         String key = switch (mode) {
             case RAID -> "arenas_ld.raid_loot_rolls";
             case DUNGEON -> "arenas_ld.dungeon_loot_rolls";
@@ -114,7 +152,7 @@ public final class RewardModifiers {
         if (key == null) {
             return OptionalDouble.empty();
         }
-        var rolls = LuckPermsCompat.metaInt(player, key);
+        var rolls = meta.integer(key);
         if (rolls.isEmpty()) {
             return OptionalDouble.empty();
         }
@@ -123,8 +161,8 @@ public final class RewardModifiers {
         return OptionalDouble.of(Math.clamp(rolls.getAsInt(), 1, 10) / base - 1);
     }
 
-    private static OptionalDouble oldMultiplier(UUID player, String key) {
-        OptionalDouble multiplier = LuckPermsCompat.metaDouble(player, key);
+    private static OptionalDouble oldMultiplier(Meta meta, String key) {
+        OptionalDouble multiplier = meta.number(key);
         if (multiplier.isEmpty()) {
             return multiplier;
         }

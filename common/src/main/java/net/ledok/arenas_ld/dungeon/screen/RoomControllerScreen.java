@@ -98,6 +98,7 @@ public class RoomControllerScreen extends FitCanvasHandledScreen<RoomControllerS
     private int maxAliveMobsInput = 0;
     private String protectMobIdInput = "minecraft:villager";
     private boolean protectStationaryInput = true;
+    private boolean autoStartInput = false;
     private final List<net.ledok.arenas_ld.util.AttributeData> protectAttributesInput = new ArrayList<>();
     private String newAttrIdInput = "";
     private String newAttrValueInput = "";
@@ -494,6 +495,16 @@ public class RoomControllerScreen extends FitCanvasHandledScreen<RoomControllerS
 
         fieldRow.spacer();
 
+        // 4.50.0: start as soon as the room before is cleared (linear dungeons).
+        Button auto = ArenasUi.button(Component.translatable(autoStartInput
+            ? "gui.arenas_ld.room_controller.objective.auto_start_on"
+            : "gui.arenas_ld.room_controller.objective.auto_start_off"), () -> {
+                autoStartInput = !autoStartInput;
+                ArenasNetwork.sendToServer(new RoomSetObjectivePayload(menu.getBlockPos(), editedObjective(objectiveType)));
+            });
+        auto.tooltip(Component.translatable("screen.arenas_ld.room.auto_start.hint"));
+        fieldRow.item(auto);
+
         fieldRow.item(ArenasUi.button(Component.translatable("gui.arenas_ld.room_controller.button.set_time"), 64, 18,
             () -> ArenasNetwork.sendToServer(new RoomSetObjectivePayload(menu.getBlockPos(), editedObjective(objectiveType)))));
         return fieldRow;
@@ -521,6 +532,16 @@ public class RoomControllerScreen extends FitCanvasHandledScreen<RoomControllerS
         fieldRow.item(field);
 
         fieldRow.spacer();
+
+        // 4.50.0: start as soon as the room before is cleared (linear dungeons).
+        Button auto = ArenasUi.button(Component.translatable(autoStartInput
+            ? "gui.arenas_ld.room_controller.objective.auto_start_on"
+            : "gui.arenas_ld.room_controller.objective.auto_start_off"), () -> {
+                autoStartInput = !autoStartInput;
+                ArenasNetwork.sendToServer(new RoomSetObjectivePayload(menu.getBlockPos(), editedObjective(objectiveType)));
+            });
+        auto.tooltip(Component.translatable("screen.arenas_ld.room.auto_start.hint"));
+        fieldRow.item(auto);
 
         fieldRow.item(ArenasUi.button(Component.translatable("gui.arenas_ld.room_controller.button.set_time"), 64, 18,
             () -> ArenasNetwork.sendToServer(new RoomSetObjectivePayload(menu.getBlockPos(), editedObjective(objectiveType)))));
@@ -775,6 +796,7 @@ public class RoomControllerScreen extends FitCanvasHandledScreen<RoomControllerS
         maxAliveMobsInput = menu.getObjective().maxAliveMobs();
         protectMobIdInput = menu.getObjective().protectMobId();
         protectStationaryInput = menu.getObjective().protectStationary();
+        autoStartInput = menu.getObjective().autoStart();
         protectAttributesInput.clear();
         protectAttributesInput.addAll(menu.getObjective().protectAttributes());
     }
@@ -784,7 +806,7 @@ public class RoomControllerScreen extends FitCanvasHandledScreen<RoomControllerS
     private RoomObjectiveConfig editedObjective(RoomObjectiveConfig.Type type) {
         return new RoomObjectiveConfig(type, surviveSecondsInput, surviveIntervalInput,
             protectMobIdInput, protectStationaryInput, Optional.empty(), List.copyOf(protectAttributesInput),
-            entryPercentInput, Optional.empty(), Optional.empty(), maxAliveMobsInput);
+            entryPercentInput, Optional.empty(), Optional.empty(), maxAliveMobsInput, autoStartInput);
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────

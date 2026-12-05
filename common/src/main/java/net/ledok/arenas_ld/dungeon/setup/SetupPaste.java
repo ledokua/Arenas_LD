@@ -56,7 +56,7 @@ public final class SetupPaste {
         RoomObjectiveConfig objective = new RoomObjectiveConfig(base.type(), base.surviveSeconds(),
             base.surviveWaveIntervalSeconds(), base.protectMobId(), base.protectStationary(), place.protectOffset(),
             List.copyOf(base.protectAttributes()), base.entryPercent(), place.zoneCornerA(), place.zoneCornerB(),
-            base.maxAliveMobs());
+            base.maxAliveMobs(), base.autoStart());
         String name = PasteOption.NAME.in(mask) ? src.name() : dst.name();
         // Only what is taken from the clipboard is sanitized: the target's own values stay exactly as they are, so a
         // part left off is never reported (or written) as changed, and undo puts back the exact old values.
@@ -164,7 +164,8 @@ public final class SetupPaste {
     private static RoomObjectiveConfig settingsOnly(RoomObjectiveConfig cfg) {
         return new RoomObjectiveConfig(cfg.type(), cfg.surviveSeconds(), cfg.surviveWaveIntervalSeconds(),
             cfg.protectMobId(), cfg.protectStationary(), Optional.empty(), cfg.protectAttributes(),
-            RoomObjectiveConfig.DEFAULT_ENTRY_PERCENT, Optional.empty(), Optional.empty(), cfg.maxAliveMobs());
+            RoomObjectiveConfig.DEFAULT_ENTRY_PERCENT, Optional.empty(), Optional.empty(), cfg.maxAliveMobs(),
+            cfg.autoStart());
     }
 
     // ---- undo: revert only what the paste changed ----
@@ -192,7 +193,8 @@ public final class SetupPaste {
             List.of(a.zoneCornerA(), a.zoneCornerB()), List.of(n.zoneCornerA(), n.zoneCornerB()), "goal_zone", kept);
         RoomObjectiveConfig objective = new RoomObjectiveConfig(settings.type(), settings.surviveSeconds(),
             settings.surviveWaveIntervalSeconds(), settings.protectMobId(), settings.protectStationary(), protect,
-            List.copyOf(settings.protectAttributes()), entry, zone.get(0), zone.get(1), settings.maxAliveMobs());
+            List.copyOf(settings.protectAttributes()), entry, zone.get(0), zone.get(1), settings.maxAliveMobs(),
+            settings.autoStart());
 
         List<SpawnerSnapshot> spawners = new ArrayList<>();
         for (SpawnerSnapshot pasted : after.spawners()) {

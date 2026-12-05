@@ -43,7 +43,7 @@ import java.util.Iterator;
 import net.ledok.arenas_ld.platform.ExtendedMenuProvider;
 
 public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMenuProvider<RoomControllerData>,
-    net.ledok.arenas_ld.util.BrokenSave.Holder {
+    net.ledok.arenas_ld.util.BrokenSave.Holder, net.ledok.arenas_ld.dungeon.room.RunRoom {
 
     // ---- Fields ----
 
@@ -58,50 +58,15 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
     /** Respawn points for this room, relative to the controller. Rooms can be entered from any
      *  door, so several may be placed — entry and downed-player respawns pick the closest one. */
     private final List<BlockPos> respawnOffsets = new ArrayList<>();
-    private final Set<UUID> aliveMobs = new HashSet<>();
-    /** Subset of {@link #aliveMobs} spawned by a linked boss spawner. When this room has any and
-     *  they've all died, any remaining adds are discarded instead of requiring them to be killed too. */
-    private final Set<UUID> bossMobs = new HashSet<>();
-    private static final int NEXT_WAVE_DELAY_TICKS = 60; // 3 s between waves
-    /** Sorted distinct wave numbers of linked spawners, computed at activation. Empty = legacy single-wave. */
-    private final List<Integer> waveNumbers = new ArrayList<>();
-    private int currentWaveIndex = 0;
-    private int nextWaveDelayTicks = -1; // -1 = no countdown running
-    /** How many mobs the current wave spawned, for the low-wave glow threshold. 0 = no wave yet. */
-    private int currentWaveSize = 0;
-    /** Below this fraction of {@link #currentWaveSize} alive, the stragglers get the glow. */
-    private static final double GLOW_FRACTION = 0.15;
-    /** True while the current wave has a boss spawn; when all of the wave's bosses die,
-     *  its remaining adds are discarded instead of requiring them to be killed too. */
-    private boolean bossInCurrentWave = false;
-    /** Set for one poll when a between-wave countdown begins, so the lifecycle can telegraph
-     *  the next wave's spawn positions to clients. Transient — not persisted. */
-    private boolean waveCountdownJustStarted = false;
-    /** Transient: the last activation found nothing that could ever spawn (see {@link #activateOrClearIfEmpty}). */
-    private boolean lastActivationEmpty = false;
-    /** Transient: the "activation deferred" warning was logged since the last reset. */
-    private boolean deferredWarned = false;
+    /** The room's run state and wave machine (4.51.0: moved to {@link net.ledok.arenas_ld.dungeon.room.RoomState}, shared with file rooms). */
+    private final net.ledok.arenas_ld.dungeon.room.RoomState state = new net.ledok.arenas_ld.dungeon.room.RoomState(new Host());
     /** NBT key of the absolute position the room was saved at, to tell a pasted copy from the original. */
     private static final String SAVED_POS_KEY = "SavedPos";
-    private boolean activated = false;
-    private boolean cleared = false;
     private String roomName = "";
     /** Reward granted to each eligible player when this room is cleared. EMPTY = nothing. */
     private RoomRewardConfig roomReward = RoomRewardConfig.EMPTY;
     /** How this room clears. DEFAULT (kill everything) matches pre-objective behavior. */
     private RoomObjectiveConfig objective = RoomObjectiveConfig.DEFAULT;
-    /** SURVIVE countdown in ticks, set at activation. -1 = no timer running. */
-    private int surviveTicksRemaining = -1;
-    /** REACH_ZONE: ticks since activation, for the looping wave schedule (4.44.0). */
-    private int zoneTicksElapsed = 0;
-    /** REACH_ZONE: active players in the zone and how many it takes, for the HUD. Transient. */
-    private int zoneInside = 0;
-    private int zoneRequired = 1;
-    /** PROTECT target spawned at activation; null when none is alive/tracked. */
-    @Nullable private UUID protectTargetUuid = null;
-    /** Set for one poll when the protect target is found dead, so the lifecycle can fail the run.
-     *  Transient — not persisted (the persisted UUID re-detects death after a restart). */
-    private boolean protectTargetDied = false;
 
     // ---- Construction ----
 
@@ -164,68 +129,50 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
     }
 
     public Set<UUID> getAliveMobs() {
-        return Collections.unmodifiableSet(aliveMobs);
+        return state.aliveMobs();
     }
 
     /** Live boss-flagged mobs of the current wave (empty when the wave has none). */
     public Set<UUID> getBossMobs() {
-        return Collections.unmodifiableSet(bossMobs);
+        return state.bossMobs();
     }
 
     public boolean isActivated() {
-        return activated;
+        return state.activated();
     }
 
     public boolean isCleared() {
-        return cleared;
+        return state.cleared();
     }
 
     /** 1-based number of the wave currently in progress, for display. Always 1 for legacy/single-wave rooms. */
     public int getWaveDisplay() {
-        return waveNumbers.isEmpty() ? 1 : Math.min(currentWaveIndex + 1, waveNumbers.size());
+        return state.waveDisplay();
     }
 
     /** Total number of waves this room activated with. 1 for legacy/single-wave rooms. */
     public int getTotalWaves() {
-        return Math.max(1, waveNumbers.size());
-    }
-
-    private boolean isOnFinalWave() {
-        return currentWaveIndex >= waveNumbers.size() - 1;
+        return state.totalWaves();
     }
 
     /** SURVIVE countdown in ticks, or -1 when no timer is running. */
     public int getSurviveTicksRemaining() {
-        return surviveTicksRemaining;
-    }
-
-    /**
-     * True while waves loop and mob deaths don't clear the room: a running SURVIVE timer, or a REACH_ZONE room
-     * (with its zone set) that nobody has reached yet.
-     */
-    private boolean isSurviveLooping() {
-        return objective.type() == RoomObjectiveConfig.Type.SURVIVE && surviveTicksRemaining > 0
-            || isZoneLooping();
-    }
-
-    /** A REACH_ZONE room with a zone, activated and not cleared yet. */
-    private boolean isZoneLooping() {
-        return objective.type() == RoomObjectiveConfig.Type.REACH_ZONE && objective.hasZone() && activated && !cleared;
+        return state.surviveTicksRemaining();
     }
 
     /** Whether this room runs as a REACH_ZONE room now (its zone is set and it's going). */
     public boolean isReachZoneActive() {
-        return isZoneLooping();
+        return state.zoneLooping();
     }
 
     /** REACH_ZONE: active players in the zone at the last check. */
     public int getZoneInside() {
-        return zoneInside;
+        return state.zoneInside();
     }
 
     /** REACH_ZONE: active players needed in the zone at once. */
     public int getZoneRequired() {
-        return zoneRequired;
+        return state.zoneRequired();
     }
 
     /** Designer-facing name for this room, used for the ARMED hint and the DBS rooms list. May be blank. */
@@ -295,7 +242,7 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
         RoomObjectiveConfig merged = new RoomObjectiveConfig(from.type(), from.surviveSeconds(),
             from.surviveWaveIntervalSeconds(), from.protectMobId(), from.protectStationary(), objective.protectOffset(),
             List.copyOf(from.protectAttributes()), from.entryPercent(), objective.zoneCornerA(), objective.zoneCornerB(),
-            from.maxAliveMobs());
+            from.maxAliveMobs(), from.autoStart());
         copy.compare("reward", roomReward, source.roomReward);
         this.objective = merged;
         this.roomReward = source.roomReward;
@@ -313,7 +260,8 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
     private static RoomObjectiveConfig withoutPlaceAndEntry(RoomObjectiveConfig cfg) {
         return new RoomObjectiveConfig(cfg.type(), cfg.surviveSeconds(), cfg.surviveWaveIntervalSeconds(),
             cfg.protectMobId(), cfg.protectStationary(), Optional.empty(), cfg.protectAttributes(),
-            RoomObjectiveConfig.DEFAULT_ENTRY_PERCENT, Optional.empty(), Optional.empty(), cfg.maxAliveMobs());
+            RoomObjectiveConfig.DEFAULT_ENTRY_PERCENT, Optional.empty(), Optional.empty(), cfg.maxAliveMobs(),
+            cfg.autoStart());
     }
 
     /** Absolute PROTECT target spawn position, or {@code null} if none is configured. */
@@ -483,560 +431,99 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
         }
     }
 
-    // ---- Runtime operations (called by PC-3 methods + Phase E controller) ----
+    // ---- Runtime operations: RoomState (4.51.0) ----
     // Package-private so only same-package code can flip activated/cleared flags.
 
     void markActivated() {
-        activated = true;
-        setChanged();
+        state.markActivated();
     }
 
     void markCleared() {
-        cleared = true;
-        setChanged();
+        state.markCleared();
     }
 
     void clearRuntimeState() {
-        resetRuntimeFields();
+        state.resetFields();
         setChanged();
-    }
-
-    /** {@link #clearRuntimeState()} without {@code setChanged}, so a load can use it too. */
-    private void resetRuntimeFields() {
-        activated = false;
-        lastActivationEmpty = false;
-        deferredWarned = false;
-        cleared = false;
-        aliveMobs.clear();
-        bossMobs.clear();
-        waveNumbers.clear();
-        currentWaveIndex = 0;
-        nextWaveDelayTicks = -1;
-        currentWaveSize = 0;
-        bossInCurrentWave = false;
-        surviveTicksRemaining = -1;
-        zoneTicksElapsed = 0;
-        zoneInside = 0;
-        zoneRequired = 1;
-        protectTargetUuid = null;
-        protectTargetDied = false;
     }
 
     public void trackSpawnedMob(UUID uuid) {
-        aliveMobs.add(uuid);
-        setChanged();
+        state.trackSpawnedMob(uuid);
     }
 
     /** Like {@link #trackSpawnedMob(UUID)}, but also marks the mob as a boss for {@link #refreshAliveMobs}. */
     public void trackBossMob(UUID uuid) {
-        aliveMobs.add(uuid);
-        bossMobs.add(uuid);
-        setChanged();
+        state.trackBossMob(uuid);
     }
 
     void untrackSpawnedMob(UUID uuid) {
-        aliveMobs.remove(uuid);
-        bossMobs.remove(uuid);
-        setChanged();
+        state.untrackSpawnedMob(uuid);
     }
 
-    /**
-     * Spawn this room's mobs, applying the tier's health multiplier.
-     *
-     * <p>For each {@code BlockPos} in {@link #spawnerOffsets}:
-     * <ul>
-     *   <li>If the block entity at that position is a legacy {@code MobSpawnerBlockEntity},
-     *       call {@code spawnSingleScaled(world, tier.healthMultiplier())} on it.</li>
-     *   <li>If it's a legacy {@code DungeonBossSpawnerBlockEntity}, same call on that type.</li>
-     *   <li>Otherwise, log a warning and skip that position.</li>
-     * </ul>
-     *
-     * <p>Sets {@code activated=true} regardless of how many mobs actually spawned.
-     *
-     * <p>If {@code activated} is already true, this is a no-op and returns 0 (defensive against
-     * double-activation in case of a controller bug).
-     *
-     * @return the count of mobs that were spawned and tracked
-     */
+    /** Spawns this room's first wave with the tier's health multiplier (see RoomState#activate). */
     public int activate(ServerLevel world, TierConfig tier) {
         return activate(world, tier, 1.0);
     }
 
-    /**
-     * Like {@link #activate(ServerLevel, TierConfig)}, but the tier's health multiplier is further
-     * multiplied by {@code partyHealthMultiplier} (per-player HP scaling from the controller).
-     */
+    /** Like {@link #activate(ServerLevel, TierConfig)}, with the per-player HP multiplier on top. */
     public int activate(ServerLevel world, TierConfig tier, double partyHealthMultiplier) {
-        if (activated) return 0;
-        if (objective.type() == RoomObjectiveConfig.Type.REACH_ZONE && objective.hasZone()) {
-            waveNumbers.clear();
-            waveNumbers.addAll(collectWaveNumbers(world));
-            zoneTicksElapsed = 0;
-            currentWaveIndex = 0;
-            nextWaveDelayTicks = -1;
-            int spawned = waveNumbers.isEmpty() ? 0
-                : spawnWave(world, tier.healthMultiplier() * partyHealthMultiplier, waveNumbers.getFirst(), true).size();
-            markActivated();
-            return spawned;
-        }
-        lastActivationEmpty = false;
-        if (spawnerOffsets.isEmpty()) {
-            lastActivationEmpty = true;
-            warnDeferredOnce("RoomController at {} has no linked spawners; activation deferred");
-            return 0;
-        }
-
-        List<Integer> waves = collectWaveNumbers(world);
-        if (waves.isEmpty()) {
-            // No spawner block entity at any linked position (a broken link): kept deferred, as before.
-            warnDeferredOnce("RoomController at {} has no linked spawners; activation deferred");
-            return 0;
-        }
-
-        double healthMultiplier = tier.healthMultiplier() * partyHealthMultiplier;
-        // Walk forward past waves whose spawners are all broken so a bad first wave can't soft-lock activation.
-        for (int index = 0; index < waves.size(); index++) {
-            int spawned = spawnWave(world, healthMultiplier, waves.get(index), true).size();
-            if (spawned > 0) {
-                if (objective.type() == RoomObjectiveConfig.Type.REACH_ZONE && !objective.hasZone()) {
-                    ArenasLdMod.LOGGER.warn(
-                        "RoomController at {}: REACH_ZONE objective has no zone set; falling back to kill-all", worldPosition);
-                }
-                zoneTicksElapsed = 0;
-                waveNumbers.clear();
-                waveNumbers.addAll(waves);
-                currentWaveIndex = index;
-                nextWaveDelayTicks = -1;
-                if (objective.type() == RoomObjectiveConfig.Type.SURVIVE) {
-                    surviveTicksRemaining = Math.max(1, objective.surviveSeconds()) * 20;
-                }
-                if (objective.type() == RoomObjectiveConfig.Type.PROTECT) {
-                    spawnProtectTarget(world);
-                }
-                markActivated();
-                return spawned;
-            }
-        }
-        // The spawners are there but none produced a mob (a mob id a pack update removed, all broken).
-        lastActivationEmpty = true;
-        warnDeferredOnce("RoomController at {} linked spawners but spawned 0 mobs; activation deferred");
-        return 0;
+        return state.activate(world, tier, partyHealthMultiplier);
     }
 
-    /**
-     * The "activation deferred" warning, once per run: linear runs retry activation every tick, which logged
-     * it 20 times a second for the whole timer.
-     */
-    private void warnDeferredOnce(String message) {
-        if (!deferredWarned) {
-            deferredWarned = true;
-            ArenasLdMod.LOGGER.warn(message, worldPosition);
-        }
-    }
-
-    /**
-     * Linear runs: like {@link #activate(ServerLevel, TierConfig, double)}, but a room that can never spawn
-     * anything (no spawners linked, or its spawners yield 0 mobs) is marked activated + cleared, so its door
-     * opens instead of the run waiting out its timer. A linked position with no spawner block entity still
-     * defers.
-     */
+    /** Linear runs: a room that can never spawn anything clears (see RoomState#activateOrClearIfEmpty). */
     public int activateOrClearIfEmpty(ServerLevel world, TierConfig tier, double partyHealthMultiplier) {
-        int spawned = activate(world, tier, partyHealthMultiplier);
-        if (spawned == 0 && !activated && lastActivationEmpty) {
-            markActivated();
-            markCleared();
-            ArenasLdMod.LOGGER.warn("RoomController at {} auto-cleared (0 mobs spawned)", worldPosition);
-        }
-        return spawned;
+        return state.activateOrClearIfEmpty(world, tier, partyHealthMultiplier);
     }
 
-    /**
-     * Like {@link #activate(ServerLevel, TierConfig, double)}, but for lock-in rooms: a room that
-     * yields 0 mobs (no spawners, all broken) is marked activated + cleared instead of deferring,
-     * because under lock-in a deferred room is a cage with no key.
-     */
+    /** Lock-in rooms: a room that yields 0 mobs clears instead of deferring (see RoomState#activateOrAutoClear). */
     public int activateOrAutoClear(ServerLevel world, TierConfig tier, double partyHealthMultiplier) {
-        int spawned = activate(world, tier, partyHealthMultiplier);
-        if (spawned == 0 && !activated) {
-            markActivated();
-            markCleared();
-            ArenasLdMod.LOGGER.warn(
-                "RoomController at {} auto-cleared under lock-in (0 mobs spawned)", worldPosition);
-        }
-        return spawned;
+        return state.activateOrAutoClear(world, tier, partyHealthMultiplier);
     }
 
-    /** Sorted distinct wave numbers across all linked spawners; empty if no linked position is a spawner. */
-    private List<Integer> collectWaveNumbers(ServerLevel world) {
-        Set<Integer> waves = new java.util.TreeSet<>();
-        for (BlockPos absolutePos : getSpawnerPositions()) {
-            BlockEntity be = world.getBlockEntity(absolutePos);
-            if (be instanceof net.ledok.arenas_ld.dungeon.blockentity.MobSpawnerBlockEntity mobSpawner) {
-                waves.add(Math.max(1, mobSpawner.getEntityDefinition().wave()));
-            } else if (be instanceof net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity bossSpawner) {
-                waves.add(Math.max(1, bossSpawner.getEntityDefinition().wave()));
-            }
-        }
-        return new ArrayList<>(waves);
-    }
-
-    /**
-     * Spawn all mobs of linked spawners configured for {@code waveNumber} and track them.
-     * {@code logInvalid} limits the "not a spawner" warning to activation so it isn't
-     * re-logged for every later wave.
-     *
-     * @return the UUIDs of the mobs that were spawned and tracked
-     */
-    private List<UUID> spawnWave(ServerLevel world, double healthMultiplier, int waveNumber, boolean logInvalid) {
-        bossInCurrentWave = false;
-        List<UUID> spawned = new ArrayList<>();
-        // The room's mob cap (SURVIVE / REACH_ZONE): only as many as fit under it. Boss spawners always spawn.
-        int cap = objective.mobCap();
-        for (BlockPos absolutePos : getSpawnerPositions()) {
-            BlockEntity be = world.getBlockEntity(absolutePos);
-            if (be instanceof net.ledok.arenas_ld.dungeon.blockentity.MobSpawnerBlockEntity newMobSpawner) {
-                if (Math.max(1, newMobSpawner.getEntityDefinition().wave()) != waveNumber) continue;
-                int room = cap > 0 ? cap - aliveMobs.size() : Integer.MAX_VALUE;
-                if (room <= 0) continue;
-                for (LivingEntity entity : newMobSpawner.spawnScaled(world, healthMultiplier, room)) {
-                    trackSpawnedMob(entity.getUUID());
-                    spawned.add(entity.getUUID());
-                }
-            } else if (be instanceof net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity newBossSpawner) {
-                if (Math.max(1, newBossSpawner.getEntityDefinition().wave()) != waveNumber) continue;
-                LivingEntity entity = newBossSpawner.spawnSingleScaled(world, healthMultiplier);
-                if (entity != null) {
-                    trackBossMob(entity.getUUID());
-                    net.ledok.arenas_ld.stats.RunStats.markBoss(entity);
-                    bossInCurrentWave = true;
-                    spawned.add(entity.getUUID());
-                }
-            } else if (logInvalid) {
-                ArenasLdMod.LOGGER.warn(
-                    "RoomController at {}: linked position {} is not a spawner (got {})",
-                    worldPosition, absolutePos, be == null ? "null" : be.getClass().getSimpleName());
-            }
-        }
-        if (!spawned.isEmpty()) {
-            currentWaveSize = spawned.size();
-        }
-        return spawned;
-    }
-
-    /**
-     * When {@link #GLOW_FRACTION} or less of the current wave is left alive (10 mobs → the last
-     * one), the stragglers get a permanent glow so the party can find them. Per wave — the next
-     * wave's spawn resets the threshold. SURVIVE rooms never reach this (the timer clears them,
-     * leftovers don't need hunting down).
-     */
-    private void tickLowWaveGlow(ServerLevel world) {
-        if (aliveMobs.isEmpty() || currentWaveSize <= 0) {
-            return;
-        }
-        int threshold = Math.max(1, (int) Math.floor(currentWaveSize * GLOW_FRACTION));
-        if (aliveMobs.size() > threshold) {
-            return;
-        }
-        for (UUID uuid : aliveMobs) {
-            if (world.getEntity(uuid) instanceof LivingEntity living
-                && !living.hasEffect(net.minecraft.world.effect.MobEffects.GLOWING)) {
-                living.addEffect(new net.minecraft.world.effect.MobEffectInstance(
-                    net.minecraft.world.effect.MobEffects.GLOWING,
-                    net.minecraft.world.effect.MobEffectInstance.INFINITE_DURATION, 0, false, false));
-            }
-        }
-    }
-
-    /**
-     * Advance the wave state machine: once the current wave is dead (and it isn't the last),
-     * count down {@link #NEXT_WAVE_DELAY_TICKS}, then spawn the next non-empty wave. If every
-     * remaining wave spawns 0 mobs (broken spawners), the room is marked cleared instead of
-     * soft-locking. Called once per tick by the run lifecycle while the room is active.
-     *
-     * @return UUIDs of newly spawned mobs, for run registration; empty when nothing spawned
-     */
+    /** Advances the wave machine once per tick; returns newly spawned mobs (see RoomState#tickWaveProgression). */
     public List<UUID> tickWaveProgression(ServerLevel world, TierConfig tier, double partyHealthMultiplier) {
-        if (!activated || cleared) {
-            nextWaveDelayTicks = -1;
-            return List.of();
-        }
-        // SURVIVE runs on its own schedule: waves force-spawn at a fixed interval no matter what's
-        // still alive (no AFKing behind a leftover mob), and the timer — not mob deaths — ends the room.
-        if (surviveTicksRemaining > 0 && objective.type() == RoomObjectiveConfig.Type.SURVIVE) {
-            nextWaveDelayTicks = -1;
-            surviveTicksRemaining--;
-            if (surviveTicksRemaining == 0) {
-                discardAliveMobs(world);
-                markCleared();
-                return List.of();
-            }
-            int elapsed = Math.max(1, objective.surviveSeconds()) * 20 - surviveTicksRemaining;
-            return tickSurviveSchedule(world, tier, partyHealthMultiplier, elapsed);
-        }
-        // REACH_ZONE: the same looping schedule with no time limit; reaching the zone ends the room (tickReachZone).
-        if (isZoneLooping()) {
-            nextWaveDelayTicks = -1;
-            zoneTicksElapsed++;
-            if (zoneTicksElapsed % 200 == 0) {
-                setChanged(); // saved now and then (a restart resumes the schedule close to where it was)
-            }
-            return tickSurviveSchedule(world, tier, partyHealthMultiplier, zoneTicksElapsed);
-        }
-        tickLowWaveGlow(world);
-        if (!aliveMobs.isEmpty() || isOnFinalWave()) {
-            nextWaveDelayTicks = -1;
-            return List.of();
-        }
-        if (nextWaveDelayTicks < 0) {
-            nextWaveDelayTicks = NEXT_WAVE_DELAY_TICKS;
-            waveCountdownJustStarted = true;
-            setChanged();
-            return List.of();
-        }
-        if (--nextWaveDelayTicks > 0) {
-            return List.of();
-        }
-        nextWaveDelayTicks = -1;
-        double healthMultiplier = tier.healthMultiplier() * partyHealthMultiplier;
-        while (!isOnFinalWave()) {
-            currentWaveIndex++;
-            if (!spawnWave(world, healthMultiplier, waveNumbers.get(currentWaveIndex), false).isEmpty()) {
-                setChanged();
-                return List.copyOf(aliveMobs); // was empty before spawn → exactly the new mobs
-            }
-        }
-        markCleared();
-        discardProtectTarget(world);
-        return List.of();
+        return state.tickWaveProgression(world, tier, partyHealthMultiplier);
     }
 
-    /**
-     * SURVIVE wave schedule, derived from the survive timer so no extra state needs persisting:
-     * every {@code surviveWaveIntervalSeconds} of elapsed survive time the next wave (looping past
-     * the last back to the first) spawns on top of whatever is still alive, telegraphed
-     * {@link #NEXT_WAVE_DELAY_TICKS} in advance. Waves that spawn 0 (broken spawners) are skipped;
-     * the timer keeps running either way — it alone clears the room.
-     *
-     * @return UUIDs of newly spawned mobs, for run registration
-     */
-    private List<UUID> tickSurviveSchedule(ServerLevel world, TierConfig tier, double partyHealthMultiplier,
-                                           int elapsedTicks) {
-        if (waveNumbers.isEmpty()) {
-            return List.of();
-        }
-        int intervalTicks = Math.max(1, objective.surviveWaveIntervalSeconds()) * 20;
-        if (elapsedTicks <= 0) {
-            return List.of();
-        }
-        if ((elapsedTicks + NEXT_WAVE_DELAY_TICKS) % intervalTicks == 0) {
-            waveCountdownJustStarted = true;
-        }
-        if (elapsedTicks % intervalTicks != 0) {
-            return List.of();
-        }
-        double healthMultiplier = tier.healthMultiplier() * partyHealthMultiplier;
-        for (int attempts = 0; attempts < waveNumbers.size(); attempts++) {
-            currentWaveIndex = (currentWaveIndex + 1) % waveNumbers.size();
-            List<UUID> spawned = spawnWave(world, healthMultiplier, waveNumbers.get(currentWaveIndex), false);
-            if (!spawned.isEmpty()) {
-                setChanged();
-                return spawned;
-            }
-        }
-        return List.of();
-    }
-
-    /**
-     * REACH_ZONE, once per tick while the room runs: counts the active players (online, not downed) standing in
-     * the zone and clears the room once enough of them are in at once ({@code Required players %} of the active
-     * party, rounded up, at least 1). Remaining mobs are discarded then. The zone's edges show as particles.
-     */
+    /** REACH_ZONE: counts players in the zone and clears the room when enough are in. */
     public void tickReachZone(ServerLevel world, List<ServerPlayer> activePlayers) {
-        if (!isZoneLooping()) {
-            return;
-        }
-        net.minecraft.world.phys.AABB zone = getZoneBox();
-        if (zone == null) {
-            return;
-        }
-        int inside = 0;
-        for (ServerPlayer player : activePlayers) {
-            if (player.level() == world && player.getBoundingBox().intersects(zone)) {
-                inside++;
-            }
-        }
-        zoneInside = inside;
-        zoneRequired = Math.max(1, (int) Math.ceil(activePlayers.size() * objective.clampedEntryPercent() / 100.0));
-        if (!activePlayers.isEmpty() && inside >= zoneRequired) {
-            discardAliveMobs(world);
-            markCleared();
-            return;
-        }
-    }
-
-    /**
-     * Spawns the PROTECT objective's target mob at the configured position. On a missing position
-     * or invalid mob id the room falls back to plain kill-everything behavior (no target tracked),
-     * so a config mistake can never brick a run — it just logs.
-     */
-    private void spawnProtectTarget(ServerLevel world) {
-        BlockPos spawnPos = getProtectPos();
-        if (spawnPos == null) {
-            ArenasLdMod.LOGGER.warn(
-                "RoomController at {}: PROTECT objective has no position set; falling back to kill-all", worldPosition);
-            return;
-        }
-        Optional<net.minecraft.world.entity.EntityType<?>> type =
-            net.minecraft.world.entity.EntityType.byString(objective.protectMobId());
-        if (type.isEmpty()) {
-            ArenasLdMod.LOGGER.warn(
-                "RoomController at {}: invalid PROTECT mob id {}; falling back to kill-all",
-                worldPosition, objective.protectMobId());
-            return;
-        }
-        Entity created = type.get().create(world);
-        if (!(created instanceof LivingEntity living)) {
-            ArenasLdMod.LOGGER.warn(
-                "RoomController at {}: PROTECT mob {} is not a LivingEntity; falling back to kill-all",
-                worldPosition, objective.protectMobId());
-            return;
-        }
-        // Deliberately NOT on the arenas_dungeon mob team (wave mobs must be able to hurt it);
-        // the run lifecycle adds it to the party's no-friendly-fire team so players can't.
-        living.addTag(net.ledok.arenas_ld.util.RunEffects.NOT_A_FOE_TAG); // run modifiers leave it alone
-        net.ledok.arenas_ld.util.EntityEquipmentHelper.markRunMob(living);
-        if (objective.protectStationary() && living instanceof net.minecraft.world.entity.Mob mob) {
-            mob.setNoAi(true);
-        }
-        // Configured attributes are absolute — the target isn't scaled by tier or party size.
-        net.ledok.arenas_ld.util.EntityEquipmentHelper.applyScaledAttributes(
-            living, objective.protectAttributes(), world.registryAccess(), 1.0, 1.0, 1.0);
-        living.heal(living.getMaxHealth());
-        living.moveTo(spawnPos.getX() + 0.5, spawnPos.getY(), spawnPos.getZ() + 0.5, 0.0F, 0.0F);
-        if (world.addFreshEntity(living)) {
-            protectTargetUuid = living.getUUID();
-            protectTargetDied = false;
-            setChanged();
-        }
-    }
-
-    /** Removes the protect target from the world without failing the objective (room cleared / reset). */
-    private void discardProtectTarget(ServerLevel world) {
-        if (protectTargetUuid == null) {
-            return;
-        }
-        Entity target = world.getEntity(protectTargetUuid);
-        if (target != null && target.isAlive()) {
-            target.discard();
-        }
-        protectTargetUuid = null;
-        setChanged();
+        state.tickReachZone(world, activePlayers);
     }
 
     /** UUID of the alive protect target, or {@code null}. The lifecycle uses it for team assignment. */
     @Nullable
     public UUID getProtectTargetUuid() {
-        return protectTargetUuid;
+        return state.protectTargetUuid();
     }
 
     /** True exactly once after the protect target is found dead; reading it resets the flag. */
     public boolean pollProtectTargetDied() {
-        boolean died = protectTargetDied;
-        protectTargetDied = false;
-        return died;
+        return state.pollProtectTargetDied();
     }
 
     /** Protect target health as 0–100, or -1 when no target is alive/tracked. */
     public int getProtectTargetHealthPercent(ServerLevel world) {
-        if (protectTargetUuid == null) {
-            return -1;
-        }
-        return world.getEntity(protectTargetUuid) instanceof LivingEntity living && living.getMaxHealth() > 0.0F
-            ? Math.clamp(Math.round(living.getHealth() * 100.0F / living.getMaxHealth()), 0, 100)
-            : -1;
-    }
-
-    /**
-     * Whether {@code uuid} is a live mob of another dungeon instance's run. A room pasted from a live instance
-     * (before 4.46.0 nothing dropped its copied runtime state) holds that instance's mob UUIDs; resetting the
-     * copy must not despawn or unregister the original's mobs.
-     */
-    private boolean belongsToOtherRun(ServerLevel world, UUID uuid) {
-        net.ledok.arenas_ld.dungeon.run.DungeonRun run = ArenasLdMod.DUNGEON_MANAGER.getRunForEntity(uuid);
-        if (run == null) {
-            return false;
-        }
-        return !(run.dbsDimension().equals(world.dimension())
-            && world.getBlockEntity(run.dbsPos()) instanceof DungeonBossSpawnerBlockEntity dbs
-            && dbs.getRooms().contains(worldPosition));
-    }
-
-    /** Discards every tracked mob and unregisters it from the run. */
-    private void discardAliveMobs(ServerLevel world) {
-        for (UUID uuid : new ArrayList<>(aliveMobs)) {
-            if (belongsToOtherRun(world, uuid)) {
-                continue;
-            }
-            Entity entity = world.getEntity(uuid);
-            if (entity != null && entity.isAlive()) {
-                entity.discard();
-            }
-            ArenasLdMod.DUNGEON_MANAGER.unregisterMob(uuid);
-        }
-        aliveMobs.clear();
-        bossMobs.clear();
-        bossInCurrentWave = false;
-        setChanged();
+        return state.protectTargetHealthPercent(world);
     }
 
     /** True exactly once after a between-wave countdown starts; reading it resets the flag. */
     public boolean pollWaveCountdownStarted() {
-        boolean started = waveCountdownJustStarted;
-        waveCountdownJustStarted = false;
-        return started;
+        return state.pollWaveCountdownStarted();
     }
 
-    /**
-     * Configured spawn positions of the given wave, for client-side telegraphing. Approximation:
-     * every spawn offset of matching mob spawners (or the spawner itself when none are set) plus
-     * the boss spawn position of matching boss spawners.
-     */
+    /** Configured spawn positions of the given wave, for client-side telegraphing. */
     public List<BlockPos> getWaveSpawnPositions(ServerLevel world, int waveNumber) {
-        List<BlockPos> positions = new ArrayList<>();
-        for (BlockPos absolutePos : getSpawnerPositions()) {
-            BlockEntity be = world.getBlockEntity(absolutePos);
-            if (be instanceof MobSpawnerBlockEntity mobSpawner) {
-                if (Math.max(1, mobSpawner.getEntityDefinition().wave()) != waveNumber) continue;
-                List<BlockPos> offsets = mobSpawner.getEntityDefinition().spawnOffsets();
-                if (offsets.isEmpty()) {
-                    positions.add(absolutePos.above());
-                } else {
-                    for (BlockPos offset : offsets) {
-                        positions.add(absolutePos.offset(offset));
-                    }
-                }
-            } else if (be instanceof DungeonBossSpawnerBlockEntity bossSpawner) {
-                if (Math.max(1, bossSpawner.getEntityDefinition().wave()) != waveNumber) continue;
-                positions.add(BlockPos.containing(net.ledok.arenas_ld.util.EntityEquipmentHelper
-                    .resolveBossSpawnPos(absolutePos, bossSpawner.getEntityDefinition().spawnOffsets())));
-            }
-        }
-        return positions;
+        return state.waveSpawnPositions(world, waveNumber);
     }
 
     /** Spawn positions of the first wave that will actually fire on activation. */
     public List<BlockPos> getFirstWaveSpawnPositions(ServerLevel world) {
-        List<Integer> waves = collectWaveNumbers(world);
-        return waves.isEmpty() ? List.of() : getWaveSpawnPositions(world, waves.get(0));
+        return state.firstWaveSpawnPositions(world);
     }
 
-    /** Spawn positions of the next configured wave, or empty when on the final wave (unless a survive loop wraps back to the first). */
+    /** Spawn positions of the next configured wave (see RoomState#upcomingWaveSpawnPositions). */
     public List<BlockPos> getUpcomingWaveSpawnPositions(ServerLevel world) {
-        if (waveNumbers.isEmpty()) return List.of();
-        if (isOnFinalWave()) {
-            return isSurviveLooping() ? getWaveSpawnPositions(world, waveNumbers.get(0)) : List.of();
-        }
-        return getWaveSpawnPositions(world, waveNumbers.get(currentWaveIndex + 1));
+        return state.upcomingWaveSpawnPositions(world);
     }
 
     /**
@@ -1044,18 +531,7 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
      * Idempotent: safe to call on a not-yet-activated or already-reset room.
      */
     public void reset(ServerLevel world) {
-        for (UUID uuid : new ArrayList<>(aliveMobs)) {
-            if (belongsToOtherRun(world, uuid)) {
-                continue;
-            }
-            Entity entity = world.getEntity(uuid);
-            if (entity != null && entity.isAlive()) {
-                entity.discard();
-            }
-            ArenasLdMod.DUNGEON_MANAGER.unregisterMob(uuid);
-        }
-        discardProtectTarget(world);
-        clearRuntimeState();
+        state.reset(world);
         closeAllDoors(world);
     }
 
@@ -1101,102 +577,65 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
         net.ledok.arenas_ld.block.entity.PhaseBlockEntity.applyToDoor(world, doorAbsolute, solid, armed, true);
     }
 
-    /**
-     * Drop any aliveMobs UUIDs whose entities are dead, removed, in another dimension, or unloaded.
-     * Updates {@link #cleared} to true if this leaves {@code aliveMobs} empty (and the room was activated).
-     *
-     * <p>If this room has a linked boss spawner and every boss mob it tracked is now gone, any
-     * remaining adds are discarded on the spot — a boss fight ends the instant the boss dies, the
-     * adds don't need to be hunted down individually.
-     *
-     * <p>This is intended to be called once per tick by the controller (Phase E) during a run.
-     * It does NOT open the door — that's the controller's job after observing {@code isCleared()}.
-     */
+    /** Drops dead or gone mobs and clears the room when none are left (see RoomState#refreshAliveMobs). */
     public void refreshAliveMobs(ServerLevel world) {
         refreshAliveMobs(world, true);
     }
 
-    /**
-     * @param entitiesSettled whether the run's chunks have their entities loaded. While they don't
-     *                        (just after run start or a server restart), a mob or protect target
-     *                        that isn't found is kept: it is most likely still on disk, and dropping
-     *                        it would clear the room, or lose it, with the mobs still there.
-     */
+    /** @param entitiesSettled whether the run's chunks have their entities loaded */
     public void refreshAliveMobs(ServerLevel world, boolean entitiesSettled) {
         refreshAliveMobs(world, () -> entitiesSettled);
     }
 
-    /**
-     * Like {@link #refreshAliveMobs(ServerLevel, boolean)}, but asks whether the entities are
-     * settled only when a lookup misses (at most once per call), so a tick where every mob is found
-     * doesn't walk the run's held chunks.
-     */
+    /** Like {@link #refreshAliveMobs(ServerLevel, boolean)}, asking about the chunks only when a lookup misses. */
     public void refreshAliveMobs(ServerLevel world, java.util.function.BooleanSupplier entitiesSettledCheck) {
-        Boolean settledAnswer = null;
-        // PROTECT: notice the target dying before anything else this tick.
-        LivingEntity protectTarget = null;
-        if (protectTargetUuid != null && activated && !cleared) {
-            Entity targetEntity = world.getEntity(protectTargetUuid);
-            if (targetEntity instanceof LivingEntity livingTarget && livingTarget.isAlive() && !livingTarget.isRemoved()) {
-                protectTarget = livingTarget;
-            } else if (targetEntity == null && !(settledAnswer = entitiesSettledCheck.getAsBoolean())) {
-                // Not loaded yet; decide once it could be.
-            } else {
-                protectTargetUuid = null;
-                protectTargetDied = true;
-                setChanged();
-            }
+        state.refreshAliveMobs(world, entitiesSettledCheck);
+    }
+
+    /** This block as its room state's host. */
+    private final class Host implements net.ledok.arenas_ld.dungeon.room.RoomHost {
+        @Override
+        public BlockPos origin() {
+            return worldPosition;
         }
 
-        Iterator<UUID> it = aliveMobs.iterator();
-        boolean changed = false;
-        while (it.hasNext()) {
-            UUID uuid = it.next();
-            Entity entity = world.getEntity(uuid);
-            if (entity == null) {
-                if (settledAnswer == null) {
-                    settledAnswer = entitiesSettledCheck.getAsBoolean();
-                }
-                if (!settledAnswer) {
-                    continue; // not loaded yet, see above
-                }
-            }
-            // A run slime that died but hasn't split yet still holds the room: its parts come when it's removed.
-            if (entity == null || (!entity.isAlive() && !net.ledok.arenas_ld.util.RunSplits.pendingSplit(entity))
-                    || entity.isRemoved() || entity.level() != world) {
-                it.remove();
-                bossMobs.remove(uuid);
-                ArenasLdMod.DUNGEON_MANAGER.unregisterMob(uuid);
-                changed = true;
-            } else if (protectTarget != null
-                    && entity instanceof net.minecraft.world.entity.Mob mob
-                    && (mob.getTarget() == null || !mob.getTarget().isAlive())) {
-                // Idle wave mobs beeline the protect target; player aggro (revenge) overrides until it drops.
-                mob.setTarget(protectTarget);
-            }
+        @Override
+        public RoomObjectiveConfig objective() {
+            return objective;
         }
 
-        // All bosses of the current wave died → discard the wave's remaining adds on the spot.
-        if (bossInCurrentWave && bossMobs.isEmpty()) {
-            if (!aliveMobs.isEmpty()) {
-                discardAliveMobs(world);
+        @Override
+        public List<net.ledok.arenas_ld.dungeon.room.RoomSpawn> spawns(ServerLevel world) {
+            List<net.ledok.arenas_ld.dungeon.room.RoomSpawn> spawns = new ArrayList<>(spawnerOffsets.size());
+            for (BlockPos offset : spawnerOffsets) {
+                spawns.add(BlockRoomSpawn.at(world, worldPosition.offset(offset)));
             }
-            bossInCurrentWave = false;
-            changed = true;
-            // KILL_BOSS: the boss dying ends the room outright, waves left or not.
-            if (objective.type() == RoomObjectiveConfig.Type.KILL_BOSS && activated && !cleared) {
-                markCleared();
-                return;
-            }
+            return spawns;
         }
 
-        // A running SURVIVE timer owns the clear — dead waves loop instead (tickWaveProgression).
-        if (activated && !cleared && aliveMobs.isEmpty() && isOnFinalWave() && !isSurviveLooping()) {
-            markCleared();
-            discardProtectTarget(world);
-            return;
+        @Override
+        @Nullable
+        public BlockPos protectPos() {
+            return getProtectPos();
         }
-        if (changed) setChanged();
+
+        @Override
+        @Nullable
+        public net.minecraft.world.phys.AABB zoneBox() {
+            return getZoneBox();
+        }
+
+        @Override
+        public boolean ownedBy(ServerLevel world, net.ledok.arenas_ld.dungeon.run.DungeonRun run) {
+            return run.dbsDimension().equals(world.dimension())
+                && world.getBlockEntity(run.dbsPos()) instanceof DungeonBossSpawnerBlockEntity dbs
+                && dbs.getRooms().contains(worldPosition);
+        }
+
+        @Override
+        public void changed() {
+            setChanged();
+        }
     }
 
     // ---- NBT ----
@@ -1282,13 +721,15 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
     @Override
     protected void saveAdditional(CompoundTag nbt, HolderLookup.Provider registries) {
         super.saveAdditional(nbt, registries);
-        State state = new State(spawnerOffsets, doorOffsets,
-            new RespawnPoints(Optional.empty(), respawnOffsets), aliveMobs, bossMobs, activated, cleared, roomName,
-            waveNumbers, currentWaveIndex, nextWaveDelayTicks, bossInCurrentWave, roomReward,
+        net.ledok.arenas_ld.dungeon.room.RoomState.Saved run = this.state.save();
+        State saved = new State(spawnerOffsets, doorOffsets,
+            new RespawnPoints(Optional.empty(), respawnOffsets), run.aliveMobs(), run.bossMobs(), run.activated(),
+            run.cleared(), roomName, run.waveNumbers(), run.currentWaveIndex(), run.nextWaveDelayTicks(),
+            run.bossInCurrentWave(), roomReward,
             List.of() /* legacy entranceOffsets — merged into doorOffsets since the undirected-door rework */,
-            objective, new ObjectiveRuntime(surviveTicksRemaining, Optional.ofNullable(protectTargetUuid),
-                currentWaveSize, zoneTicksElapsed));
-        java.util.Optional<net.minecraft.nbt.Tag> encoded = State.CODEC.encodeStart(NbtOps.INSTANCE, state)
+            objective, new ObjectiveRuntime(run.surviveTicksRemaining(), run.protectTargetUuid(),
+                run.currentWaveSize(), run.zoneTicksElapsed()));
+        java.util.Optional<net.minecraft.nbt.Tag> encoded = State.CODEC.encodeStart(NbtOps.INSTANCE, saved)
             .resultOrPartial(err -> ArenasLdMod.LOGGER.error(
                 "Failed to save RoomController at {}: {}", worldPosition, err));
         // A save that failed to load keeps its settings; the room's progress is saved from memory, so it agrees with
@@ -1309,51 +750,42 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
                     brokenSave.keep(this, nbt.get("State"), err);
                     ArenasLdMod.LOGGER.error("Failed to load RoomController at {}: {}", worldPosition, err);
                 })
-                .ifPresent(state -> {
+                .ifPresent(saved -> {
                     brokenSave.markApplied();
                     spawnerOffsets.clear();
-                    spawnerOffsets.addAll(state.spawnerOffsets());
+                    spawnerOffsets.addAll(saved.spawnerOffsets());
                     doorOffsets.clear();
-                    doorOffsets.addAll(state.doorOffsets());
+                    doorOffsets.addAll(saved.doorOffsets());
                     // Pre-rework saves kept entrance doors in a second list; doors are
                     // direction-free now, so fold them in (positions, not groups — group-level
                     // dedupe happens wherever doors are consumed).
-                    for (BlockPos legacyEntrance : state.entranceOffsets()) {
+                    for (BlockPos legacyEntrance : saved.entranceOffsets()) {
                         if (!doorOffsets.contains(legacyEntrance)) {
                             doorOffsets.add(legacyEntrance);
                         }
                     }
                     respawnOffsets.clear();
-                    respawnOffsets.addAll(state.respawnPoints().offsets());
-                    state.respawnPoints().legacySingle().ifPresent(legacy -> {
+                    respawnOffsets.addAll(saved.respawnPoints().offsets());
+                    saved.respawnPoints().legacySingle().ifPresent(legacy -> {
                         if (!respawnOffsets.contains(legacy)) {
                             respawnOffsets.add(legacy);
                         }
                     });
-                    aliveMobs.clear();
-                    aliveMobs.addAll(state.aliveMobs());
-                    bossMobs.clear();
-                    bossMobs.addAll(state.bossMobs());
-                    activated = state.activated();
-                    cleared = state.cleared();
-                    roomName = state.roomName();
-                    waveNumbers.clear();
-                    waveNumbers.addAll(state.waveNumbers());
-                    currentWaveIndex = state.currentWaveIndex();
-                    nextWaveDelayTicks = state.nextWaveDelayTicks();
-                    bossInCurrentWave = state.bossInCurrentWave();
-                    roomReward = state.roomReward();
-                    objective = state.objective();
-                    surviveTicksRemaining = state.objectiveRuntime().surviveTicksRemaining();
-                    protectTargetUuid = state.objectiveRuntime().protectTargetUuid().orElse(null);
-                    currentWaveSize = state.objectiveRuntime().currentWaveSize();
-                    zoneTicksElapsed = state.objectiveRuntime().zoneTicksElapsed();
+                    roomName = saved.roomName();
+                    roomReward = saved.roomReward();
+                    objective = saved.objective();
+                    ObjectiveRuntime runtime = saved.objectiveRuntime();
+                    this.state.load(new net.ledok.arenas_ld.dungeon.room.RoomState.Saved(saved.aliveMobs(),
+                        saved.bossMobs(), saved.activated(), saved.cleared(), saved.waveNumbers(),
+                        saved.currentWaveIndex(), saved.nextWaveDelayTicks(), saved.bossInCurrentWave(),
+                        runtime.surviveTicksRemaining(), runtime.protectTargetUuid(), runtime.currentWaveSize(),
+                        runtime.zoneTicksElapsed()));
                 });
             // Saved somewhere else: a WorldEdit/Axiom paste of a live instance. Its mobs, protect target and
             // progress are the source room's, so the copy starts idle (nothing discarded: they aren't ours).
             if (nbt.contains(SAVED_POS_KEY, net.minecraft.nbt.Tag.TAG_LONG)
                     && nbt.getLong(SAVED_POS_KEY) != worldPosition.asLong()) {
-                resetRuntimeFields();
+                this.state.resetFields();
             }
         }
     }

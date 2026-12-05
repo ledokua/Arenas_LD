@@ -3,7 +3,6 @@ package net.ledok.arenas_ld.dungeon.run;
 import net.ledok.arenas_ld.ArenasLdMod;
 import net.ledok.arenas_ld.block.entity.PhaseBlockEntity;
 import net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity;
-import net.ledok.arenas_ld.dungeon.blockentity.RoomControllerBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -59,12 +58,18 @@ public final class RoomGraph {
     }
 
     public static RoomGraph build(ServerLevel world, DungeonBossSpawnerBlockEntity dbs) {
+        return build(world, RoomSource.of(world, dbs));
+    }
+
+    /** The door graph of {@code source}'s rooms (4.53.0: block or file rooms). */
+    public static RoomGraph build(ServerLevel world, RoomSource source) {
         List<BlockPos> roomPositions = new ArrayList<>();
         // LinkedHashMap: door iteration order follows discovery order, keeping logs/UI stable.
         Map<BlockPos, Door> doorsByAnchor = new LinkedHashMap<>();
 
-        for (BlockPos roomPos : dbs.getRooms()) {
-            if (!(world.getBlockEntity(roomPos) instanceof RoomControllerBlockEntity room)) {
+        for (BlockPos roomPos : source.rooms()) {
+            net.ledok.arenas_ld.dungeon.room.RunRoom room = source.room(roomPos);
+            if (room == null) {
                 continue;
             }
             roomPositions.add(roomPos);

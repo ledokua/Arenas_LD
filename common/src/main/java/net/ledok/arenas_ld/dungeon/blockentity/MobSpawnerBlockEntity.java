@@ -153,58 +153,8 @@ public class MobSpawnerBlockEntity extends BlockEntity implements AttributeProvi
 
     /** {@link #spawnScaled(ServerLevel, double)}, at most {@code limit} mobs (a room's mob cap, 4.44.0). */
     public List<LivingEntity> spawnScaled(ServerLevel world, double healthMultiplier, int limit) {
-        Optional<EntityType<?>> entityTypeOpt = EntityType.byString(this.entityDefinition.mobId());
-        if (entityTypeOpt.isEmpty()) {
-            ArenasLdMod.LOGGER.warn("MobSpawner: invalid mob ID {} at {}", entityDefinition.mobId(), worldPosition);
-            return List.of();
-        }
-
-        List<BlockPos> offsets = this.entityDefinition.spawnOffsets();
-        int count = Math.min(Math.max(1, this.entityDefinition.spawnCount()), Math.max(0, limit));
-        List<LivingEntity> result = new ArrayList<>(count);
-
-        for (int i = 0; i < count; i++) {
-            Entity mob = entityTypeOpt.get().create(world);
-            if (!(mob instanceof LivingEntity living)) {
-                ArenasLdMod.LOGGER.warn("MobSpawner: not a LivingEntity: {}", entityDefinition.mobId());
-                continue;
-            }
-
-            net.ledok.arenas_ld.util.RunSplits.applyNbt(living, this.entityDefinition.nbt());
-            EntityEquipmentHelper.applyScaledAttributes(
-                living, this.entityDefinition.attributes(), world.registryAccess(), healthMultiplier, 1.0, 1.0);
-
-            EntityEquipmentHelper.applyAllEquipment(living, entityDefinition.equipment());
-
-            living.heal(living.getMaxHealth());
-            // Owned by the run: never let vanilla despawn these (e.g. when the solo player goes
-            // SPECTATOR on down, mobs would otherwise hard-despawn and the room would falsely
-            // clear) nor convert them (zombie → drowned would swap the tracked UUID).
-            EntityEquipmentHelper.markRunMob(living);
-            net.ledok.arenas_ld.util.RunSplits.markRoot(living, this.entityDefinition.splitStrength());
-            // For its minions: what reached its own health (damage to players is scaled per run).
-            net.ledok.arenas_ld.util.RunMinions.recordScale(living, this,
-                EntityEquipmentHelper.setsMaxHealth(this.entityDefinition.attributes()) ? healthMultiplier : 1.0, 1.0);
-
-            double spawnX, spawnY, spawnZ;
-            if (offsets.isEmpty()) {
-                spawnX = worldPosition.getX() + 0.5;
-                spawnY = worldPosition.getY() + 1;
-                spawnZ = worldPosition.getZ() + 0.5;
-            } else {
-                BlockPos offset = offsets.get(i % offsets.size());
-                spawnX = worldPosition.getX() + offset.getX() + 0.5;
-                spawnY = worldPosition.getY() + offset.getY();
-                spawnZ = worldPosition.getZ() + offset.getZ() + 0.5;
-            }
-            living.moveTo(spawnX, spawnY, spawnZ, world.random.nextFloat() * 360.0F, 0.0F);
-
-            if (world.addFreshEntity(living)) {
-                addToArenasTeam(world, living);
-                result.add(living);
-            }
-        }
-        return result;
+        return RunMobSpawning.spawn(world, entityDefinition, worldPosition, healthMultiplier, limit, scaleMinions,
+            false, worldPosition);
     }
 
     static void addToArenasTeam(ServerLevel world, LivingEntity living) {

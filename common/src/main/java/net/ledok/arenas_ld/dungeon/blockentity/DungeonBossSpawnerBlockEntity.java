@@ -71,6 +71,12 @@ public class DungeonBossSpawnerBlockEntity extends BlockEntity implements Attrib
     /** Branching mode markers: the room players enter first, and the room whose clear wins the run. */
     @Nullable private BlockPos startRoomOffset = null;
     @Nullable private BlockPos finalRoomOffset = null;
+    /** 4.53.0: the dungeon file this instance runs (docs/DUNGEON-FILES.md); null = the linked Room Controllers. */
+    @Nullable private net.minecraft.resources.ResourceLocation dungeonFileId = null;
+    /** The file placed here, built on first use and kept while a run is in it (see {@link #fileDungeon()}). */
+    @Nullable private net.ledok.arenas_ld.dungeon.file.FileDungeon fileDungeon = null;
+    /** File room states loaded from the save, applied when the file dungeon is built. */
+    private final java.util.Map<String, net.ledok.arenas_ld.dungeon.room.RoomState.Saved> savedFileRooms = new java.util.HashMap<>();
 
     public DungeonBossSpawnerBlockEntity(BlockPos pos, BlockState state) {
         super(BlockEntitiesRegistry.DUNGEON_BOSS_SPAWNER_BLOCK_ENTITY, pos, state);
@@ -85,6 +91,53 @@ public class DungeonBossSpawnerBlockEntity extends BlockEntity implements Attrib
     }
 
     public EntityDefinition getEntityDefinition() { return entityDefinition; }
+
+    /** The linked dungeon file's id, or null for a block-built dungeon. */
+    @Nullable
+    public net.minecraft.resources.ResourceLocation getDungeonFileId() {
+        return dungeonFileId;
+    }
+
+    /**
+     * Links a dungeon file (null unlinks). Runs then take their rooms from the file and ignore linked Room
+     * Controllers. Don't change it during a run: the run's room states go.
+     */
+    public void setDungeonFileId(@Nullable net.minecraft.resources.ResourceLocation id) {
+        if (java.util.Objects.equals(id, dungeonFileId)) {
+            return;
+        }
+        this.dungeonFileId = id;
+        this.fileDungeon = null;
+        this.savedFileRooms.clear();
+        markDirtyAndSync();
+    }
+
+    /**
+     * The linked file placed at this spawner, or null when no file is linked or it isn't loaded (or doesn't parse).
+     * Built from the loaded file on first use; rebuilt from a newer file (after {@code /reload}) only while no room
+     * is running or cleared, so a run keeps the rooms it started with.
+     */
+    @Nullable
+    public net.ledok.arenas_ld.dungeon.file.FileDungeon fileDungeon() {
+        if (dungeonFileId == null) {
+            return null;
+        }
+        if (fileDungeon != null && !fileDungeon.idle()) {
+            return fileDungeon;
+        }
+        var entry = net.ledok.arenas_ld.dungeon.file.DungeonFiles.get(dungeonFileId);
+        var file = entry == null ? null : entry.file();
+        if (file == null) {
+            fileDungeon = null;
+            return null;
+        }
+        if (fileDungeon == null || fileDungeon.file() != file) {
+            fileDungeon = net.ledok.arenas_ld.dungeon.file.FileDungeon.build(dungeonFileId, file, worldPosition,
+                savedFileRooms, this::setChanged);
+            savedFileRooms.clear();
+        }
+        return fileDungeon;
+    }
 
     public void setEntityDefinition(EntityDefinition def) {
         this.entityDefinition = def;
@@ -305,6 +358,17 @@ public class DungeonBossSpawnerBlockEntity extends BlockEntity implements Attrib
                     "Failed to save DungeonBossSpawner at {}: {}", worldPosition, err))
                 .ifPresent(tag -> nbt.put("State", tag));
         }
+        if (dungeonFileId != null) {
+            nbt.putString("DungeonFile", dungeonFileId.toString());
+            var states = fileDungeon != null ? fileDungeon.save() : savedFileRooms;
+            if (!states.isEmpty()) {
+                CompoundTag rooms = new CompoundTag();
+                var ops = registries.createSerializationContext(NbtOps.INSTANCE);
+                states.forEach((key, saved) -> net.ledok.arenas_ld.dungeon.room.RoomState.Saved.CODEC
+                    .encodeStart(ops, saved).result().ifPresent(tag -> rooms.put(key, tag)));
+                nbt.put("FileRooms", rooms);
+            }
+        }
     }
 
     @Override
@@ -327,6 +391,22 @@ public class DungeonBossSpawnerBlockEntity extends BlockEntity implements Attrib
                     this.startRoomOffset = state.startRoomOffset().orElse(null);
                     this.finalRoomOffset = state.finalRoomOffset().orElse(null);
                 });
+        }
+        var fileId = nbt.contains("DungeonFile") ? net.minecraft.resources.ResourceLocation.tryParse(nbt.getString("DungeonFile")) : null;
+        if (!java.util.Objects.equals(fileId, dungeonFileId)) {
+            fileDungeon = null;
+        }
+        dungeonFileId = fileId;
+        savedFileRooms.clear();
+        if (fileId != null && fileDungeon == null && nbt.contains("FileRooms")) {
+            CompoundTag rooms = nbt.getCompound("FileRooms");
+            var ops = registries.createSerializationContext(NbtOps.INSTANCE);
+            for (String key : rooms.getAllKeys()) {
+                net.ledok.arenas_ld.dungeon.room.RoomState.Saved.CODEC.parse(ops, rooms.get(key))
+                    .resultOrPartial(err -> ArenasLdMod.LOGGER.error("Failed to load file room {} of the dungeon at {}: {}",
+                        key, worldPosition, err))
+                    .ifPresent(saved -> savedFileRooms.put(key, saved));
+            }
         }
     }
 

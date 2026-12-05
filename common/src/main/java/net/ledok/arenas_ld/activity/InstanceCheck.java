@@ -98,6 +98,9 @@ public final class InstanceCheck {
     }
 
     private static Report checkDungeon(ServerLevel level, BlockPos pos, DungeonBossSpawnerBlockEntity dbs) {
+        if (dbs.getDungeonFileId() != null) {
+            return checkFileDungeon(level, pos, dbs, dbs.getDungeonFileId());
+        }
         List<Problem> problems = new ArrayList<>();
         List<BlockPos> rooms = dbs.getRooms();
         if (rooms.isEmpty()) {
@@ -153,6 +156,37 @@ public final class InstanceCheck {
         return report(level, pos, dbs,
             Component.translatable("message.arenas_ld.instance.summary_dungeon", rooms.size(), spawners, doors, respawns),
             problems);
+    }
+
+    /**
+     * A dungeon linked to a dungeon file (4.53.0): the file's world checks at this instance (its doors, spawns and
+     * respawn points; see DungeonFileCheck), and the entrance. Linked Room Controllers are not checked: runs ignore them.
+     */
+    private static Report checkFileDungeon(ServerLevel level, BlockPos pos, DungeonBossSpawnerBlockEntity dbs,
+                                           net.minecraft.resources.ResourceLocation id) {
+        List<Problem> problems = new ArrayList<>();
+        var entry = net.ledok.arenas_ld.dungeon.file.DungeonFiles.get(id);
+        int rooms = 0;
+        if (entry == null || !entry.ok()) {
+            problems.add(new Problem(Severity.ERROR, Component.translatableWithFallback(
+                "message.arenas_ld.dungeon.file_missing",
+                "This dungeon's file %s isn't loaded (see /arenasld dungeon list).", id.toString())));
+        } else {
+            rooms = entry.file().rooms().size();
+            var report = new net.ledok.arenas_ld.dungeon.file.DungeonFileCheck.Report();
+            net.ledok.arenas_ld.dungeon.file.DungeonFileCheck.checkInstance(entry.file(), level, pos, 1, report);
+            for (var issue : report.issues()) {
+                if (issue.severity() == net.ledok.arenas_ld.dungeon.file.DungeonFileCheck.Severity.NOTE) {
+                    continue;
+                }
+                problems.add(new Problem(issue.severity() == net.ledok.arenas_ld.dungeon.file.DungeonFileCheck.Severity.ERROR
+                    ? Severity.ERROR : Severity.WARNING, Component.translatableWithFallback(
+                    "message.arenas_ld.dungeon_file." + issue.code(), issue.english(), issue.args().toArray())));
+            }
+        }
+        checkEntrance(level, pos, dbs.getEntranceDimension(), dbs.getAbsoluteEntrancePos(), false, problems);
+        return report(level, pos, dbs, Component.translatableWithFallback("message.arenas_ld.instance.summary_file",
+            "Dungeon file %s, %s rooms", id.toString(), rooms), problems);
     }
 
     /** How problems name a room: its builder-given name, else "#index" (1-based). */

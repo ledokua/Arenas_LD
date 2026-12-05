@@ -75,6 +75,7 @@ public final class BulkEditPanel {
     private String protectMob = "minecraft:villager";
     private long entry = RoomObjectiveConfig.DEFAULT_ENTRY_PERCENT;
     private long mobCap = 40;
+    private boolean autoStart = true;
     private String fromMob = "";
     private String toMob = "";
     private long percent = 150;
@@ -218,6 +219,16 @@ public final class BulkEditPanel {
         content.item(protectRow);
         content.item(numberRow(BulkOp.F_ENTRY, "entry", entry, 1, 100, v -> entry = v));
         content.item(numberRow(BulkOp.F_MOB_CAP, "mob_cap", mobCap, 0, RoomObjectiveConfig.MAX_MOB_CAP, v -> mobCap = v));
+        Flex autoRow = row();
+        autoRow.item(fieldToggle(BulkOp.F_AUTO_START, "auto_start"));
+        Toggle autoValue = new Toggle(110, Component.translatable("screen.arenas_ld.bulk.auto_start.value"), autoStart, on -> {
+            autoStart = on;
+            host.typing();
+        });
+        autoValue.tooltip(Component.translatable("screen.arenas_ld.room.auto_start.hint"));
+        autoValue.sizing(Sizing.fixed(110), Sizing.content());
+        autoRow.item(autoValue);
+        content.item(autoRow);
     }
 
     private void replaceFields(Flex content) {
@@ -311,7 +322,7 @@ public final class BulkEditPanel {
             case BulkOp.REWARD -> new BulkOp.SetReward();
             default -> new BulkOp.SetObjective(fields, new RoomObjectiveConfig(type, (int) survive, (int) interval,
                 protectMob.trim(), true, Optional.empty(), List.of(), (int) entry, Optional.empty(), Optional.empty(),
-                (int) mobCap));
+                (int) mobCap, autoStart));
         };
     }
 

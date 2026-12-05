@@ -53,6 +53,35 @@ public final class XpLevelWindow {
         return payout.withXpShare(share, "xp_level_window", NAME_KEY + "|" + above);
     }
 
+    /**
+     * Whether a winner at {@code classLevel} gets no XP at all on a tier of {@code runLevel} (share 0; by default 10+ levels
+     * above). Then conversions ("items to XP", "currency to XP") are off for them: they keep their loot and currency
+     * instead of trading it for XP they wouldn't get (4.49.2, LeDok 2026-12-05).
+     */
+    public static boolean noXp(String mode, int classLevel, int runLevel) {
+        return noXp(ArenasLdConfig.getInstance().xp_level_window, mode, classLevel, runLevel);
+    }
+
+    static boolean noXp(ArenasLdConfig.XpLevelWindowConfig config, String mode, int classLevel, int runLevel) {
+        return classLevel >= 0 && runLevel >= 0 && config != null && config.enabled && config.applies_to.contains(mode)
+            && share(config, classLevel - runLevel) <= 0;
+    }
+
+    /** {@code modifiers} without conversions when {@link #noXp} holds, else unchanged. */
+    public static java.util.List<RewardModifier> conversionsFor(java.util.List<RewardModifier> modifiers, String mode,
+                                                                int classLevel, int runLevel) {
+        return conversionsFor(ArenasLdConfig.getInstance().xp_level_window, modifiers, mode, classLevel, runLevel);
+    }
+
+    static java.util.List<RewardModifier> conversionsFor(ArenasLdConfig.XpLevelWindowConfig config,
+                                                         java.util.List<RewardModifier> modifiers, String mode,
+                                                         int classLevel, int runLevel) {
+        if (!noXp(config, mode, classLevel, runLevel)) {
+            return modifiers;
+        }
+        return modifiers.stream().filter(m -> m.kind() != RewardModifier.Kind.CONVERT).toList();
+    }
+
     /** The share a player at {@code classLevel} gets on a tier of {@code runLevel} in {@code mode}, or null when none applies. */
     @Nullable
     public static Double previewShare(String mode, int classLevel, int runLevel) {

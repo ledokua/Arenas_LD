@@ -33,7 +33,8 @@ public final class RaidExperiencePacing {
         }
         int required = player == null ? experience.getRequired(previewLevel)
             : experience.getRequired(player, experience.getLevel(player));
-        return payout.withXpCap(maximumXp(required, wins));
+        return payout.withXpCap(maximumXp(required, wins),
+            "base".equals(ArenasLdConfig.getInstance().raid_xp_cap_applies_to));
     }
 
     /** The player's class level on the configured tree, or -1 when it can't be read. */

@@ -452,6 +452,13 @@ public final class ActivityCheck {
         }
 
         private void dungeon(DungeonBossSpawnerBlockEntity dbs) {
+            if (dbs.getDungeonFileId() != null) {
+                // 4.53.0: the file's own check covers its mobs, rewards and rooms.
+                line(Component.translatableWithFallback("message.arenas_ld.check.outline_file",
+                    "Runs the dungeon file %s (/arenasld dungeon check %s)", dbs.getDungeonFileId().toString(),
+                    dbs.getDungeonFileId().toString()));
+                return;
+            }
             Set<BlockPos> visited = new HashSet<>();
             List<BlockPos> rooms = dbs.getRooms();
             for (int r = 0; r < rooms.size(); r++) {

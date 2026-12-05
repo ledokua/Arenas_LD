@@ -429,6 +429,10 @@ public final class BulkEdit {
                 if ((o.fields() & BulkOp.F_MOB_CAP) != 0) {
                     out.append(" ").append(Component.translatable("screen.arenas_ld.bulk.field.mob_cap")).append(" " + v.maxAliveMobs());
                 }
+                if ((o.fields() & BulkOp.F_AUTO_START) != 0) {
+                    out.append(" ").append(Component.translatable("screen.arenas_ld.bulk.field.auto_start"))
+                        .append(" ").append(Component.translatable(v.autoStart() ? "options.on" : "options.off"));
+                }
                 yield out;
             }
             case BulkOp.ReplaceMob r -> Component.translatable("screen.arenas_ld.bulk.desc.replace_mob", r.from(), r.to());

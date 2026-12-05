@@ -218,6 +218,21 @@ public final class NeoForgeGametests {
     }
 
     @GameTest(template = "empty")
+    public static void dungeonFileWorldChecks(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.DungeonFileGameTests.worldChecks(helper);
+    }
+
+    @GameTest(template = "empty")
+    public static void autoStart(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.AutoStartGameTests.autoStart(helper);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 600)
+    public static void fileDungeonRun(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.FileDungeonRunGameTests.fileDungeonRun(helper);
+    }
+
+    @GameTest(template = "empty")
     public static void doorGroups(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.ApiGameTests.doorGroups(helper);
     }

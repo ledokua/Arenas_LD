@@ -38,7 +38,13 @@ public final class XpWindowClient {
         if (payload == null || !payload.above().containsKey(id)) {
             return null;
         }
-        return Component.translatable("gui.arenas_ld.lobby.xp_window", payload.above().get(id),
-            RewardMath.number(payload.share().getOrDefault(id, 1.0)));
+        double share = payload.share().getOrDefault(id, 1.0);
+        if (share <= 0) {
+            // 4.49.2: no XP, so "to XP" conversions are off (the server's fallback text for older lang files).
+            return Component.translatableWithFallback("gui.arenas_ld.lobby.xp_window_none",
+                "Your level is " + payload.above().get(id) + " above this tier: no XP, so loot and currency are not converted",
+                payload.above().get(id));
+        }
+        return Component.translatable("gui.arenas_ld.lobby.xp_window", payload.above().get(id), RewardMath.number(share));
     }
 }

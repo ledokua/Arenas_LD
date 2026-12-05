@@ -33,6 +33,7 @@ import net.ledok.vectorlib.client.canvas.layout.Flex;
 import net.ledok.vectorlib.client.canvas.layout.Insets;
 import net.ledok.vectorlib.client.canvas.layout.Sizing;
 import net.ledok.vectorlib.client.canvas.widget.Button;
+import net.ledok.vectorlib.client.canvas.widget.Toggle;
 import net.ledok.vectorlib.client.canvas.widget.Dropdown;
 import net.ledok.vectorlib.client.canvas.widget.Label;
 import net.ledok.vectorlib.client.canvas.widget.NumberField;
@@ -667,6 +668,15 @@ public class InstanceOverviewScreen extends CanvasScreen {
         NumberField entry = number(first, "screen.arenas_ld.overview.entry", current.entryPercent(), 1, 100, edit);
         NumberField cap = number(first, "screen.arenas_ld.overview.mob_cap", current.maxAliveMobs(), 0,
             RoomObjectiveConfig.MAX_MOB_CAP, edit);
+        boolean[] autoStart = {current.autoStart()};
+        Toggle auto = new Toggle(150, Component.translatable("screen.arenas_ld.room.auto_start"), autoStart[0], on -> {
+            autoStart[0] = on;
+            editing = true;
+        });
+        auto.tooltip(Component.translatable("screen.arenas_ld.room.auto_start.hint"));
+        auto.enabled(edit);
+        auto.sizing(Sizing.content(), Sizing.content());
+        first.item(auto);
         content.item(first);
         Flex second = row();
         NumberField survive = number(second, "screen.arenas_ld.overview.survive", current.surviveSeconds(), 1, 3600, edit);
@@ -686,7 +696,7 @@ public class InstanceOverviewScreen extends CanvasScreen {
             send(new RoomSetObjectivePayload(room.pos(), new RoomObjectiveConfig(chosen[0], (int) survive.value(),
                 (int) interval.value(), protectMob.text().trim(), current.protectStationary(), current.protectOffset(),
                 current.protectAttributes(), (int) entry.value(), current.zoneCornerA(), current.zoneCornerB(),
-                (int) cap.value())));
+                (int) cap.value(), autoStart[0])));
         });
         apply.enabled(edit);
         apply.tooltip(Component.translatable("screen.arenas_ld.overview.objective.hint"));

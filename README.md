@@ -457,7 +457,7 @@ preview opens. A preview can be applied for 60 seconds.
 
 | Part | Room paste | Spawner paste | On by default |
 |---|---|---|---|
-| Objective (type, timings, protect mob and attributes, entry share, mob cap) | yes | — | yes |
+| Objective (type, timings, protect mob and attributes, entry share, mob cap, auto start) | yes | — | yes |
 | Room reward | yes | — | yes |
 | Name | room name | spawner name | no |
 | Mob setups (mob id, attributes, equipment, extra data, split strength, minion scaling) | each matched spawner | yes | yes |
@@ -567,6 +567,11 @@ opens is decided at clear time.
   outside it, facing in.
 - Entering closes **all** of that room's doors, including one shared with an already-cleared
   neighbor — there is no backing out.
+- **Auto start** (4.50.0, a room objective option for linear dungeons): when a room clears and its one
+  uncleared neighbor has auto start, the door between opens fully and that room starts at once — no
+  door to cross, no lock-in, no teleport; the 3 s "Get ready" countdown, then its first wave. Cleared
+  rooms stay open behind the party. At a branch (two or more uncleared neighbors) the doors open armed
+  as above.
 
 Phase Block has two blockstate properties, `solid` and `armed`: solid renders a red barrier and blocks
 movement, `armed` renders orange and is passable, neither renders nothing at all. For survival and
@@ -1563,23 +1568,28 @@ bonuses to every payout above, as **increased** modifiers:
 | Meta key | Type | Effect |
 |---|---|---|
 | `arenas_ld.loot_bonus` | decimal | +loot (`0.5` = +50%: 3 base rolls → 4.5 on average) |
+| `arenas_ld.loot_flat` | decimal | +N loot rolls at a run's **completion** (dungeon win, raid win), added to the base before any percentage: `2` = 3 → 5, and with a +50% event (3 + 2) × 1.5. Room clears and arena wave rows don't get it (4.53.1) |
 | `arenas_ld.xp_bonus` | decimal | +skill XP (`0.25` = +25%) |
 | `arenas_ld.currency_bonus` | decimal | +currency (`0.5` = +50%) |
-| `arenas_ld.<mode>.loot_bonus`, `.xp_bonus`, `.currency_bonus` | decimal | the same for one mode only (`dungeon`, `raid`, `arena`), replacing the general key there |
+| `arenas_ld.<mode>.loot_bonus`, `.loot_flat`, `.xp_bonus`, `.currency_bonus` | decimal | the same for one mode only (`dungeon`, `raid`, `arena`), replacing the general key there |
 | `arenas_ld.bonus_name` | text | the name the breakdown shows ("Prime"); default "Rank bonus" |
 
-Example for a `prime` group:
+Example for a `prime` group (Fallen Eden since 4.53.1, LeDok 2026-12-05: +2 rolls in dungeons and raids, nothing
+extra on arena waves):
 
 ```
-lp group prime meta set arenas_ld.loot_bonus 0.5
+lp group prime meta set arenas_ld.dungeon.loot_flat 2
+lp group prime meta set arenas_ld.raid.loot_flat 2
 lp group prime meta set arenas_ld.currency_bonus 0.5
 lp group prime meta set arenas_ld.xp_bonus 0.25
 lp group prime meta set arenas_ld.bonus_name Prime
 ```
 
 **Old keys** (before 4.18.0) are still read when the new one for that stat is missing, converted to the same bonus:
-`arenas_ld.raid_loot_rolls` / `dungeon_loot_rolls` N → +(N / `completion_loot_rolls` − 1), `arenas_ld.arena_loot_rolls`
-N → +(N − 1), `arenas_ld.currency_multiplier` / `xp_multiplier` M → +(M − 1). The log notes once that they are in use.
+`arenas_ld.raid_loot_rolls` / `dungeon_loot_rolls` N → +(N / `completion_loot_rolls` − 1) (not read when a
+`loot_bonus` or `loot_flat` applies), `arenas_ld.currency_multiplier` / `xp_multiplier` M → +(M − 1). The old
+`arenas_ld.arena_loot_rolls` is not read at all: the ×3 it gave everyone is the config's `arena_player_row_rolls`. The
+log notes once that old keys are in use.
 
 **Offline winners keep their bonuses.** LuckPerms only has online players loaded, so each run snapshots every
 player's bonuses when it starts and saves the snapshot with the run, so it survives a restart. A loot-eligible
@@ -1976,6 +1986,15 @@ simulate on TEST. Arenas have no tiers: `activity show` lists their reward curve
 `/exit` is registered as an unconditional top-level alias and can collide with another mod or plugin
 that registers the same name.
 
+
+### Dungeon files (4.52.0)
+
+| Command | What it does |
+|---|---|
+| `/arenasld dungeon list` | Lists the loaded dungeon files, where each came from, and broken ones with their error. |
+| `/arenasld dungeon link <id> [x y z]` | Links a dungeon file to every instance of its `activity` (or to the boss spawner at x y z); runs there then use the file. `/arenasld dungeon unlink <x y z>` or `unlink all <activity>` undoes it. |
+| `/arenasld dungeon check <id>` | Checks a file, then every loaded instance of its activity in the world; one line per finding and a JSON line for agents. See [docs/DUNGEON-FILES.md](docs/DUNGEON-FILES.md). |
+
 ## Config
 
 One pretty-printed JSON file at `config/arenas_ld.json`, created with defaults on first launch and
@@ -2023,6 +2042,7 @@ next wave"), and their party sees a red boss bar naming everyone downed and thei
 | Config | `config/arenas_ld.json` |
 | Instances, lobbies, queue, invites, tier settings, leaderboards, in-flight runs | the controller block's own NBT, i.e. that chunk |
 | Rooms, doors, respawn points, objectives, room rewards | the Room Controller block's NBT |
+| Dungeon files (4.52.0; runs use them since 4.53.0 once linked) | `data/<namespace>/arenas_ld/dungeons/<name>.json` in a datapack; working copies in `config/arenas_ld/dungeons/<namespace>/<name>.json` win (see [docs/DUNGEON-FILES.md](docs/DUNGEON-FILES.md)) |
 | Lifetime player stats | `<world>/data/arenas_ld_player_stats.dat` |
 | Activity ids and what the API reports about each | `<world>/data/arenas_ld_activities.dat` |
 | Pending ejects for players offline when a run ended | `<world>/data/arenas_ld_pending_restores.dat` |

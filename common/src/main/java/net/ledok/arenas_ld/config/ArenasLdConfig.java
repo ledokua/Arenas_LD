@@ -38,6 +38,11 @@ public class ArenasLdConfig {
      */
     public int raid_xp_min_wins_per_level = 0;
     /**
+     * What the raid XP cap limits (4.49.1): "base_and_bonuses" (default: base XP with every bonus) or "base" (the base XP
+     * only; bonuses always count). XP from conversions ("items to XP", "currency to XP") is never capped.
+     */
+    public String raid_xp_cap_applies_to = "base_and_bonuses";
+    /**
      * XP level window (4.49.0, LeDok 2026-12-04): a winner whose class level is above the tier's run level gets a share
      * of the XP (loot and currency unchanged). Applied after every modifier and the raid pacing cap.
      */
@@ -309,6 +314,9 @@ public class ArenasLdConfig {
     /** Explicit JSON nulls would otherwise reach callers that iterate these lists. */
     private void sanitize() {
         raid_xp_min_wins_per_level = Math.clamp(raid_xp_min_wins_per_level, 0, 1000);
+        if (!"base".equals(raid_xp_cap_applies_to)) {
+            raid_xp_cap_applies_to = "base_and_bonuses";
+        }
         if (xp_level_window == null) {
             xp_level_window = new XpLevelWindowConfig();
         }

@@ -228,15 +228,19 @@ public final class RewardDryRun {
         List<RewardModifier> perks = player == null ? List.of()
             : EndRewardPerks.forPlayer(player.getUUID(), EndRewardPerks.Mode.valueOf(rewards.mode().name())).modifiers();
         List<RewardModifier> modifiers = RewardPayout.join(perks, runModifiers);
+        boolean puffish = net.ledok.arenas_ld.platform.ArenasPlatform.INSTANCE.isModLoaded("puffish_skills");
+        boolean raid = rewards.mode() == RewardModifiers.Mode.RAID;
+        int runLevel = rewards.pays().runLevel();
+        int classLevel = !puffish ? -1 : player != null ? net.ledok.arenas_ld.rewards.RaidExperiencePacing.classLevel(player)
+            : previewLevel >= 0 ? previewLevel : runLevel;
+        // 4.49.2: no conversions for a winner who gets no XP, as the real payout does it.
+        modifiers = net.ledok.arenas_ld.rewards.XpLevelWindow.conversionsFor(modifiers, raid ? "raid" : "dungeon",
+            classLevel, runLevel);
         RewardPayout sample = RewardPayout.compute(baseRolls, rewards.currency(), rewards.xp(), modifiers, true, world.random);
         @Nullable Component classLine = null;
         // XP last, as the real payout does it (4.49.0): the raid pacing cap, then the XP level window. The class level is
         // the player's (as <player>), the given one (level <n>), else the tier's run level (a level-matched winner).
-        if (net.ledok.arenas_ld.platform.ArenasPlatform.INSTANCE.isModLoaded("puffish_skills")) {
-            int runLevel = rewards.pays().runLevel();
-            int classLevel = player != null ? net.ledok.arenas_ld.rewards.RaidExperiencePacing.classLevel(player)
-                : previewLevel >= 0 ? previewLevel : runLevel;
-            boolean raid = rewards.mode() == RewardModifiers.Mode.RAID;
+        if (puffish) {
             if (raid) {
                 sample = net.ledok.arenas_ld.rewards.RaidExperiencePacing.limit(sample, player, classLevel);
             }
