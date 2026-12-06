@@ -1449,7 +1449,7 @@ public final class DungeonRunLifecycle {
             long currency = payout.currency();
             int skillXp = payout.xp();
             List<ItemStack> loot = payout.rolls() <= 0 ? List.of() : RewardDelivery.rollLoot(world, reward.lootTableId(), player,
-                player != null ? player.position() : Vec3.atCenterOf(room.getBlockPos()), payout.rolls(), runContext);
+                player != null ? player.position() : Vec3.atCenterOf(room.roomPos()), payout.rolls(), runContext);
 
             if (player == null) {
                 RewardDelivery.giveStacksOffline(run.runStatsOrNull(), uuid, loot, "DUNGEON_LOOT");
@@ -1475,7 +1475,7 @@ public final class DungeonRunLifecycle {
         }
 
         // Online winners only: a room clears mid-run, and an offline player there is out of the run.
-        RewardCommands.run(world, Vec3.atCenterOf(room.getBlockPos()), run.lootEligibleUuids(), reward.commands(), false);
+        RewardCommands.run(world, Vec3.atCenterOf(room.roomPos()), run.lootEligibleUuids(), reward.commands(), false);
     }
 
     /** Resolves configured effect IDs to instances; unknown or malformed IDs are logged and skipped. */

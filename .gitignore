@@ -114,6 +114,8 @@ gradle-app.setting
 .gradletasknamecache
 
 **/build/
+# ...but not the source package net.ledok.arenas_ld.dungeon.build (it was missing from the commits until 4.53.2)
+!common/src/main/java/net/ledok/arenas_ld/dungeon/build/
 
 # Common working directory (Fabric dev launch dir at repo root only)
 /run/

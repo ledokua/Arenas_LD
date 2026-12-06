@@ -66,6 +66,11 @@ public final class FileRoom implements RunRoom {
     }
 
     @Override
+    public BlockPos roomPos() {
+        return pos;
+    }
+
+    /** The same as {@link #roomPos()} (tests and callers that hold a FileRoom). */
     public BlockPos getBlockPos() {
         return pos;
     }

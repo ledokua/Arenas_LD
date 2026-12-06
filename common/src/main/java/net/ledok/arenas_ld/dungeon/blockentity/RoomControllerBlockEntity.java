@@ -873,4 +873,10 @@ public class RoomControllerBlockEntity extends BlockEntity implements ExtendedMe
         ids.sort(null);
         return ids;
     }
+
+    /** RunRoom's position: this block (see RunRoom#roomPos for why it isn't named getBlockPos). */
+    @Override
+    public BlockPos roomPos() {
+        return getBlockPos();
+    }
 }

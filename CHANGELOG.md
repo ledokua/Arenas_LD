@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.53.2
+
+Live hotfix (2026-12-06). **Server only.** 4.53.1 + one fix.
+
+- **Crash fix:** a dungeon room's reward crashed the server ("AbstractMethodError: RoomControllerBlockEntity.getBlockPos
+  is abstract"). The room interface RunRoom (4.53.0) had a method named like Minecraft's BlockEntity.getBlockPos; in the
+  built jar Minecraft's method is renamed, so the room controller had none. It is now RunRoom.roomPos(). Game tests run
+  with the dev names, so they never saw it.
+- New release check `tools/check_remap.py <jar>`: every class in the built jar implements all of its interfaces'
+  methods.
+
 ## 4.53.1
 
 **Server only.** Includes 4.53.0.
