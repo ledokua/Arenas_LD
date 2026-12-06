@@ -32,10 +32,6 @@ public final class RaidFileExport {
         }
         DungeonFile.Spawn boss = new DungeonFile.Spawn(BlockPos.ZERO, d.mobId(), 0, offsets, 1, d.attributes(),
             d.equipment().copy(), d.nbt(), d.splitStrength(), "", spawner.scalesMinions(), false);
-        if (!spawner.getGroupId().isBlank()) {
-            notes.add("The spawner's team \"" + spawner.getGroupId() + "\" is not in the file: a file raid's boss joins "
-                + "the default team");
-        }
         if (spawner.getLevel() != null && !spawner.getLevel().dimension().equals(spawner.getEntranceDimension())) {
             notes.add("The entrance was in " + spawner.getEntranceDimension().location() + "; a raid file's entrance is "
                 + "always in the spawner's dimension");
@@ -43,8 +39,9 @@ public final class RaidFileExport {
         if (spawner.getEntranceOffset().equals(BlockPos.ZERO)) {
             notes.add("The entrance was never set (it is the spawner itself); set it before linking");
         }
+        // 4.60.1: the boss's team carries over (its minions join it too).
         RaidFile file = new RaidFile(activity, Optional.empty(), spawner.getEntranceOffset(),
-            List.copyOf(spawner.getRespawnPointOffsets()), boss);
+            List.copyOf(spawner.getRespawnPointOffsets()), boss, false, spawner.getGroupId());
         return new Result(file, notes);
     }
 }

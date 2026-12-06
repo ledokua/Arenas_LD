@@ -199,6 +199,20 @@ public final class RaidRun {
      * the dead part's spot, not this one's, until the part is seen. Saved: it survives a restart.
      */
     private boolean bossPosUnseen;
+    /**
+     * The START button (4.60.0): {@link #START_NONE}, {@link #START_WAITING} (the party is in, the boss waits for a
+     * press) or {@link #START_COUNTDOWN} ({@link #startCountdown} ticks until the boss spawns). Saved.
+     */
+    private int startButton = START_NONE;
+    private int startCountdown;
+    public static final int START_NONE = 0;
+    public static final int START_WAITING = 1;
+    public static final int START_COUNTDOWN = 2;
+
+    public int startButton() { return startButton; }
+    public void setStartButton(int state) { this.startButton = state; }
+    public int startCountdown() { return startCountdown; }
+    public void setStartCountdown(int ticks) { this.startCountdown = ticks; }
 
     boolean bossPosUnseen() { return bossPosUnseen; }
     void setBossPosUnseen(boolean unseen) { bossPosUnseen = unseen; }
@@ -309,8 +323,12 @@ public final class RaidRun {
             UUIDUtil.STRING_CODEC.listOf().optionalFieldOf("bossParts", java.util.List.of())
                 .forGetter(run -> java.util.List.copyOf(run.bossParts)),
             Codec.BOOL.optionalFieldOf("bossSplit", false).forGetter(RaidRun::bossSplit),
-            Codec.BOOL.optionalFieldOf("bossPosUnseen", false).forGetter(RaidRun::bossPosUnseen)
-        ).apply(instance, (run, bossLastPos, runStats, bossParts, bossSplit, bossPosUnseen) -> {
+            Codec.BOOL.optionalFieldOf("bossPosUnseen", false).forGetter(RaidRun::bossPosUnseen),
+            Codec.INT.optionalFieldOf("startButton", 0).forGetter(RaidRun::startButton),
+            Codec.INT.optionalFieldOf("startCountdown", 0).forGetter(RaidRun::startCountdown)
+        ).apply(instance, (run, bossLastPos, runStats, bossParts, bossSplit, bossPosUnseen, startButton, startCountdown) -> {
+            run.startButton = startButton;
+            run.startCountdown = startCountdown;
             run.savedRunStats = runStats;
             run.bossPosUnseen = bossPosUnseen;
             // Saved before 4.46.0: a run with parts has split.

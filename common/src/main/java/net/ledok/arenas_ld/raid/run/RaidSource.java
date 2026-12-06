@@ -53,6 +53,11 @@ public sealed interface RaidSource permits RaidSource.Block, RaidSource.File, Ra
     /** The arena box, when the source has one. */
     Optional<AABB> arena();
 
+    /** 4.60.0: the boss waits for a party member to press START (raid files with startButton). */
+    default boolean startButton() {
+        return false;
+    }
+
     /** Null when a run can start here; else why not. */
     @Nullable
     default Component unavailable() {
@@ -126,8 +131,13 @@ public sealed interface RaidSource permits RaidSource.Block, RaidSource.File, Ra
         }
 
         @Override
+        public boolean startButton() {
+            return file.startButton();
+        }
+
+        @Override
         public String groupId() {
-            return "";
+            return file.team();
         }
 
         @Override

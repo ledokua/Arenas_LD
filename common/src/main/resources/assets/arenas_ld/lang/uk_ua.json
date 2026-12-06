@@ -2130,5 +2130,7 @@
   "message.arenas_ld.dungeon.start_chat": "Данж чекає на вас: %s",
   "message.arenas_ld.dungeon.start_chat.button": "[СТАРТ]",
   "message.arenas_ld.dungeon.start_nothing": "Зараз нічого починати.",
-  "message.arenas_ld.dungeon.start_pressed": "%s натискає СТАРТ."
+  "message.arenas_ld.dungeon.start_pressed": "%s натискає СТАРТ.",
+  "prompt.arenas_ld.raid_start.subtitle": "Почати може будь-хто із загону · бос з'явиться за 3 с",
+  "message.arenas_ld.raid.start_chat": "Бос чекає на вас: %s"
 }

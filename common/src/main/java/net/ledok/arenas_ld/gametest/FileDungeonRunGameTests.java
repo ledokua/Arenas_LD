@@ -196,14 +196,19 @@ public final class FileDungeonRunGameTests {
             java.util.List<net.ledok.arenas_ld.api.ArenasApi.Prompt> shown = new java.util.concurrent.CopyOnWriteArrayList<>();
             java.util.List<ResourceLocation> hidden = new java.util.concurrent.CopyOnWriteArrayList<>();
             var oldProvider = net.ledok.arenas_ld.api.ArenasApi.promptProvider();
+            ServerPlayer[] self = new ServerPlayer[1];
             net.ledok.arenas_ld.api.ArenasApi.setPromptProvider(new net.ledok.arenas_ld.api.ArenasApi.PromptProvider() {
                 public boolean isSupported(ServerPlayer p) { return true; }
-                public boolean show(ServerPlayer p, net.ledok.arenas_ld.api.ArenasApi.Prompt prompt) { shown.add(prompt); return true; }
-                public void hide(ServerPlayer p, ResourceLocation id) { hidden.add(id); }
+                public boolean show(ServerPlayer p, net.ledok.arenas_ld.api.ArenasApi.Prompt prompt) {
+                    if (p == self[0]) shown.add(prompt);
+                    return true;
+                }
+                public void hide(ServerPlayer p, ResourceLocation id) { if (p == self[0]) hidden.add(id); }
             });
             helper.assertTrue(ActivityRegistry.changeId(controller, "arenas_ld:gt_start_run_" + suffix) == null, "test id");
             controller.addInstance(dbs.getBlockPos(), level.dimension());
             ServerPlayer player = survivalPlayer(helper, helper.absolutePos(HOME.offset(0, 0, 1)));
+            self[0] = player;
             Runnable cleanup = () -> {
                 net.ledok.arenas_ld.api.ArenasApi.setPromptProvider(oldProvider);
                 DungeonRunLifecycle.exitEarly(level.getServer(), player);

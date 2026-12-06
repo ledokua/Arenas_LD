@@ -1,5 +1,38 @@
 # Changelog
 
+## 4.60.2
+
+**Server only.** Includes 4.60.1 and the 4.53.2 live fix.
+
+- **Crash fix (from 4.53.2):** a cleared dungeon room's reward crashed the server ("AbstractMethodError:
+  RoomControllerBlockEntity.getBlockPos is abstract"), in every build since 4.53.0. RunRoom's position method is now
+  `roomPos()`: named like Minecraft's `BlockEntity.getBlockPos`, it was renamed in Minecraft's class in the built jar
+  but not in ours. Game tests run with dev names and can't see this.
+- `build` now runs `checkRemap` on both loaders (`tools/check_remap.py`): every class in the built jar must implement
+  all of its interfaces' methods, so this kind of bug fails the build.
+- `.gitignore` no longer hides the source package `dungeon/build/` (BuilderAccess), which was missing from the commits.
+
+## 4.60.1
+
+**Server only.** Includes 4.60.0.
+
+- Raid files keep the boss's scoreboard team: new optional `"team"` (blank = the default `arenas_ld`); `raid export`
+  copies the spawner's team (it used to drop it with a warning), `raid check` lists a different team under
+  `instance_differs`, and `/arenasld raid edit <id> team <name>|clear` sets it. The boss's minions join its team, and
+  Mobs_LD counts teammates as allies, so a converted raid now behaves exactly as before.
+
+## 4.60.0
+
+The raid START button (LeDok 2026-12-05: "for raids, the same press spawns the boss"). **Server only.** Includes 4.59.0.
+
+- A raid file with `"startButton": true` (`/arenasld raid edit <id> startbutton true`) brings the party to the entrance
+  without the boss: every member sees START at once, any member presses it, a 3 s countdown (3, 2, 1) follows, then
+  the boss spawns and the raid timer starts. While waiting there is no timer and no boss; downed and disconnected
+  players are handled as usual, and a raid everyone left ends.
+- The same chat fallback as dungeons: **[START]** runs `/arenasld start`, which now presses a raid's START too.
+- The waiting state and countdown are saved with the run. Block-built raids come later.
+- Tests: game test `startButtonRaid`.
+
 ## 4.59.0
 
 The dungeon START button (LeDok 2026-12-05). **Server only** (the button itself is Eden_LD 1.3.149's click layer).

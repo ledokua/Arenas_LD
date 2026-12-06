@@ -90,6 +90,13 @@ public final class RaidFileCommands {
             .executes(ctx -> edit(ctx, file -> file.withBoss(withScaleMinions(file.boss(), BoolArgumentType.getBool(ctx, "on")))))));
         id.then(literal("activity").then(argument("activity", ResourceLocationArgument.id())
             .executes(ctx -> edit(ctx, file -> file.withActivity(Optional.of(rl(ctx, "activity")))))));
+        id.then(literal("startbutton").then(argument("on", BoolArgumentType.bool())
+            .executes(ctx -> edit(ctx, file -> file.withStartButton(BoolArgumentType.getBool(ctx, "on"))))));
+        id.then(literal("team")
+            .then(literal("clear").executes(ctx -> edit(ctx, file -> withTeam(file, ""))))
+            .then(argument("team", com.mojang.brigadier.arguments.StringArgumentType.word())
+                .executes(ctx -> edit(ctx, file -> withTeam(file,
+                    com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "team"))))));
         id.then(literal("box").then(literal("clear").executes(ctx -> edit(ctx, file -> file.withBox(Optional.empty())))));
         return literal("raid")
             .requires(source -> source.hasPermission(2))
@@ -113,6 +120,10 @@ public final class RaidFileCommands {
 
     private static ResourceLocation rl(CommandContext<CommandSourceStack> ctx, String name) {
         return ResourceLocationArgument.getId(ctx, name);
+    }
+
+    static RaidFile withTeam(RaidFile f, String team) {
+        return new RaidFile(f.activity(), f.box(), f.entrance(), f.respawns(), f.boss(), f.startButton(), team);
     }
 
     static DungeonFile.Spawn withScaleMinions(DungeonFile.Spawn s, boolean on) {

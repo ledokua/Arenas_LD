@@ -1970,7 +1970,7 @@ public class RaidControllerBlockEntity extends BlockEntity
             difficulty,
             lobby.hardcoreEnabled()
         )));
-        if (run.bossUuid() == null) {
+        if (run.bossUuid() == null && run.startButton() != net.ledok.arenas_ld.raid.run.RaidRun.START_WAITING) {
             activeRuns.remove(run.instanceKey());
             freeReservation(instance.key());
             net.ledok.arenas_ld.util.RunRentals.cancelRun(serverLevel.getServer(), startStats);

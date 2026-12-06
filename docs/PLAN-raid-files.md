@@ -161,7 +161,8 @@ Left out on purpose:
 
 - **Tiers and controller settings.** They stay on the controller, as for dungeons. Presets and snapshots already
   move them as JSON.
-- **`groupId`.** Nothing can set it. File raids put the boss on the default team; export notes a non-blank one.
+- ~~**`groupId`.**~~ Nothing in the mod sets it, but build datapacks do (the Nameless King raid's spawner has
+  `groupId:"nameless_king"`), so 4.60.1 carries it as the file's `team` and export copies it.
 - **Entrance dimension.** Always the spawner's.
 
 Unknown keys are ignored by the codec, so `doors` or `adds` can be added later without breaking old files.

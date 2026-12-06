@@ -12,6 +12,7 @@ A dungeon described by one JSON file instead of placed Room Controller and Mob S
 | 4.56.0 | Raid files: load, check, link, run, export ([Raid files](#raid-files) below). |
 | 4.57.0 | The Dungeon Tool edits raid files in the world. |
 | 4.59.0 | `startButton`: the run starts with a START button instead of the walk-in lock-in. |
+| 4.60.0 | Raid files' `startButton`: the boss spawns when a party member presses START. |
 
 ## Where files live
 
@@ -234,7 +235,9 @@ The schema is [`raid-file.schema.json`](raid-file.schema.json). Every position i
 | `entrance` | yes | Where the party lands, always in the spawner's dimension. It may be inside the arena: a raid needs no doors. |
 | `respawns` | no | Respawn points; the nearest is used, else the entrance. |
 | `box` | no | The arena. When set, the stray-boss sweep searches it (plus 8 blocks) instead of 96 × 64 blocks around the spawner, and the start preload loads its chunks (at most 16 chunks each way from its middle) instead of a square around the spawner. |
-| `boss` | yes | A dungeon file spawn: it appears at `at` + 1 up, or at `at` + `spawnOffsets[0]`. `spawnCount`, `wave`, `name` and `boss` are not used. A file raid's boss joins the default team (the old per-spawner team can't be set anywhere). |
+| `team` | no | 4.60.1: the scoreboard team the boss (and its minions) joins; blank = the default team. Export copies the spawner's. |
+| `startButton` | no | 4.60.0: the party arrives without the boss; any member presses START (Eden's button, or the [START] chat line / `/arenasld start`), 3 s later the boss spawns and the raid timer starts. |
+| `boss` | yes | A dungeon file spawn: it appears at `at` + 1 up, or at `at` + `spawnOffsets[0]`. `spawnCount`, `wave`, `name` and `boss` are not used. The boss's team is `team`. |
 
 ### Commands
 
@@ -246,11 +249,11 @@ The schema is [`raid-file.schema.json`](raid-file.schema.json). Every position i
 | `/arenasld raid new <id> [x y z]` | A new working copy; with a raid spawner's position, a copy of its setup, linked to it. |
 | `/arenasld raid link <id> [x y z] [force]` | Links every instance of `activity` (or one spawner). |
 | `/arenasld raid unlink <x y z>` / `unlink all <activity>` | Back to the spawner's own setup. |
-| `/arenasld raid edit <id> mob <mob>` / `scaleminions <true\|false>` / `activity <id>` / `box clear` | One change to the working copy. Positions: the Dungeon Tool (below) or the JSON. |
+| `/arenasld raid edit <id> mob <mob>` / `scaleminions <true\|false>` / `startbutton <true\|false>` / `team <name>\|clear` / `activity <id>` / `box clear` | One change to the working copy. Positions: the Dungeon Tool (below) or the JSON. |
 | `/arenasld raid doors [activity] [radius]` | Lists legacy raid doors (old Linker phase blocks that watch a raid spawner): raid, instance, main block, block count, then a JSON line. Searches 6 chunks each way (at most 16), loading 2 chunks a tick (4.56.1), so the result comes after a while (28 instances at radius 6: about 2 minutes). |
 
 **`link` refuses** while an instance's own setup differs from the file (mob, attributes, equipment, summon data,
-minion scaling, boss spot, entrance, respawns), because linking would change that copy. `raid check` lists the
+minion scaling, team, boss spot, entrance, respawns), because linking would change that copy. `raid check` lists the
 differences per instance (`instance_differs`); add `force` to link anyway. Linking is also refused while a raid runs
 in the instance.
 

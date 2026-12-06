@@ -197,7 +197,13 @@ public final class RaidRunLifecycle {
         }
         switch (run.phase()) {
             case STARTING -> run.setPhase(RaidPhase.RUNNING);
-            case RUNNING -> tickRunning(world, controller, run);
+            case RUNNING -> {
+                if (run.startButton() != RaidRun.START_NONE) {
+                    tickBeforeBoss(world, controller, run); // 4.60.0: the boss waits for START
+                } else {
+                    tickRunning(world, controller, run);
+                }
+            }
             case CLOSING -> tickClosing(world, controller, run);
             case DONE -> {
                 // Should already be removed from the controller.
@@ -217,7 +223,8 @@ public final class RaidRunLifecycle {
     /**
      * Spawn the boss, scale it, teleport the party in, and wire the run's boss reference.
      * Reads arena geometry + mob definition from the (passive) spawner. Called by the
-     * controller right after it creates and stores the run.
+     * controller right after it creates and stores the run. A raid file with the START button
+     * (4.60.0) brings the party in without the boss: the run waits for a press ({@link #pressStart}).
      */
     public static void startBattle(
             ServerLevel world,
@@ -237,76 +244,22 @@ public final class RaidRunLifecycle {
 
         EntityDefinition entityDefinition = spawner.entity();
         Optional<EntityType<?>> entityTypeOpt = EntityType.byString(entityDefinition.mobId());
-        Component mobDisplayName = entityTypeOpt.map(EntityType::getDescription)
-            .orElse(Component.literal(entityDefinition.mobId()));
-        Component announcement = Component.translatable(
-                "message.arenas_ld.raid_start",
-                players.get(0).getDisplayName(),
-                mobDisplayName
-        ).withStyle(ChatFormatting.GOLD);
-
         if (entityTypeOpt.isEmpty()) {
             ArenasLdMod.LOGGER.error("Invalid mob ID in spawner at {}: {}", run.spawnerPos(), entityDefinition.mobId());
             return;
         }
 
-        Entity boss = entityTypeOpt.get().create(world);
-        if (!(boss instanceof LivingEntity)) {
-            ArenasLdMod.LOGGER.error("Failed to create entity from ID: {}", entityDefinition.mobId());
-            return;
-        }
-        net.ledok.arenas_ld.util.RunSplits.applyNbt(boss, entityDefinition.nbt());
-
         RaidDifficulty diff = difficulty != null ? difficulty : RaidDifficulty.NORMAL;
         long now = world.getGameTime();
-        RaidTierConfig runTier = run.resolvedTierConfig();
-        int raidTimeTicks = Math.max(0, runTier.raidTimeSeconds() * 20);
-
-        if (boss instanceof LivingEntity livingBoss) {
-            double healthMult = runTier.healthMultiplier();
-            // Linear per-player HP scaling: each player beyond the first adds hpScalePerPlayer of base HP.
-            double perPlayerMult = 1.0 + Math.max(0, players.size() - 1) * runTier.hpScalePerPlayer();
-
-            // Attack damage stays as configured: every hit on a raid player is already × the tier's damageMultiplier
-            // (LivingEntityHooks.modifyPlayerHurtAmount). Scaling it here too made raids hit × tier² (4.36.3 fix).
-            EntityEquipmentHelper.applyScaledAttributes(
-                livingBoss, entityDefinition.attributes(), world.registryAccess(), healthMult, 1.0, perPlayerMult);
-            EntityEquipmentHelper.applyAllEquipment(livingBoss, entityDefinition.equipment());
-
-            livingBoss.heal(livingBoss.getMaxHealth());
-            // Owned by the run: never let vanilla despawn or convert the boss.
-            EntityEquipmentHelper.markRunMob(livingBoss);
-            markRaidBoss(livingBoss, world, run.spawnerPos());
-            net.ledok.arenas_ld.stats.RunStats.markBoss(livingBoss);
-            net.ledok.arenas_ld.util.RunSplits.markRoot(livingBoss, entityDefinition.splitStrength());
-            // For its minions: what reached its own health. Damage to raid players is already
-            // multiplied by the tier for every source, so minions get no attack-damage factor.
-            double minionHealth = EntityEquipmentHelper.setsMaxHealth(entityDefinition.attributes())
-                ? healthMult * perPlayerMult : 1.0;
-            net.ledok.arenas_ld.util.RunMinions.recordScale(livingBoss, spawner.scaleMinions() ? minionHealth : 1.0, 1.0);
-            String groupId = spawner.groupId();
-            String teamName = groupId == null || groupId.isBlank() ? "arenas_ld" : groupId;
-            Scoreboard scoreboard = world.getScoreboard();
-            PlayerTeam team = scoreboard.getPlayerTeam(teamName);
-            if (team == null) {
-                team = scoreboard.addPlayerTeam(teamName);
-                team.setAllowFriendlyFire(false);
+        int raidTimeTicks = Math.max(0, run.resolvedTierConfig().raidTimeSeconds() * 20);
+        boolean button = spawner.startButton();
+        Entity boss = null;
+        if (!button) {
+            boss = spawnBoss(world, run, spawner, players.size(), players.get(0).getDisplayName());
+            if (boss == null) {
+                return;
             }
-            scoreboard.addPlayerToTeam(livingBoss.getScoreboardName(), team);
         }
-
-        // A boss left behind by an earlier run (its chunk was unloaded when that run ended) must not
-        // fight alongside this one.
-        sweepStrayBosses(world, run.spawnerPos(), entityTypeOpt.get());
-
-        Vec3 bossSpawnPos = EntityEquipmentHelper.resolveBossSpawnPos(run.spawnerPos(), entityDefinition.spawnOffsets());
-        boss.moveTo(bossSpawnPos.x, bossSpawnPos.y, bossSpawnPos.z, 0, 0);
-        if (!world.addFreshEntity(boss)) {
-            var team = world.getScoreboard().getPlayersTeam(boss.getScoreboardName());
-            if (team != null) world.getScoreboard().removePlayerFromTeam(boss.getScoreboardName(), team);
-            return;
-        }
-        world.getServer().getPlayerList().broadcastSystemMessage(announcement, false);
 
         net.ledok.arenas_ld.util.RunLeftovers.RunKey leftoversKey = net.ledok.arenas_ld.util.RunLeftovers.RunKey.of(run);
         RaidControllerBlockEntity owningController = findOwningController(world.getServer(), run.instanceKey());
@@ -320,7 +273,7 @@ public final class RaidRunLifecycle {
             net.ledok.arenas_ld.util.EndRewardPerks.snapshot(run.perkSnapshots(), p.getUUID(), net.ledok.arenas_ld.util.EndRewardPerks.Mode.RAID);
             PlayerStatsStore.get(world.getServer()).recordRunStart(p.getUUID(), PlayerStatsStore.Mode.RAID);
         }
-        if (raidTimeTicks > 0) {
+        if (raidTimeTicks > 0 && !button) {
             RunHudSync.send(world, hudTargets(run), raidHudPayload(run, 100));
         }
 
@@ -346,23 +299,221 @@ public final class RaidRunLifecycle {
                 run.hardcoreEnabled(), net.ledok.arenas_ld.stats.RunDetails.runOf(player.getUUID()) != null);
         }
 
-        // Spawn drama: smoke burst at the boss and a title/sting for the party.
-        world.sendParticles(net.minecraft.core.particles.ParticleTypes.LARGE_SMOKE,
-            bossSpawnPos.x, bossSpawnPos.y + 1.0, bossSpawnPos.z, 40, 0.8, 1.0, 0.8, 0.02);
-        for (ServerPlayer player : players) {
-            net.ledok.arenas_ld.util.RunFeedback.title(player,
-                Component.translatable("title.arenas_ld.raid_start").withStyle(ChatFormatting.GOLD),
-                mobDisplayName.copy());
-            net.ledok.arenas_ld.util.RunFeedback.sound(player,
-                net.minecraft.sounds.SoundEvents.WITHER_SPAWN, 0.7f, 1.0f);
+        if (button) {
+            run.setStartButton(RaidRun.START_WAITING);
+            holdChunks(world, run);
+            ArenasLdMod.LOGGER.info("Raid at {} waits for START (boss {}, tier={}, players={})",
+                run.spawnerPos(), entityDefinition.mobId(), diff, players.size());
+            return;
         }
-
-        run.setBossRef(boss.getUUID(), world.dimension());
-        run.setBossLastPos(boss.blockPosition());
-        run.setRegenerationTickTimer(0);
+        bossArrives(world, run, boss);
         holdChunks(world, run);
         ArenasLdMod.LOGGER.info("Raid battle started at {} with boss {}, tier={}, players={}",
                 run.spawnerPos(), entityDefinition.mobId(), diff, players.size());
+    }
+
+    /**
+     * Creates, scales and places the run's boss and wires the run's boss reference; null (nothing spawned) when it
+     * can't. {@code partySize} drives the per-player HP scale; {@code starter} is named in the server announcement.
+     */
+    private static @Nullable Entity spawnBoss(ServerLevel world, RaidRun run, RaidSource spawner, int partySize,
+                                              Component starter) {
+        EntityDefinition entityDefinition = spawner.entity();
+        Optional<EntityType<?>> entityTypeOpt = EntityType.byString(entityDefinition.mobId());
+        if (entityTypeOpt.isEmpty()) {
+            ArenasLdMod.LOGGER.error("Invalid mob ID in spawner at {}: {}", run.spawnerPos(), entityDefinition.mobId());
+            return null;
+        }
+        Component mobDisplayName = entityTypeOpt.get().getDescription();
+        Entity boss = entityTypeOpt.get().create(world);
+        if (!(boss instanceof LivingEntity livingBoss)) {
+            ArenasLdMod.LOGGER.error("Failed to create entity from ID: {}", entityDefinition.mobId());
+            return null;
+        }
+        net.ledok.arenas_ld.util.RunSplits.applyNbt(boss, entityDefinition.nbt());
+
+        RaidTierConfig runTier = run.resolvedTierConfig();
+        double healthMult = runTier.healthMultiplier();
+        // Linear per-player HP scaling: each player beyond the first adds hpScalePerPlayer of base HP.
+        double perPlayerMult = 1.0 + Math.max(0, partySize - 1) * runTier.hpScalePerPlayer();
+
+        // Attack damage stays as configured: every hit on a raid player is already × the tier's damageMultiplier
+        // (LivingEntityHooks.modifyPlayerHurtAmount). Scaling it here too made raids hit × tier² (4.36.3 fix).
+        EntityEquipmentHelper.applyScaledAttributes(
+            livingBoss, entityDefinition.attributes(), world.registryAccess(), healthMult, 1.0, perPlayerMult);
+        EntityEquipmentHelper.applyAllEquipment(livingBoss, entityDefinition.equipment());
+
+        livingBoss.heal(livingBoss.getMaxHealth());
+        // Owned by the run: never let vanilla despawn or convert the boss.
+        EntityEquipmentHelper.markRunMob(livingBoss);
+        markRaidBoss(livingBoss, world, run.spawnerPos());
+        net.ledok.arenas_ld.stats.RunStats.markBoss(livingBoss);
+        net.ledok.arenas_ld.util.RunSplits.markRoot(livingBoss, entityDefinition.splitStrength());
+        // For its minions: what reached its own health. Damage to raid players is already
+        // multiplied by the tier for every source, so minions get no attack-damage factor.
+        double minionHealth = EntityEquipmentHelper.setsMaxHealth(entityDefinition.attributes())
+            ? healthMult * perPlayerMult : 1.0;
+        net.ledok.arenas_ld.util.RunMinions.recordScale(livingBoss, spawner.scaleMinions() ? minionHealth : 1.0, 1.0);
+        String groupId = spawner.groupId();
+        String teamName = groupId == null || groupId.isBlank() ? "arenas_ld" : groupId;
+        Scoreboard scoreboard = world.getScoreboard();
+        PlayerTeam team = scoreboard.getPlayerTeam(teamName);
+        if (team == null) {
+            team = scoreboard.addPlayerTeam(teamName);
+            team.setAllowFriendlyFire(false);
+        }
+        scoreboard.addPlayerToTeam(livingBoss.getScoreboardName(), team);
+
+        // A boss left behind by an earlier run (its chunk was unloaded when that run ended) must not
+        // fight alongside this one.
+        sweepStrayBosses(world, run.spawnerPos(), entityTypeOpt.get());
+
+        Vec3 bossSpawnPos = EntityEquipmentHelper.resolveBossSpawnPos(run.spawnerPos(), entityDefinition.spawnOffsets());
+        boss.moveTo(bossSpawnPos.x, bossSpawnPos.y, bossSpawnPos.z, 0, 0);
+        if (!world.addFreshEntity(boss)) {
+            var playersTeam = world.getScoreboard().getPlayersTeam(boss.getScoreboardName());
+            if (playersTeam != null) world.getScoreboard().removePlayerFromTeam(boss.getScoreboardName(), playersTeam);
+            return null;
+        }
+        world.getServer().getPlayerList().broadcastSystemMessage(Component.translatable(
+            "message.arenas_ld.raid_start", starter, mobDisplayName).withStyle(ChatFormatting.GOLD), false);
+        run.setBossRef(boss.getUUID(), world.dimension());
+        run.setBossLastPos(boss.blockPosition());
+        run.setRegenerationTickTimer(0);
+        return boss;
+    }
+
+    /** Spawn drama: smoke burst at the boss and a title/sting for the party (those online). */
+    private static void bossArrives(ServerLevel world, RaidRun run, Entity boss) {
+        world.sendParticles(net.minecraft.core.particles.ParticleTypes.LARGE_SMOKE,
+            boss.getX(), boss.getY() + 1.0, boss.getZ(), 40, 0.8, 1.0, 0.8, 0.02);
+        for (UUID uuid : run.participants().keySet()) {
+            ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
+            if (player == null) continue;
+            net.ledok.arenas_ld.util.RunFeedback.title(player,
+                Component.translatable("title.arenas_ld.raid_start").withStyle(ChatFormatting.GOLD),
+                boss.getType().getDescription().copy());
+            net.ledok.arenas_ld.util.RunFeedback.sound(player,
+                net.minecraft.sounds.SoundEvents.WITHER_SPAWN, 0.7f, 1.0f);
+        }
+    }
+
+    // ---- START button (4.60.0, LeDok 2026-12-05) ----
+
+    private static final String START_PREFIX = "raid_start/";
+    private static final int START_COUNTDOWN_TICKS = 60;
+    /** Who was sent the chat fallback for which raid (no click layer on their client); not saved. */
+    private static final Map<UUID, BlockPos> START_CHAT_SENT = new java.util.concurrent.ConcurrentHashMap<>();
+    private static boolean startHandlerRegistered;
+
+    private static net.minecraft.resources.ResourceLocation startPromptId(RaidRun run) {
+        return net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(ArenasLdMod.MOD_ID,
+            START_PREFIX + Long.toUnsignedString(run.spawnerPos().asLong(), 36));
+    }
+
+    /** Registers the press handler of raid START prompts (once). */
+    private static void registerStartHandler() {
+        if (!startHandlerRegistered) {
+            startHandlerRegistered = true;
+            net.ledok.arenas_ld.util.RunPrompts.handle(START_PREFIX, (player, id) -> pressStart(player));
+        }
+    }
+
+    /**
+     * Before the boss: the party is in, no timer runs. Waiting: once a second every active member sees START (or one
+     * chat line); counting down: titles 3, 2, 1, then the boss spawns. Downed and disconnected players are handled as
+     * in the fight, and a run everyone left ends.
+     */
+    private static void tickBeforeBoss(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run) {
+        registerStartHandler();
+        tickDownedPlayers(world, controller, run);
+        tickDisconnectedPlayers(world, controller, run);
+        if (run.participants().values().stream().allMatch(p -> p.status() == ParticipantStatus.REMOVED)) {
+            handleLoss(world, controller, run, "All players left before the boss.");
+            return;
+        }
+        if (run.startButton() == RaidRun.START_COUNTDOWN) {
+            int left = run.startCountdown() - 1;
+            run.setStartCountdown(left);
+            if (left > 0) {
+                if (left % 20 == 0) {
+                    net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(),
+                        Component.literal(String.valueOf(left / 20)).withStyle(ChatFormatting.YELLOW), null,
+                        net.minecraft.sounds.SoundEvents.NOTE_BLOCK_HAT.value(), 0.8f, 1.2f);
+                }
+                return;
+            }
+            RaidSource spawner = sourceFor(world, run);
+            Entity boss = spawner == null ? null : spawnBoss(world, run, spawner, run.participants().size(),
+                Component.literal(run.ownerName()));
+            if (boss == null) {
+                handleLoss(world, controller, run, "The boss could not spawn after START.");
+                return;
+            }
+            run.setStartButton(RaidRun.START_NONE);
+            int raidTimeTicks = Math.max(0, run.resolvedTierConfig().raidTimeSeconds() * 20);
+            if (raidTimeTicks > 0) {
+                RunHudSync.send(world, hudTargets(run), raidHudPayload(run, 100));
+            }
+            bossArrives(world, run, boss);
+            holdChunks(world, run);
+            ArenasLdMod.LOGGER.info("Raid at {}: START pressed, boss {} spawned", run.spawnerPos(), boss.getUUID());
+            return;
+        }
+        if (!RunHudSync.isSendTick(world)) {
+            return;
+        }
+        var prompt = net.ledok.arenas_ld.api.ArenasApi.Prompt.of(startPromptId(run),
+            Component.translatable("prompt.arenas_ld.start.title"))
+            .withSubtitle(Component.translatable("prompt.arenas_ld.raid_start.subtitle"));
+        for (UUID uuid : run.participants().keySet()) {
+            RunParticipant participant = run.participants().get(uuid);
+            ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
+            if (player == null || participant == null || participant.status() != ParticipantStatus.ACTIVE) {
+                continue;
+            }
+            if (!net.ledok.arenas_ld.util.RunPrompts.show(player, prompt)
+                    && !run.spawnerPos().equals(START_CHAT_SENT.put(uuid, run.spawnerPos()))) {
+                player.sendSystemMessage(Component.translatable("message.arenas_ld.raid.start_chat",
+                    Component.translatable("message.arenas_ld.dungeon.start_chat.button").withStyle(style -> style
+                        .withColor(ChatFormatting.GREEN).withBold(true)
+                        .withClickEvent(new net.minecraft.network.chat.ClickEvent(
+                            net.minecraft.network.chat.ClickEvent.Action.RUN_COMMAND, "/arenasld start"))
+                        .withHoverEvent(new net.minecraft.network.chat.HoverEvent(
+                            net.minecraft.network.chat.HoverEvent.Action.SHOW_TEXT,
+                            Component.translatable("prompt.arenas_ld.raid_start.subtitle"))))));
+            }
+        }
+    }
+
+    /**
+     * A party member pressed START (the button, or {@code /arenasld start}): a 3 s countdown, then the boss spawns and
+     * the raid timer starts. Returns false when the player's raid isn't waiting for START.
+     */
+    public static boolean pressStart(ServerPlayer player) {
+        var ref = net.ledok.arenas_ld.util.RunIndex.raid(player.server, player.getUUID(), false);
+        RaidRun run = ref == null ? null : ref.run();
+        RunParticipant participant = run == null ? null : run.participants().get(player.getUUID());
+        if (run == null || run.startButton() != RaidRun.START_WAITING || participant == null
+                || participant.status() != ParticipantStatus.ACTIVE) {
+            return false;
+        }
+        run.setStartButton(RaidRun.START_COUNTDOWN);
+        run.setStartCountdown(START_COUNTDOWN_TICKS);
+        var id = startPromptId(run);
+        for (UUID uuid : run.participants().keySet()) {
+            START_CHAT_SENT.remove(uuid);
+            ServerPlayer member = player.server.getPlayerList().getPlayer(uuid);
+            if (member != null) {
+                net.ledok.arenas_ld.util.RunPrompts.hide(member, id);
+                member.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon.start_pressed",
+                    player.getDisplayName()).withStyle(ChatFormatting.GOLD));
+            }
+        }
+        net.ledok.arenas_ld.util.RunFeedback.toAll(ref.runLevel(), run.participants().keySet(),
+            Component.translatable("title.arenas_ld.dungeon.get_ready").withStyle(ChatFormatting.YELLOW), null,
+            net.minecraft.sounds.SoundEvents.NOTE_BLOCK_BELL.value(), 0.8f, 0.9f);
+        return true;
     }
 
     private static void tickRunning(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run) {

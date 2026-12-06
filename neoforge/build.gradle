@@ -75,3 +75,13 @@ jar {
 sourcesJar {
     from commonSourceSet.allSource
 }
+
+// 4.53.2 (live crash 2026-12-06): every class in the built jar must implement all of its interfaces' methods. An
+// interface method named like a Minecraft one (getBlockPos) is renamed in the Minecraft class but not in ours, which
+// game tests (dev names) never see. Runs with every build; needs python3.
+tasks.register('checkRemap', Exec) {
+    def jarTask = tasks.named('jar')
+    dependsOn jarTask
+    commandLine 'python3', rootProject.file('tools/check_remap.py').path, jarTask.get().archiveFile.get().asFile.path
+}
+tasks.named('build') { dependsOn 'checkRemap' }

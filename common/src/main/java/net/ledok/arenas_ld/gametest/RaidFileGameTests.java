@@ -145,6 +145,95 @@ public final class RaidFileGameTests {
         });
     }
 
+    /**
+     * 4.60.0 raid START button: a raid file with startButton brings the party in without the boss and shows START; a
+     * press (any member) counts down 3 s, then the boss spawns at the file's spot.
+     */
+    public static void startButtonRaid(GameTestHelper helper) {
+        helper.setBlock(CONTROLLER, BlockRegistry.RAID_CONTROLLER_BLOCK);
+        helper.setBlock(SPAWNER, BlockRegistry.RAID_BOSS_SPAWNER_BLOCK);
+        helper.runAfterDelay(3, () -> {
+            ServerLevel level = helper.getLevel();
+            MinecraftServer server = level.getServer();
+            RaidControllerBlockEntity controller = helper.getBlockEntity(CONTROLLER);
+            RaidBossSpawnerBlockEntity spawner = helper.getBlockEntity(SPAWNER);
+            String suffix = UUID.randomUUID().toString().substring(0, 8);
+            ResourceLocation activity = ResourceLocation.fromNamespaceAndPath("arenas_ld", "gt_raidstart_" + suffix);
+            helper.assertTrue(ActivityRegistry.changeId(controller, activity.toString()) == null, "test id set");
+            BlockPos anchor = helper.absolutePos(SPAWNER);
+            helper.assertTrue(controller.addInstance(anchor, level.dimension()), "instance linked");
+            RaidFile file = new RaidFile(Optional.of(activity), Optional.empty(), new BlockPos(0, 0, -3), List.of(),
+                new DungeonFile.Spawn(BlockPos.ZERO, "minecraft:snow_golem", 0, List.of(new BlockPos(0, 0, 3)), 1,
+                    List.of(), new EquipmentData(), "{NoAI:1b}", 100, "", true, false), true);
+            Map<ResourceLocation, ActivityFiles.Entry<RaidFile>> before = RaidFiles.FILES.all();
+            Map<ResourceLocation, ActivityFiles.Entry<RaidFile>> with = new HashMap<>(before);
+            with.put(activity, new ActivityFiles.Entry<>(activity, ActivityFiles.Source.CONFIG, "test", file, null));
+            RaidFiles.FILES.setForTest(with);
+            spawner.setRaidFileId(activity);
+
+            ServerPlayer player = helper.makeMockServerPlayerInLevel();
+            List<net.ledok.arenas_ld.api.ArenasApi.Prompt> shown = new java.util.concurrent.CopyOnWriteArrayList<>();
+            var oldProvider = net.ledok.arenas_ld.api.ArenasApi.promptProvider();
+            net.ledok.arenas_ld.api.ArenasApi.setPromptProvider(new net.ledok.arenas_ld.api.ArenasApi.PromptProvider() {
+                public boolean isSupported(ServerPlayer p) { return true; }
+                public boolean show(ServerPlayer p, net.ledok.arenas_ld.api.ArenasApi.Prompt prompt) {
+                    if (p == player) shown.add(prompt);
+                    return true;
+                }
+                public void hide(ServerPlayer p, ResourceLocation id) { }
+            });
+            player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            InstanceKey key = new InstanceKey(level.dimension(), anchor);
+            Runnable cleanup = () -> {
+                ArenasApi.forceEnd(server, activity, new ArenasApi.InstanceRef(level.dimension(), anchor));
+                ArenasApi.forceEnd(server, activity, null);
+                net.ledok.arenas_ld.api.ArenasApi.setPromptProvider(oldProvider);
+                spawner.setRaidFileId(null);
+                RaidFiles.FILES.setForTest(before);
+                server.getPlayerList().remove(player);
+            };
+            try {
+                helper.assertTrue(controller.createLobby(player) && controller.toggleReady(player)
+                    && controller.startRaid(player), "the raid starts");
+                RaidRun run = controller.getActiveRuns().get(key);
+                helper.assertTrue(run != null && run.bossUuid() == null && run.startButton() == RaidRun.START_WAITING,
+                    "the party is in and the boss waits for START: " + (run == null ? null : run.bossUuid()));
+                helper.assertTrue(player.blockPosition().equals(anchor.offset(0, 0, -3)), "at the file's entrance");
+            } catch (RuntimeException e) {
+                cleanup.run();
+                throw e;
+            }
+            RaidRun run = controller.getActiveRuns().get(key);
+            helper.runAfterDelay(25, () -> {
+                try {
+                    helper.assertTrue(!shown.isEmpty() && shown.getFirst().id().getPath().startsWith("raid_start/"),
+                        "START is shown: " + shown);
+                    helper.assertTrue(controller.getActiveRuns().get(key) == run && run.bossUuid() == null,
+                        "no boss and no loss while waiting");
+                    ArenasApi.promptPressed(player, shown.getFirst().id());
+                    helper.assertTrue(run.startButton() == RaidRun.START_COUNTDOWN, "the press starts the countdown");
+                    helper.assertTrue(!RaidRunLifecycle.pressStart(player), "a second press does nothing");
+                } catch (RuntimeException e) {
+                    cleanup.run();
+                    throw e;
+                }
+                helper.runAfterDelay(80, () -> {
+                    try {
+                        helper.assertTrue(run.startButton() == RaidRun.START_NONE && run.bossUuid() != null,
+                            "the boss spawned after the countdown");
+                        Entity boss = level.getEntity(run.bossUuid());
+                        helper.assertTrue(boss != null && boss.getType() == EntityType.SNOW_GOLEM
+                            && boss.blockPosition().equals(anchor.offset(0, 0, 3)), "the file's boss at its spot: " + boss);
+                        helper.assertTrue(controller.getActiveRuns().get(key) == run, "the raid goes on");
+                    } finally {
+                        cleanup.run();
+                    }
+                    helper.succeed();
+                });
+            });
+        });
+    }
+
     /** The command's legacy door search, spread over ticks (4.56.1): it finds the door and reports when it's done. */
     public static void legacyDoorScan(GameTestHelper helper) {
         helper.setBlock(SPAWNER, BlockRegistry.RAID_BOSS_SPAWNER_BLOCK);

@@ -71,9 +71,12 @@ public class CommandRegistry {
                 }))
             .then(literal("exit").executes(CommandRegistry::exitDungeon))
             .then(literal("stats").executes(CommandRegistry::showStats))
-            // 4.59.0: the dungeon's START (the chat fallback of the START button).
-            .then(literal("start").executes(ctx ->
-                net.ledok.arenas_ld.dungeon.run.DungeonRunLifecycle.pressStart(ctx.getSource().getPlayerOrException()) ? 1 : 0))
+            // 4.59.0 / 4.60.0: the dungeon's or raid's START (the chat fallback of the START button).
+            .then(literal("start").executes(ctx -> {
+                ServerPlayer starter = ctx.getSource().getPlayerOrException();
+                return net.ledok.arenas_ld.raid.run.RaidRunLifecycle.pressStart(starter)
+                    || net.ledok.arenas_ld.dungeon.run.DungeonRunLifecycle.pressStart(starter) ? 1 : 0;
+            }))
             .then(literal("nextwave").executes(ctx ->
                 net.ledok.arenas_ld.arena.run.ArenaRunLifecycle.readyForNextWave(ctx.getSource().getPlayerOrException()) ? 1 : 0))
             .then(buildLobbyNode())

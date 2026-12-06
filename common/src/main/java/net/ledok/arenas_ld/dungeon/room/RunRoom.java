@@ -21,8 +21,10 @@ import java.util.function.BooleanSupplier;
 public interface RunRoom {
 
     /** The room's identity in the run (its cleared set, the current room): the controller block, or a file room's
-     *  stand-in position inside the room. */
-    BlockPos getBlockPos();
+     *  stand-in position inside the room. Not named getBlockPos: a Minecraft method name would be remapped in
+     *  BlockEntity (method_11016) but not here, leaving RoomControllerBlockEntity without it in the built jar
+     *  (AbstractMethodError, live crash 2026-12-06). tools/check_remap.py checks every release jar for this. */
+    BlockPos roomPos();
 
     /** The display name; may be blank. */
     String getRoomName();
@@ -127,7 +129,7 @@ public interface RunRoom {
 
     /** Sets one whole door by any of its blocks: solid, open, or open and armed (orange). */
     default void setDoorGroupState(ServerLevel world, BlockPos doorAbsolute, boolean solid, boolean armed) {
-        applyDoor(world, getBlockPos(), doorAbsolute, solid, armed);
+        applyDoor(world, roomPos(), doorAbsolute, solid, armed);
     }
 
     /**

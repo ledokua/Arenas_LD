@@ -35,6 +35,16 @@
     },
     "boss": {
       "$ref": "#/$defs/spawn"
+    },
+    "startButton": {
+      "type": "boolean",
+      "default": false,
+      "description": "4.60.0: the party arrives without the boss; any member presses START, 3 s later the boss spawns and the raid timer starts."
+    },
+    "team": {
+      "type": "string",
+      "default": "",
+      "description": "4.60.1: the scoreboard team the boss (and its minions) joins; blank = the default team (arenas_ld)."
     }
   },
   "$defs": {

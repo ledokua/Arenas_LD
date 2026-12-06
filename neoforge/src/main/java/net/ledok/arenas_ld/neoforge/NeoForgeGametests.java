@@ -242,7 +242,8 @@ public final class NeoForgeGametests {
         net.ledok.arenas_ld.gametest.FileDungeonRunGameTests.fileDungeonRun(helper);
     }
 
-    @GameTest(template = "empty", timeoutTicks = 400)
+    // Own batch: it swaps the global prompt provider.
+    @GameTest(template = "empty", timeoutTicks = 400, batch = "start_button_dungeon")
     public static void startButtonRun(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.FileDungeonRunGameTests.startButtonRun(helper);
     }
@@ -250,6 +251,12 @@ public final class NeoForgeGametests {
     @GameTest(template = "empty", timeoutTicks = 200)
     public static void fileRaid(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.RaidFileGameTests.fileRaid(helper);
+    }
+
+    // Own batch: it swaps the global prompt provider.
+    @GameTest(template = "empty", timeoutTicks = 300, batch = "start_button_raid")
+    public static void startButtonRaid(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RaidFileGameTests.startButtonRaid(helper);
     }
 
     @GameTest(template = "empty", timeoutTicks = 100)

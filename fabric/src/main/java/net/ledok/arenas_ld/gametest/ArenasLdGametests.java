@@ -236,7 +236,8 @@ public final class ArenasLdGametests implements FabricGameTest {
         net.ledok.arenas_ld.gametest.FileDungeonRunGameTests.fileDungeonRun(helper);
     }
 
-    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 400)
+    // Own batch: it swaps the global prompt provider.
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 400, batch = "start_button_dungeon")
     public void startButtonRun(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.FileDungeonRunGameTests.startButtonRun(helper);
     }
@@ -244,6 +245,12 @@ public final class ArenasLdGametests implements FabricGameTest {
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
     public void fileRaid(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.RaidFileGameTests.fileRaid(helper);
+    }
+
+    // Own batch: it swaps the global prompt provider.
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 300, batch = "start_button_raid")
+    public void startButtonRaid(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RaidFileGameTests.startButtonRaid(helper);
     }
 
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)

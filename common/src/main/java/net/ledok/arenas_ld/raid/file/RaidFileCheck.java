@@ -120,6 +120,7 @@ public final class RaidFileCheck {
         add(parts, "summon", own.nbt(), boss.nbt());
         add(parts, "summon", own.splitStrength(), boss.splitStrength());
         add(parts, "scale_minions", spawner.scalesMinions(), boss.scaleMinions());
+        add(parts, "team", spawner.getGroupId().trim(), file.team().trim());
         BlockPos ownBoss = own.spawnOffsets().isEmpty() ? BlockPos.ZERO.above() : own.spawnOffsets().getFirst();
         add(parts, "boss_position", ownBoss, file.bossPos());
         boolean sameDimension = spawner.getLevel() == null
