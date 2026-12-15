@@ -2132,5 +2132,6 @@
   "message.arenas_ld.dungeon.start_nothing": "There is nothing to start right now.",
   "message.arenas_ld.dungeon.start_pressed": "%s pressed START.",
   "prompt.arenas_ld.raid_start.subtitle": "Any party member can start · the boss comes after 3 s",
-  "message.arenas_ld.raid.start_chat": "The boss waits for you: %s"
+  "message.arenas_ld.raid.start_chat": "The boss waits for you: %s",
+  "message.arenas_ld.reward.cap": "cap %s"
 }

@@ -1546,6 +1546,11 @@ public final class DungeonRunLifecycle {
             run.startPartySize(), run.finishPartySize());
         List<net.ledok.arenas_ld.rewards.RewardModifier> runModifiers =
             net.ledok.arenas_ld.rewards.RewardModifiers.forRun(runContext);
+        // 4.53.3: the currency cap and the transaction row's note ("… · room Hall").
+        int runLevel = run.resolvedTierConfig().effectiveRunLevel();
+        String currencyNote = RewardDelivery.rewardNote(controller.activityId(),
+            net.ledok.arenas_ld.activity.ActivityHost.difficultyId(run.tier()), runLevel,
+            "room " + (room.getRoomName().isBlank() ? room.roomPos().toShortString() : room.getRoomName()));
         for (UUID uuid : run.lootEligibleUuids()) {
             ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
             net.ledok.arenas_ld.util.EndRewardPerks perks = net.ledok.arenas_ld.util.EndRewardPerks.resolve(
@@ -1553,7 +1558,7 @@ public final class DungeonRunLifecycle {
             net.ledok.arenas_ld.rewards.RewardPayout payout = net.ledok.arenas_ld.rewards.RewardPayout.compute(1,
                 reward.currency(), reward.skillXp(), net.ledok.arenas_ld.rewards.RewardPayout.join(net.ledok.arenas_ld.rewards.RewardPayout.join(
                     perks.modifiers(), net.ledok.arenas_ld.util.RunRentals.rewardModifiers(run.runStatsOrNull(), uuid)), runModifiers),
-                false, world.random);
+                false, world.random).withCurrencyCap(net.ledok.arenas_ld.rewards.CurrencyCap.forLevel(runLevel));
             long currency = payout.currency();
             int skillXp = payout.xp();
             List<ItemStack> loot = payout.rolls() <= 0 ? List.of() : RewardDelivery.rollLoot(world, reward.lootTableId(), player,
@@ -1561,13 +1566,13 @@ public final class DungeonRunLifecycle {
 
             if (player == null) {
                 RewardDelivery.giveStacksOffline(run.runStatsOrNull(), uuid, loot, "DUNGEON_LOOT");
-                RewardDelivery.giveCurrency(world.getServer(), uuid, currency, "DUNGEON_REWARD");
+                RewardDelivery.giveCurrency(world.getServer(), uuid, currency, "DUNGEON_REWARD", currencyNote);
                 continue;
             }
 
             List<net.ledok.arenas_ld.packet.LootRewardPayload.Entry> delivered =
                 RewardDelivery.giveStacks(run.runStatsOrNull(), player, loot, "DUNGEON_LOOT");
-            RewardDelivery.giveCurrency(world.getServer(), uuid, currency, "DUNGEON_REWARD");
+            RewardDelivery.giveCurrency(world.getServer(), uuid, currency, "DUNGEON_REWARD", currencyNote);
 
             int grantedXp = 0;
             if (skillXp > 0 && puffishLoaded) {

@@ -47,6 +47,15 @@ public class ArenasLdConfig {
      * of the XP (loot and currency unchanged). Applied after every modifier and the raid pacing cap.
      */
     public XpLevelWindowConfig xp_level_window = new XpLevelWindowConfig();
+    /**
+     * Currency cap (4.53.3, LeDok 2026-12-11: "1500 LC maximum for a level 60 boss, scale by level"): one player's
+     * currency from one payout (a raid or dungeon completion, a dungeon room, an arena summary) is at most this × the
+     * tier's run level, after every bonus (hardcore, rank, modifiers, party size). 25: Lv 60 = 1500, Lv 40 = 1000,
+     * Lv 20 = 500. 0 = no cap. Shows as "cap 1000" in the reward breakdown.
+     */
+    public int currency_cap_per_level = 25;
+    /** The cap where no run level is known (arenas; tiers without one): a flat amount. 0 = no cap. */
+    public long currency_cap_unleveled = 0;
     public String dungeon_damage_source_filter = "ALL";
     // Items that may not be used while a player is in a raid/dungeon/arena run. Entries are item ids
     // (e.g. "minecraft:ender_pearl") or item tags prefixed with '#' (e.g. "#minecraft:beds").

@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.60.3
+
+**Server only.** Includes 4.60.2 and 4.53.3 (shipped to live from branch hotfix-4.53.2).
+
+- **Currency cap** (from 4.53.3, LeDok 2026-12-11): one player's currency from one payout (raid/dungeon completion,
+  dungeon room, arena summary) is at most `currency_cap_per_level` (default 25) × the tier's run level, after every
+  modifier; `currency_cap_unleveled` (default 0 = none) for payouts without a run level. The breakdown shows "cap N".
+- **Transaction log** (from 4.53.3): every currency payout writes an Economy_LD transaction row (RAID_REWARD /
+  DUNGEON_REWARD / ARENA_REWARD, note: activity · difficulty · Lv N); Economy_LD 1.0.9's logged give, else give +
+  logTransaction.
+- Tests: unit `CurrencyCapTest`.
+
 ## 4.60.2
 
 **Server only.** Includes 4.60.1 and the 4.53.2 live fix.

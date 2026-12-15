@@ -1040,10 +1040,13 @@ public final class ArenaRunLifecycle {
             net.ledok.arenas_ld.util.EndRewardPerks perks = net.ledok.arenas_ld.util.EndRewardPerks.resolve(
                 run.perkSnapshots(), uuid, player != null, net.ledok.arenas_ld.util.EndRewardPerks.Mode.ARENA);
             net.ledok.arenas_ld.rewards.RewardPayout payout = net.ledok.arenas_ld.rewards.RewardPayout.compute(0, currency, xp,
-                net.ledok.arenas_ld.rewards.RewardPayout.join(perks.modifiers(), runModifiers), true, world.random);
+                net.ledok.arenas_ld.rewards.RewardPayout.join(perks.modifiers(), runModifiers), true, world.random)
+                // 4.53.3: arenas have no run level, so only currency_cap_unleveled applies (0 = none).
+                .withCurrencyCap(net.ledok.arenas_ld.rewards.CurrencyCap.forLevel(-1));
             long playerCurrency = payout.currency();
             int playerXp = payout.xp();
-            RewardDelivery.giveCurrency(world.getServer(), uuid, playerCurrency, "ARENA_REWARD");
+            RewardDelivery.giveCurrency(world.getServer(), uuid, playerCurrency, "ARENA_REWARD",
+                RewardDelivery.rewardNote(controller.activityId(), null, -1, "wave " + waves));
             if (player == null) {
                 continue;
             }

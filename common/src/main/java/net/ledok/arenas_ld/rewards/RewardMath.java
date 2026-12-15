@@ -91,6 +91,10 @@ public final class RewardMath {
             if (modifier.stat() != stat || modifier.isNeutral()) {
                 continue;
             }
+            if (RewardPayout.CURRENCY_CAP.equals(modifier.source())) {
+                line.append(" · ").append(Component.translatableWithFallback("message.arenas_ld.reward.cap", "cap %s", modifier.name()));
+                continue;
+            }
             line.append(" · ").append(sourceName(modifier.name())).append(" ").append(amount(modifier));
         }
         return line.append(" → ").append(result);
