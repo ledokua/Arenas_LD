@@ -2020,5 +2020,6 @@
   "message.arenas_ld.dungeon_file.unlinked_all": "%s екземплярів %s знову використовують прив’язані контролери кімнат.",
   "message.arenas_ld.dungeon_file.instance_not_linked": "Екземпляр %s на %s ще не працює за цим файлом (/arenasld dungeon link %s)",
   "message.arenas_ld.instance.summary_file": "Файл данжу %s, кімнат: %s",
-  "message.arenas_ld.check.outline_file": "Працює за файлом данжу %s (/arenasld dungeon check %s)"
+  "message.arenas_ld.check.outline_file": "Працює за файлом данжу %s (/arenasld dungeon check %s)",
+  "message.arenas_ld.reward.cap": "ліміт %s"
 }

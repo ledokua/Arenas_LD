@@ -2020,5 +2020,6 @@
   "message.arenas_ld.dungeon_file.unlinked_all": "%s instances of %s use their linked Room Controllers again.",
   "message.arenas_ld.dungeon_file.instance_not_linked": "Instance %s at %s doesn't run this file yet (/arenasld dungeon link %s)",
   "message.arenas_ld.instance.summary_file": "Dungeon file %s, %s rooms",
-  "message.arenas_ld.check.outline_file": "Runs the dungeon file %s (/arenasld dungeon check %s)"
+  "message.arenas_ld.check.outline_file": "Runs the dungeon file %s (/arenasld dungeon check %s)",
+  "message.arenas_ld.reward.cap": "cap %s"
 }

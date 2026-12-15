@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.53.3
+
+LC payouts capped and logged (LeDok 2026-12-11). **Server only.** 4.53.2 + this.
+
+- **Currency cap:** one player's currency from one payout (raid/dungeon completion, dungeon room, arena summary) is at
+  most `currency_cap_per_level` (new, default 25) × the tier's run level, after every modifier: Lv 60 = 1500, Lv 40 =
+  1000, Lv 20 = 500. `currency_cap_unleveled` (new, default 0 = none) caps payouts without a run level (arenas). Base
+  values are unchanged. The breakdown shows "cap 1000".
+- **Transaction log:** every currency payout writes an Economy_LD transaction row (RAID_REWARD / DUNGEON_REWARD /
+  ARENA_REWARD) with a note naming the activity, difficulty and run level (and the room or wave). Uses Economy_LD
+  1.0.9's logged give when present, else give + logTransaction (1.0.8). Mailed coins (offline winners) get a row noting
+  "mailed".
+- Tests: unit `CurrencyCapTest`.
+
 ## 4.53.2
 
 Live hotfix (2026-12-06). **Server only.** 4.53.1 + one fix.

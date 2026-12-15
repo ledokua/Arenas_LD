@@ -1503,6 +1503,18 @@ Where modifiers come from:
 - **Other mods**: `ArenasApi.registerRewardModifierSource`, or `registerRewardModifierContextSource` for run-aware
   ones (see [API.md](API.md)).
 
+**Currency cap** (4.53.3, LeDok 2026-12-11): after every modifier, one player's currency from one payout (a raid or
+dungeon completion, a dungeon room, an arena summary) is at most `currency_cap_per_level` × the tier's run level
+(default 25: Lv 60 = 1500, Lv 40 = 1000, Lv 20 = 500). Where no run level is known (arenas, tiers without one)
+`currency_cap_unleveled` is the cap (default 0 = none). `currency_cap_per_level: 0` turns it off. The breakdown shows
+it: «Валюта: база 60000 · Хардкор ×2 · ліміт 1000 → 1000».
+
+**Transaction log** (4.53.3): every currency payout writes an Economy_LD transaction row, type `RAID_REWARD`,
+`DUNGEON_REWARD` or `ARENA_REWARD`, note e.g. `arenas_ld:void_blossom · nightmare · Lv 40` (a room adds
+`· room Hall`, an arena `· wave 12`). Economy_LD 1.0.9+ writes the credit and the row together; with 1.0.8 Arenas
+calls `give` then `logTransaction`. An offline winner's coins are mailed: their row says `· mailed`, and Economy_LD
+adds its own `MAIL_CLAIM` row when they claim the mail (sum by type, not over all rows).
+
 After a completion or a raid win, each player's breakdown per stat, e.g. «Здобич: база 3 · Prime +50% · Хардкор ×2 → 9
 (випало 9)», goes to the run details' **Rewards** tab (4.36.0), with what they got. The arena summary (and a run
 without run stats) still says it in chat. Lobby headers list the active run modifiers.

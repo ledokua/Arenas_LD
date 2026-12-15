@@ -13,6 +13,10 @@ public final class EconomyCompat {
     private static final Method DELIVER_CURRENCY;
     private static final Method DELIVER_ITEM;
     private static final Method GIVE;
+    /** Economy_LD 1.0.9+: give(uuid, name, amount, type, note), credited and logged in one database transaction. */
+    private static final Method GIVE_LOGGED;
+    /** logTransaction(type, from, to, amount, note): the log row for older builds and for mailed coins. */
+    private static final Method LOG;
 
     static {
         Class<?> managerClass = null;
@@ -20,6 +24,8 @@ public final class EconomyCompat {
         Method currency = null;
         Method item = null;
         Method give = null;
+        Method giveLogged = null;
+        Method log = null;
         try {
             managerClass = Class.forName("net.ledok.economy_ld.manager.EconomyManager");
             getInstance = managerClass.getMethod("getInstance");
@@ -37,12 +43,16 @@ public final class EconomyCompat {
             // required currency path working (giveCurrency falls back to deliverCurrency).
             item = optionalMethod(managerClass, "deliverItem", UUID.class, ItemStack.class, int.class, String.class);
             give = optionalMethod(managerClass, "give", UUID.class, String.class, long.class);
+            giveLogged = optionalMethod(managerClass, "give", UUID.class, String.class, long.class, String.class, String.class);
+            log = optionalMethod(managerClass, "logTransaction", String.class, UUID.class, UUID.class, long.class, String.class);
         }
         MANAGER_CLASS = managerClass;
         GET_INSTANCE = getInstance;
         DELIVER_CURRENCY = currency;
         DELIVER_ITEM = item;
         GIVE = give;
+        GIVE_LOGGED = giveLogged;
+        LOG = log;
     }
 
     private EconomyCompat() {
@@ -99,6 +109,68 @@ public final class EconomyCompat {
             GIVE.invoke(instance, playerUuid, username, amount);
         } catch (Throwable t) {
             logFailure("give", playerUuid, t);
+        }
+    }
+
+    /**
+     * {@link #giveCurrency(UUID, String, long, String)} that also leaves an Economy_LD transaction row (4.53.3): type
+     * {@code reason} (RAID_REWARD, DUNGEON_REWARD, ARENA_REWARD), {@code note} what paid ("arenas_ld:void_blossom ·
+     * nightmare · Lv 40"). Uses the logged give of Economy_LD 1.0.9+, else the plain give plus logTransaction.
+     */
+    public static void giveCurrency(UUID playerUuid, String username, long amount, String reason, String note) {
+        if (playerUuid == null || amount <= 0L) {
+            return;
+        }
+        if (GIVE_LOGGED != null && username != null && !username.isBlank()) {
+            Object instance = managerInstance();
+            if (instance == null) {
+                return;
+            }
+            try {
+                watch("give", playerUuid, GIVE_LOGGED.invoke(instance, playerUuid, username, amount, reason, note));
+            } catch (Throwable t) {
+                logFailure("give", playerUuid, t);
+            }
+            return;
+        }
+        giveCurrency(playerUuid, username, amount, reason);
+        logTransaction(reason, playerUuid, amount, note);
+    }
+
+    /** {@link #deliverCurrency(UUID, long, String)} (mailed coins) plus a transaction row noting "mailed" (4.53.3). */
+    public static void deliverCurrency(UUID playerUuid, long amount, String reason, String note) {
+        if (playerUuid == null || amount <= 0L) {
+            return;
+        }
+        deliverCurrency(playerUuid, amount, reason);
+        logTransaction(reason, playerUuid, amount, note == null || note.isBlank() ? "mailed" : note + " · mailed");
+    }
+
+    /** A transaction row: from the server (no sender) to the player. Nothing when Economy_LD has no logTransaction. */
+    private static void logTransaction(String type, UUID playerUuid, long amount, String note) {
+        if (LOG == null) {
+            return;
+        }
+        Object instance = managerInstance();
+        if (instance == null) {
+            return;
+        }
+        try {
+            watch("logTransaction", playerUuid, LOG.invoke(instance, type == null ? "ARENA_REWARD" : type, null,
+                playerUuid, amount, note));
+        } catch (Throwable t) {
+            ArenasLdMod.LOGGER.warn("[Arenas] Economy_LD logTransaction failed for {} ({} {})", playerUuid, type, amount, t);
+        }
+    }
+
+    /** Logs an Economy_LD call whose future fails later (the database runs it on its own thread). */
+    private static void watch(String call, UUID playerUuid, Object result) {
+        if (result instanceof java.util.concurrent.CompletableFuture<?> future) {
+            future.whenComplete((ok, error) -> {
+                if (error != null) {
+                    ArenasLdMod.LOGGER.warn("[Arenas] Economy_LD {} failed for {}", call, playerUuid, error);
+                }
+            });
         }
     }
 

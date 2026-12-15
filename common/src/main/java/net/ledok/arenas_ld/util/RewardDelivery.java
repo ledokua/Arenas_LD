@@ -174,15 +174,53 @@ public final class RewardDelivery {
      * inbox when offline. No-op without Economy_LD.
      */
     public static void giveCurrency(MinecraftServer server, UUID playerUuid, long amount, String reason) {
+        giveCurrency(server, playerUuid, amount, reason, null);
+    }
+
+    /**
+     * {@link #giveCurrency(MinecraftServer, UUID, long, String)} with an Economy_LD transaction row (4.53.3): type
+     * {@code reason}, and {@code note} naming what paid (see {@link #rewardNote}). A null note logs nothing extra.
+     */
+    public static void giveCurrency(MinecraftServer server, UUID playerUuid, long amount, String reason,
+                                    @org.jetbrains.annotations.Nullable String note) {
         if (amount <= 0L || !EconomyCompat.isAvailable()) {
             return;
         }
         ServerPlayer player = server.getPlayerList().getPlayer(playerUuid);
-        if (player != null) {
-            EconomyCompat.giveCurrency(playerUuid, player.getGameProfile().getName(), amount, reason);
-        } else {
-            EconomyCompat.deliverCurrency(playerUuid, amount, reason);
+        if (note == null) {
+            if (player != null) {
+                EconomyCompat.giveCurrency(playerUuid, player.getGameProfile().getName(), amount, reason);
+            } else {
+                EconomyCompat.deliverCurrency(playerUuid, amount, reason);
+            }
+            return;
         }
+        if (player != null) {
+            EconomyCompat.giveCurrency(playerUuid, player.getGameProfile().getName(), amount, reason, note);
+        } else {
+            EconomyCompat.deliverCurrency(playerUuid, amount, reason, note);
+        }
+    }
+
+    /**
+     * The transaction note of a payout: "arenas_ld:void_blossom · nightmare · Lv 40" (+ " · " + {@code extra}, e.g. a
+     * room). Parts that aren't known are left out.
+     */
+    public static String rewardNote(@org.jetbrains.annotations.Nullable net.minecraft.resources.ResourceLocation activity,
+                                    @org.jetbrains.annotations.Nullable String difficulty, int runLevel,
+                                    @org.jetbrains.annotations.Nullable String extra) {
+        List<String> parts = new java.util.ArrayList<>();
+        parts.add(activity != null ? activity.toString() : "arenas_ld");
+        if (difficulty != null && !difficulty.isBlank()) {
+            parts.add(difficulty);
+        }
+        if (runLevel > 0) {
+            parts.add("Lv " + runLevel);
+        }
+        if (extra != null && !extra.isBlank()) {
+            parts.add(extra);
+        }
+        return String.join(" · ", parts);
     }
 
     /** True when the popup should show a currency line at all (economy present and amount &gt; 0). */

@@ -168,6 +168,9 @@ public final class CompletionPayout {
         boolean firstClearTaken = false;
         // An online first clear lands in the inventory, which only the next autosave writes (see the end).
         boolean firstClearOnline = false;
+        // 4.53.3: every currency payout leaves an Economy_LD transaction row naming what paid.
+        String currencyNote = RewardDelivery.rewardNote(win.activity(), ActivityHost.difficultyId(win.tier()),
+            rewards.runLevel(), null);
         // Read once per payout and only for a table that asks for it (a contribution floor or a top-damage pool).
         @Nullable Contribution contribution = table != null && table.pools().stream().anyMatch(pool ->
             pool.appliesTo(win.tier()) && (pool.requiresContribution().isPresent()
@@ -189,6 +192,8 @@ public final class CompletionPayout {
             modifiers = XpLevelWindow.conversionsFor(modifiers, windowMode, classLevel, rewards.runLevel());
             RewardPayout payout = RewardPayout.compute(win.baseRolls(), rewards.currency(), rewards.skillXp(),
                 modifiers, true, world.random);
+            // 4.53.3: the currency cap, after every modifier (hardcore, rank, run modifiers, party size).
+            payout = payout.withCurrencyCap(CurrencyCap.forLevel(rewards.runLevel()));
             // XP last, after every modifier and Prime: the raid pacing cap, then the level window (4.49.0). Both read the
             // winner's class level, so they apply to online winners (offline winners get no XP anyway).
             if (player != null && puffishLoaded) {
@@ -223,7 +228,7 @@ public final class CompletionPayout {
             if (player == null) {
                 // Offline but loot-eligible: the reward still lands via the economy inbox.
                 RewardDelivery.giveStacksOffline(win.stats(), uuid, loot, mode.lootReason);
-                RewardDelivery.giveCurrency(world.getServer(), uuid, currency, mode.currencyReason);
+                RewardDelivery.giveCurrency(world.getServer(), uuid, currency, mode.currencyReason, currencyNote);
                 continue;
             }
 
@@ -232,7 +237,7 @@ public final class CompletionPayout {
             }
 
             List<LootRewardPayload.Entry> delivered = RewardDelivery.giveStacks(win.stats(), player, loot, mode.lootReason);
-            RewardDelivery.giveCurrency(world.getServer(), uuid, currency, mode.currencyReason);
+            RewardDelivery.giveCurrency(world.getServer(), uuid, currency, mode.currencyReason, currencyNote);
 
             int grantedXp = 0;
             int scaledXp = payout.xp();

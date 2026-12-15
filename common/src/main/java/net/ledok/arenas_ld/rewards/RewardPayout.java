@@ -92,6 +92,23 @@ public record RewardPayout(double baseRolls, double expectedRolls, int rolls, lo
         return scaleNormalXp(normal, (int) Math.floor(normal * Math.max(0, share)), source, name);
     }
 
+    /**
+     * This payout with its currency at most {@code cap} (4.53.3, see {@link CurrencyCap}); 0 or less = no cap. Applied
+     * after every modifier. The cut shows as "cap N" in the currency line; loot and XP stay the same.
+     */
+    public RewardPayout withCurrencyCap(long cap) {
+        if (cap <= 0 || currency <= cap) {
+            return this;
+        }
+        List<RewardModifier> all = new ArrayList<>(modifiers);
+        all.add(RewardModifier.more(Stat.CURRENCY, (double) cap / currency, CURRENCY_CAP, Long.toString(cap)));
+        return new RewardPayout(baseRolls, expectedRolls, rolls, baseCurrency, cap, baseXp, xp, List.copyOf(all),
+            lootConverted, currencyConverted);
+    }
+
+    /** The source of the currency cap's modifier: shown as "cap N" (N in its name), not as a ×factor. */
+    public static final String CURRENCY_CAP = "currency_cap";
+
     /** The XP that comes from conversions (loot or currency turned into XP); 0 without one. */
     public int conversionXp() {
         return Math.max(0, xp - normalXp());
