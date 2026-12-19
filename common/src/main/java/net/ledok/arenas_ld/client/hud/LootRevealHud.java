@@ -343,6 +343,13 @@ public final class LootRevealHud {
         ShapeNode bg = group.add(Shapes.roundRect(0, 0, CARD, CARD, 4)
             .fill(Colors.withAlpha(ArenasUi.ROW_BG, 0xE6)));
         bg.stroke(rarity, 1.5f);
+        int more = LootRewardPayload.moreCount(stack);
+        if (more > 0) {
+            // Audit L21: the cards that didn't fit (the payload keeps 32).
+            TextNode label = group.add(TextNode.of("+" + more).color(ArenasUi.INK).shadow(true).align(TextNode.Align.CENTER));
+            label.at(CARD / 2f, (CARD - 8) / 2f);
+            return;
+        }
         group.add(ItemStackNode.of(stack, (CARD - 22) / 2, (CARD - 22) / 2, 22));
 
         if (stack.getCount() > 1) {

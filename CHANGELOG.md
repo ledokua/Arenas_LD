@@ -1,5 +1,34 @@
 # Changelog
 
+## 4.62.0
+
+The Low findings of AUDIT.md (LeDok 2026-12-20). **Server and client**, either order: no wire format changed (protocol
+stays 1); the client part is UI polish only. Includes 4.61.0.
+
+- Dungeons: **L1** stray mobs of earlier runs swept from the held chunks; **L3** a legacy room that loses its controller
+  counts as cleared (respawns and disconnect expiry keep ticking); **L4** START chat once per run, prompt hidden at run
+  end / `/exit` / grace, `pressStart` checks the phase (raid too); **L5** door glow removed on disconnect/reconnect;
+  **L6** linear/branching mode saved at start; **L7** no downing after a loss, the current room's mobs are removed;
+  **L8** a throw during start is rolled back, `ownerName` saved; **L16** room-clear XP uses the XP level window.
+- Raids and arenas: **L9** a broken raid spawner ends the raid (LOSS_FORCED); **L10** dying split slimes discarded
+  without splitting; **L11** no downing during CLOSING (stood up at the respawn point); **L12** the shared respawn wave
+  can't be missed; **L13** dying split parts discarded at raid end; **L14** instances stuck RUNNING without a run are
+  freed; **L15** a wipe/timeout pays the cleared waves only.
+- Rewards: **L17** the controller chunk and the players are saved at run end, pending reward commands at once;
+  **L19** Arenas blocks are `#wither_immune`/`#dragon_immune`, currency and XP capped at 1,000,000,000 per payout,
+  LuckPerms bonuses clamped to −100%…+1000%.
+- Client/UX: **L20** missing lang keys, uk raid lobby title, START texts sent with fallbacks for older clients;
+  **L21** reward commands no longer sent to lobby viewers, Dungeon Tool shift-scroll only without a screen, "+N more"
+  loot card, kick needs a second click, file view cleared on disconnect and capped at 512 rooms, telegraphs per
+  dimension.
+- Performance: **L22** controllers saved on change or every 1200 ticks (all on server stop) instead of every tick,
+  lobby actions rate-limited (burst 20, then 10/s), Dungeon Tool view needs builder rights, server-stop clears, null
+  `rental_*` config values sanitized, dead `deliverCurrencyByName` removed.
+- Not done: **L18** (luck in loot rolls) needs LeDok; L3 last-room and L15 staff-end payout questions for LeDok;
+  L8 State decoding, L13 first half, L21 Rewards tab / HUD work, L22 heal-label walk not worth fixing (see AUDIT.md).
+- Tests: game tests 187/187 (2 of 3 runs; one run hit the known `roomSetupOverviewEditTickets` chunk-load timing
+  flake), unit tests 222/222.
+
 ## 4.61.0
 
 The Medium findings of AUDIT.md (LeDok 2026-12-20). **Server and client** (the client part: the real "Leave Queue",

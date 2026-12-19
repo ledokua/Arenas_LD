@@ -36,7 +36,14 @@ public final class RunPrompts {
     /** Shows (or updates) a prompt; false when the player can't see it (no provider, or an older client). */
     public static boolean show(ServerPlayer player, ArenasApi.Prompt prompt) {
         ArenasApi.PromptProvider p = provider;
-        return p != null && p.show(player, prompt);
+        return p != null && p.show(player, withFallbacks(prompt));
+    }
+
+    /** Audit L20: the prompt's texts with the server's translations as fallbacks (a client older than its keys). */
+    static ArenasApi.Prompt withFallbacks(ArenasApi.Prompt prompt) {
+        return new ArenasApi.Prompt(prompt.id(), ServerTexts.withFallbacks(prompt.title()),
+            prompt.subtitle() == null ? null : ServerTexts.withFallbacks(prompt.subtitle()), prompt.style(), prompt.anchor(),
+            prompt.enabled(), prompt.disabledReason() == null ? null : ServerTexts.withFallbacks(prompt.disabledReason()));
     }
 
     public static void hide(ServerPlayer player, ResourceLocation id) {

@@ -33,6 +33,9 @@ public record DungeonFileViewPayload(ResourceKey<Level> dimension, BlockPos anch
         }
     }
 
+    /** The most rooms the view carries; a reader stops here. */
+    public static final int MAX_ROOMS = 512;
+
     public static final StreamCodec<FriendlyByteBuf, DungeonFileViewPayload> STREAM_CODEC = StreamCodec.of(
         DungeonFileViewPayload::write, DungeonFileViewPayload::read);
 
@@ -42,8 +45,10 @@ public record DungeonFileViewPayload(ResourceKey<Level> dimension, BlockPos anch
         buf.writeUtf(p.fileId());
         buf.writeUtf(p.startRoom());
         buf.writeUtf(p.finalRoom());
-        buf.writeVarInt(p.rooms().size());
-        for (Room r : p.rooms()) {
+        // Audit L21: at most MAX_ROOMS, as the reader reads; more desynced the packet (the client was disconnected).
+        List<Room> rooms = p.rooms().size() > MAX_ROOMS ? p.rooms().subList(0, MAX_ROOMS) : p.rooms();
+        buf.writeVarInt(rooms.size());
+        for (Room r : rooms) {
             buf.writeUtf(r.key());
             buf.writeUtf(r.name());
             buf.writeOptional(r.boxA(), BlockPos.STREAM_CODEC);
@@ -61,7 +66,7 @@ public record DungeonFileViewPayload(ResourceKey<Level> dimension, BlockPos anch
         String id = buf.readUtf();
         String start = buf.readUtf();
         String fin = buf.readUtf();
-        int count = Math.min(buf.readVarInt(), 512);
+        int count = Math.min(buf.readVarInt(), MAX_ROOMS);
         List<Room> rooms = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             rooms.add(new Room(buf.readUtf(), buf.readUtf(), buf.readOptional(BlockPos.STREAM_CODEC),

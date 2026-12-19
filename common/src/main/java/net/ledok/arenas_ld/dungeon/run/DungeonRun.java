@@ -39,7 +39,8 @@ public final class DungeonRun {
     private DungeonPhase phase;
     private DungeonOutcome outcome;
     private final DifficultyTier tier;
-    private final String ownerName;
+    /** Who started the run (the lobby owner). Saved since 4.61.x (audit L8); older saves read "". */
+    private String ownerName;
     private final TierConfig resolvedTierConfig;
     private final boolean hardcoreEnabled;
     private final BlockPos dbsPos;
@@ -93,6 +94,14 @@ public final class DungeonRun {
     private transient boolean doorsToRestore = false;
     /** 4.61.0 (audit M5): ticks the end of the close timer has waited for the run's entities to load. Not saved. */
     private transient int finalizeWaitTicks = 0;
+    /**
+     * Audit L6: whether the run walks the door graph (branching) or the linear room list, fixed at run start so a Start
+     * or Final marker set or cleared mid-run can't switch it. Saved; null for a run saved before this (it is read from
+     * the boss spawner on the run's first tick, then kept).
+     */
+    @Nullable private Boolean branching = null;
+    /** Audit L1: the instance was swept for mobs earlier runs left behind (once per run and server start). Not saved. */
+    private transient boolean straysSwept = false;
 
     /** 4.61.0 (audit M4): the current room by key, and the cleared rooms' keys in {@link #clearedRooms} order ("" = no key). */
     record RoomKeys(java.util.Optional<String> current, List<String> cleared) {
@@ -233,6 +242,22 @@ public final class DungeonRun {
         doorsToRestore = false;
         return take;
     }
+    /**
+     * Audit L6: the run's mode (branching or linear) as fixed at its start; a run saved before the mode was saved takes
+     * {@code current} once and keeps it.
+     */
+    boolean branching(java.util.function.BooleanSupplier current) {
+        if (branching == null) {
+            branching = current.getAsBoolean();
+        }
+        return branching;
+    }
+    /** Audit L6: the mode as fixed at run start, or null when not known yet (a run saved before it was saved). */
+    @Nullable Boolean branchingOrNull() { return branching; }
+    void setBranching(boolean branching) { this.branching = branching; }
+    /** Audit L1: whether this run object already swept its instance (once per run and server start). */
+    boolean straysSwept() { return straysSwept; }
+    void markStraysSwept() { this.straysSwept = true; }
     /** 4.61.0 (audit M5): counts one more tick of waiting before the finalize; false once {@code max} ticks have passed. */
     boolean waitBeforeFinalize(int max) { return finalizeWaitTicks++ < max; }
     /** 4.61.0 (audit M4): whether the room positions already belong to file dungeon instance {@code owner}. */
@@ -457,9 +482,15 @@ public final class DungeonRun {
             // saved now for a force-loading one. The default stays false: a default-equal value is not written.
             Codec.BOOL.optionalFieldOf("chunkTickets", false).forGetter(run -> true),
             net.ledok.arenas_ld.stats.RunStatsSave.CODEC.optionalFieldOf("runStats", "").forGetter(DungeonRun::runStatsForSave),
-            Codec.BOOL.optionalFieldOf("practice", false).forGetter(DungeonRun::practice)
-        ).apply(instance, (run, partyHealthMultiplier, roomProgress, chunkTickets, runStats, practice) -> {
+            Codec.BOOL.optionalFieldOf("practice", false).forGetter(DungeonRun::practice),
+            // Audit L8: the run's owner (the admin screen's running-instance list). Older saves have none ("").
+            Codec.STRING.optionalFieldOf("ownerName", "").forGetter(DungeonRun::ownerName),
+            // Audit L6: the mode fixed at run start; older saves have none (read once on the first tick).
+            Codec.BOOL.optionalFieldOf("branching").forGetter(run -> java.util.Optional.ofNullable(run.branching))
+        ).apply(instance, (run, partyHealthMultiplier, roomProgress, chunkTickets, runStats, practice, ownerName, branching) -> {
             run.practice = practice;
+            run.ownerName = ownerName;
+            run.branching = branching.orElse(null);
             run.savedRunStats = runStats;
             run.setPartyHealthMultiplier(partyHealthMultiplier);
             run.applyRoomProgress(roomProgress);

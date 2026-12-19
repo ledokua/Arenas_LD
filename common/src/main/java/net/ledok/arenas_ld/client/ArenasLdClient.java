@@ -137,6 +137,7 @@ public class ArenasLdClient {
             context.client().execute(() -> DungeonFileViewClient.accept(payload)));
         ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.RaidFileViewPayload.TYPE, (payload, context) ->
             context.client().execute(() -> DungeonFileViewClient.acceptRaid(payload)));
+        ClientEvents.DISCONNECTED.add(DungeonFileViewClient::clear);
         ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.LobbyRemovedPayload.TYPE, (payload, context) ->
             context.client().execute(() -> net.ledok.arenas_ld.screen.lobby.LobbyScreen.onRemoved(payload)));
         ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.packet.LobbyNoticePayload.TYPE, (payload, context) ->
@@ -189,7 +190,8 @@ public class ArenasLdClient {
         ArenasClientNetwork.registerReceiver(net.ledok.arenas_ld.dungeon.packet.SpawnTelegraphPayload.TYPE, (payload, context) ->
             context.client().execute(() -> {
                 if (context.client().level != null) {
-                    SpawnTelegraphStore.set(payload.positions(), payload.durationTicks(), context.client().level.getGameTime());
+                    SpawnTelegraphStore.set(payload.positions(), payload.durationTicks(), context.client().level.getGameTime(),
+                        context.client().level.dimension());
                 }
             }));
         ArenasClientNetwork.registerReceiver(RoomControllerSnapshotPayload.TYPE, (payload, context) ->

@@ -245,4 +245,32 @@ class DungeonRunTest {
         assertEquals(room, decoded.currentRoomPos(), "no key saved: the position stays");
         assertEquals(Set.of(new BlockPos(6, 64, 6)), decoded.clearedRooms());
     }
+
+    /** Audit L8: the owner is saved; a save from before has none. */
+    @Test
+    void ownerNameIsSaved() {
+        net.minecraft.nbt.CompoundTag encoded = (net.minecraft.nbt.CompoundTag) DungeonRun.CODEC.encodeStart(NbtOps.INSTANCE, freshRun()).getOrThrow();
+        assertEquals("Owner", DungeonRun.CODEC.parse(NbtOps.INSTANCE, encoded).getOrThrow().ownerName());
+        net.minecraft.nbt.CompoundTag old = encoded.copy();
+        old.remove("ownerName");
+        assertEquals("", DungeonRun.CODEC.parse(NbtOps.INSTANCE, old).getOrThrow().ownerName());
+    }
+
+    /** Audit L6: the mode fixed at run start is saved and wins over the markers; a save from before reads it once. */
+    @Test
+    void branchingModeIsFixedAndSaved() {
+        DungeonRun run = freshRun();
+        run.setBranching(true);
+        assertTrue(run.branching(() -> false), "the mode from the start wins over the markers now");
+        Tag encoded = DungeonRun.CODEC.encodeStart(NbtOps.INSTANCE, run).getOrThrow();
+        DungeonRun decoded = DungeonRun.CODEC.parse(NbtOps.INSTANCE, encoded).getOrThrow();
+        assertEquals(Boolean.TRUE, decoded.branchingOrNull());
+
+        net.minecraft.nbt.CompoundTag old = ((net.minecraft.nbt.CompoundTag) encoded).copy();
+        old.remove("branching");
+        DungeonRun legacy = DungeonRun.CODEC.parse(NbtOps.INSTANCE, old).getOrThrow();
+        assertEquals(null, legacy.branchingOrNull(), "a save from before has no mode");
+        assertFalse(legacy.branching(() -> false), "read once from the markers");
+        assertFalse(legacy.branching(() -> true), "then kept");
+    }
 }

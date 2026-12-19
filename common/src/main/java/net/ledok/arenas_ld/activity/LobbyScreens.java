@@ -30,6 +30,18 @@ public final class LobbyScreens {
     private LobbyScreens() {
     }
 
+    /** Audit L22: the lobby packet limit per player ({@link #controller}). */
+    private static final net.ledok.arenas_ld.util.ActionRateLimit ACTIONS = new net.ledok.arenas_ld.util.ActionRateLimit(20, 10);
+
+    /** Forgets a player's lobby packet budget (disconnect), or everyone's ({@code null}: server stop). */
+    public static void forgetActions(@Nullable java.util.UUID player) {
+        if (player == null) {
+            ACTIONS.clear();
+        } else {
+            ACTIONS.forget(player);
+        }
+    }
+
     /**
      * Opens a controller's lobby screen after asking the gate about the activity itself.
      *
@@ -106,6 +118,11 @@ public final class LobbyScreens {
      * may be in another dimension), else the block at {@code pos} in the player's own level.
      */
     public static <T extends BlockEntity> @Nullable T controller(ServerPlayer player, BlockPos pos, Class<T> type) {
+        // Audit L22: every lobby packet comes through here and makes the controller re-sync and broadcast (even when
+        // refused); a flood of them is dropped. 20 at once, then 10 a second: far above any clicking.
+        if (!ACTIONS.tryAcquire(player.getUUID(), player.server.getTickCount())) {
+            return null;
+        }
         if (player.containerMenu instanceof LobbyMenuBase menu && menu.boundDimension() != null
             && pos.equals(menu.lobbyPos())) {
             // The open screen decides; never fall through to the same position in another dimension.

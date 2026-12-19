@@ -80,7 +80,11 @@ public record DungeonControllerData(
         buf.writeVarInt(data.tiers().size());
         for (Map.Entry<DifficultyTier, TierConfig> entry : data.tiers().entrySet()) {
             DifficultyTier.STREAM_CODEC.encode(buf, entry.getKey());
-            writeTag(buf, (CompoundTag) TierConfig.CODEC.encodeStart(NbtOps.INSTANCE, entry.getValue()).getOrThrow());
+            // Audit L21: the reward commands stay on the server; the lobby never shows them (the admin screen has its
+            // own data), and every viewer got them.
+            TierConfig sent = entry.getValue().rewardCommands().isEmpty() ? entry.getValue()
+                : entry.getValue().withRewardCommands(List.of());
+            writeTag(buf, (CompoundTag) TierConfig.CODEC.encodeStart(NbtOps.INSTANCE, sent).getOrThrow());
         }
         buf.writeVarLong(data.serverGameTick());
 

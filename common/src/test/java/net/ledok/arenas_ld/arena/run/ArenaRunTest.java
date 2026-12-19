@@ -148,4 +148,40 @@ class ArenaRunTest {
         assertEquals(WaveArchetype.HORDE, decoded.currentArchetype());
         assertTrue(decoded.aliveMobs().isEmpty());
     }
+
+    /** Audit L15: the end payout counts only the waves the party cleared when it failed the one it was on. */
+    @Test
+    void paidWavesLeaveOutTheFailedWave() {
+        ArenaRun wiped = freshRun();
+        wiped.setCurrentWave(5);
+        wiped.setOutcome(ArenaOutcome.WIPED);
+        assertEquals(4, wiped.paidWaves(), "a wipe on wave 5 pays 4 waves");
+
+        ArenaRun timedOut = freshRun();
+        timedOut.setCurrentWave(3);
+        timedOut.setOutcome(ArenaOutcome.TIMEOUT);
+        assertEquals(2, timedOut.paidWaves(), "a wave whose timer ran out isn't paid");
+
+        ArenaRun firstWave = freshRun();
+        firstWave.setCurrentWave(1);
+        firstWave.setOutcome(ArenaOutcome.WIPED);
+        assertEquals(0, firstWave.paidWaves(), "a wipe on the first wave pays nothing");
+
+        ArenaRun betweenWaves = freshRun();
+        betweenWaves.setCurrentWave(5);
+        assertTrue(betweenWaves.markWaveCleared());
+        betweenWaves.setOutcome(ArenaOutcome.WIPED);
+        assertEquals(5, betweenWaves.paidWaves(), "wave 5 was cleared before the wipe");
+
+        ArenaRun won = freshRun();
+        won.setCurrentWave(10);
+        assertTrue(won.markWaveCleared());
+        won.setOutcome(ArenaOutcome.COMPLETED);
+        assertEquals(10, won.paidWaves(), "a win pays every wave");
+
+        ArenaRun staff = freshRun();
+        staff.setCurrentWave(6);
+        staff.setOutcome(ArenaOutcome.STAFF_ENDED);
+        assertEquals(6, staff.paidWaves(), "a staff end keeps the wave reached");
+    }
 }

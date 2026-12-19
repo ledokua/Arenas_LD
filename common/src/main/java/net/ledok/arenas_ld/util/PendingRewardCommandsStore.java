@@ -58,6 +58,25 @@ public class PendingRewardCommandsStore extends SavedData {
         return removed;
     }
 
+    /**
+     * Audit L17: writes this file now instead of at the next world save, when a queue changed at a payout or a join
+     * (a few hundred bytes; rare). A failure is logged and the normal save still follows.
+     */
+    public void saveNow(MinecraftServer server) {
+        if (!isDirty() || server.overworld().noSave()) {
+            return;
+        }
+        try {
+            // The overworld's data folder, where DimensionDataStorage keeps it.
+            java.io.File file = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                .resolve("data").resolve(DATA_ID + ".dat").toFile();
+            save(file, server.registryAccess());
+        } catch (RuntimeException e) {
+            net.ledok.arenas_ld.ArenasLdMod.LOGGER.warn(
+                "[Arenas] Could not write the queued reward commands early; the world save writes them", e);
+        }
+    }
+
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         ListTag list = new ListTag();

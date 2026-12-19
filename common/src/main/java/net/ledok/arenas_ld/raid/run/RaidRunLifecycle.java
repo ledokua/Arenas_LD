@@ -199,6 +199,13 @@ public final class RaidRunLifecycle {
         switch (run.phase()) {
             case STARTING -> run.setPhase(RaidPhase.RUNNING);
             case RUNNING -> {
+                if (sourceFor(world, run) == null) {
+                    // Audit L9: the Raid Boss Spawner was broken mid-run. With it went the entrance and the respawn
+                    // points, so downed players could never come back (they stayed free spectators): end the raid, as
+                    // arenas do when their spawner goes.
+                    handleLoss(world, controller, run, "Raid spawner missing.");
+                    return;
+                }
                 if (run.startButton() != RaidRun.START_NONE) {
                     tickBeforeBoss(world, controller, run); // 4.60.0: the boss waits for START
                 } else {
@@ -476,14 +483,15 @@ public final class RaidRunLifecycle {
             }
             if (!net.ledok.arenas_ld.util.RunPrompts.show(player, prompt)
                     && !run.spawnerPos().equals(START_CHAT_SENT.put(uuid, run.spawnerPos()))) {
-                player.sendSystemMessage(Component.translatable("message.arenas_ld.raid.start_chat",
+                // Audit L20: with fallbacks, for a client older than the START keys (4.60.0).
+                player.sendSystemMessage(net.ledok.arenas_ld.util.ServerTexts.withFallbacks(Component.translatable("message.arenas_ld.raid.start_chat",
                     Component.translatable("message.arenas_ld.dungeon.start_chat.button").withStyle(style -> style
                         .withColor(ChatFormatting.GREEN).withBold(true)
                         .withClickEvent(new net.minecraft.network.chat.ClickEvent(
                             net.minecraft.network.chat.ClickEvent.Action.RUN_COMMAND, "/arenasld start"))
                         .withHoverEvent(new net.minecraft.network.chat.HoverEvent(
                             net.minecraft.network.chat.HoverEvent.Action.SHOW_TEXT,
-                            Component.translatable("prompt.arenas_ld.raid_start.subtitle"))))));
+                            Component.translatable("prompt.arenas_ld.raid_start.subtitle")))))));
             }
         }
     }
@@ -496,8 +504,9 @@ public final class RaidRunLifecycle {
         var ref = net.ledok.arenas_ld.util.RunIndex.raid(player.server, player.getUUID(), false);
         RaidRun run = ref == null ? null : ref.run();
         RunParticipant participant = run == null ? null : run.participants().get(player.getUUID());
-        if (run == null || run.startButton() != RaidRun.START_WAITING || participant == null
-                || participant.status() != ParticipantStatus.ACTIVE) {
+        // Audit L4: only while the fight is still to come (a run lost while waiting keeps its START state).
+        if (run == null || run.phase() != RaidPhase.RUNNING || run.startButton() != RaidRun.START_WAITING
+                || participant == null || participant.status() != ParticipantStatus.ACTIVE) {
             return false;
         }
         run.setStartButton(RaidRun.START_COUNTDOWN);
@@ -508,14 +517,35 @@ public final class RaidRunLifecycle {
             ServerPlayer member = player.server.getPlayerList().getPlayer(uuid);
             if (member != null) {
                 net.ledok.arenas_ld.util.RunPrompts.hide(member, id);
-                member.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon.start_pressed",
-                    player.getDisplayName()).withStyle(ChatFormatting.GOLD));
+                member.sendSystemMessage(net.ledok.arenas_ld.util.ServerTexts.withFallbacks(Component.translatable("message.arenas_ld.dungeon.start_pressed",
+                    player.getDisplayName()).withStyle(ChatFormatting.GOLD)));
             }
         }
         net.ledok.arenas_ld.util.RunFeedback.toAll(ref.runLevel(), run.participants().keySet(),
             Component.translatable("title.arenas_ld.dungeon.get_ready").withStyle(ChatFormatting.YELLOW), null,
             net.minecraft.sounds.SoundEvents.NOTE_BLOCK_BELL.value(), 0.8f, 0.9f);
         return true;
+    }
+
+    /**
+     * Audit L4: one player is done with this run's START button (they left the run, disconnected, or the run ended):
+     * the prompt is hidden on their client while the run still waits, and their chat-line mark goes, so a later wait
+     * (this instance's next run, or this one after they reconnect) sends them the chat line again.
+     *
+     * @param player the player if online (null: only the mark goes)
+     */
+    private static void forgetStartPrompt(RaidRun run, UUID uuid, @Nullable ServerPlayer player) {
+        START_CHAT_SENT.remove(uuid, run.spawnerPos());
+        if (player != null && run.startButton() == RaidRun.START_WAITING) {
+            net.ledok.arenas_ld.util.RunPrompts.hide(player, startPromptId(run));
+        }
+    }
+
+    /** {@link #forgetStartPrompt} for every participant: the run ended. */
+    private static void forgetStartPrompts(MinecraftServer server, RaidRun run) {
+        for (UUID uuid : run.participants().keySet()) {
+            forgetStartPrompt(run, uuid, server.getPlayerList().getPlayer(uuid));
+        }
     }
 
     private static void tickRunning(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run) {
@@ -765,18 +795,21 @@ public final class RaidRunLifecycle {
         return true;
     }
 
-    /** Discards the run's boss if it is loaded and alive (its minions go with it). */
+    /**
+     * Discards the run's boss if it is loaded and alive (its minions go with it). A split boss part that is dying goes
+     * too, without splitting (audit L13): its parts would come after the raid ended, with no run to own them.
+     */
     private static void discardBoss(ServerLevel world, RaidRun run) {
         Entity bossEntity = loadedBoss(world.getServer(), run);
-        if (bossEntity != null && bossEntity.isAlive()) {
-            bossEntity.discard();
+        if (bossEntity != null && (bossEntity.isAlive() || net.ledok.arenas_ld.util.RunSplits.pendingSplit(bossEntity))) {
+            net.ledok.arenas_ld.util.RunSplits.discardWithoutSplit(bossEntity);
             ArenasLdMod.LOGGER.info("Despawned boss of the ended raid at {}.", run.spawnerPos());
         }
         ServerLevel bossWorld = run.bossDimension() != null ? world.getServer().getLevel(run.bossDimension()) : null;
         for (UUID part : List.copyOf(run.bossParts())) {
             Entity entity = bossWorld != null ? bossWorld.getEntity(part) : null;
-            if (entity != null && entity.isAlive()) {
-                entity.discard();
+            if (entity != null && (entity.isAlive() || net.ledok.arenas_ld.util.RunSplits.pendingSplit(entity))) {
+                net.ledok.arenas_ld.util.RunSplits.discardWithoutSplit(entity);
             }
             run.removeBossPart(part);
         }
@@ -885,6 +918,7 @@ public final class RaidRunLifecycle {
      * {@link #finalizeRun}. The raid-timer bar is swapped for a close-timer bar.
      */
     private static void enterClosing(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run) {
+        forgetStartPrompts(world.getServer(), run); // audit L4: a run lost while waiting for START
         run.setPhase(RaidPhase.CLOSING);
         int closeTicks = Math.max(0, controller.getCloseTimerSeconds() * 20);
         run.setInitialCloseTimerTicks(closeTicks);
@@ -976,6 +1010,7 @@ public final class RaidRunLifecycle {
                 }
                 run.clearDowned(player);
                 run.clearDisconnected(player);
+                forgetStartPrompt(run, player, world.getServer().getPlayerList().getPlayer(player)); // audit L4
             }
             @Override public String busyReason() { return BUSY_REASON; }
             @Override public void leavePartyTeam(String playerName) { removeFromPartyTeam(world, run, playerName); }
@@ -1008,6 +1043,7 @@ public final class RaidRunLifecycle {
         // Whatever ended the run, its boss must not outlive it (a loss already discarded it; a won
         // boss is dead). One not loaded now is swept by the next battle here.
         discardBoss(world, run);
+        forgetStartPrompts(world.getServer(), run); // audit L4 (a run closed without enterClosing, e.g. by staff)
         for (UUID uuid : run.participants().keySet()) {
             // Players return to where they were when the run started (captured on entry).
             restoreToReturnPoint(world, run, uuid);
@@ -1083,6 +1119,11 @@ public final class RaidRunLifecycle {
         if (player.gameMode.getGameModeForPlayer() == GameType.SPECTATOR) return;
         if (run.downedPlayers().containsKey(player.getUUID())) return;
 
+        if (run.downedPlayers().isEmpty()) {
+            // Audit L12: the first one down can't take a shared respawn mark that passed before they fell (one the
+            // fight's tick skipped while nobody was down).
+            run.setRespawnWaveCheckedAt(world.getGameTime() - run.startTick());
+        }
         run.updateParticipant(participant.downed(world.getGameTime()));
         run.setRespawnWaveTicks(net.ledok.arenas_ld.util.RespawnDelays.raidWave(resolveRespawnTimeTicks(controller)));
         player.setHealth(1.0F);
@@ -1098,11 +1139,40 @@ public final class RaidRunLifecycle {
             Math.max(0, respawnTicksLeft(world.getGameTime(), run, player.getUUID())), run.runStatsOrNull() != null));
     }
 
+    /**
+     * Audit L11: whether a lethal hit on this run's player comes after the fight (the close timer). Nobody is downed then
+     * (no respawn countdown runs any more, so they'd stay a spectator to the end): {@link #standUpAfterFight} instead.
+     */
+    public static boolean fightOver(RaidRun run) {
+        return run.phase() == RaidPhase.CLOSING || run.phase() == RaidPhase.DONE;
+    }
+
+    /**
+     * Audit L11: a lethal hit, or a reconnect, after the fight: the player is back on their feet at the nearest respawn
+     * point (full health, as from downed) and waits out the close timer with the others. With the spawner gone there is
+     * no respawn point: they go home now, as by Exit Now (no forfeit; the result and its rewards stand).
+     */
+    public static void standUpAfterFight(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run,
+                                         ServerPlayer player) {
+        RunParticipant participant = run.participants().get(player.getUUID());
+        if (participant != null && participant.status() != ParticipantStatus.REMOVED) {
+            if (respawnAtEntrance(world, run, player)) {
+                run.clearDowned(player.getUUID());
+            } else {
+                net.ledok.arenas_ld.util.RunExit.leave(world.getServer(), player, exitAdapter(world, controller, run));
+            }
+        }
+        if (player.getHealth() <= 0.0F) {
+            player.setHealth(player.getMaxHealth()); // the death is cancelled: never left at 0 health
+        }
+    }
+
     public static void handlePlayerDisconnect(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run, ServerPlayer player) {
         if (player == null || run == null) return;
         RunParticipant participant = run.participants().get(player.getUUID());
         // Not a participant, or already removed past the grace window: nothing to track.
         if (participant == null || participant.status() == ParticipantStatus.REMOVED) return;
+        forgetStartPrompt(run, player.getUUID(), player); // audit L4: shown again (or the chat line) on their return
 
         // Every player is disconnected when the server stops: that is no rage-quit, so it neither
         // counts as a hardcore death (wiping every hardcore raid on restart) nor costs time.
@@ -1147,6 +1217,14 @@ public final class RaidRunLifecycle {
         // 4.60.4 (audit H3): BusyLib keeps busy marks in memory only; after a restart they're gone. Still in the run:
         // busy again, so other activities (Duels, lobbies) can't pull them out mid-fight. Dungeons always did this.
         BusyStateCompat.setBusy(player.getUUID(), BUSY_REASON);
+        if (run.phase() == RaidPhase.CLOSING) {
+            // Audit L11: back after the fight: no respawn countdown runs any more, so not downed again.
+            standUpAfterFight(world, controller, run, player);
+            broadcastToParty(world, run, Component.translatable(
+                "message.arenas_ld.raid.party_reconnected", participant.playerName())
+                .withStyle(ChatFormatting.GREEN), player.getUUID());
+            return;
+        }
 
         DownedPlayer downed = run.downedPlayers().get(player.getUUID());
         if (downed == null) {
@@ -1155,8 +1233,8 @@ public final class RaidRunLifecycle {
         }
         player.setGameMode(GameType.SPECTATOR);
         player.setHealth(player.getMaxHealth());
-        if (downed.isReadyToRespawn() && respawnClockFires(world, controller, run)) {
-            respawnAtEntrance(world, run, player);
+        if (downed.isReadyToRespawn() && respawnClockFires(world, controller, run, false)
+                && respawnAtEntrance(world, run, player)) {
             run.clearDowned(player.getUUID());
         } else {
             net.ledok.arenas_ld.util.DownedSpectators.rejoined(player, net.ledok.arenas_ld.util.DownedSpectators.RunView.of(run));
@@ -1186,9 +1264,12 @@ public final class RaidRunLifecycle {
     }
 
     private static void tickDownedPlayers(ServerLevel world, @Nullable RaidControllerBlockEntity controller, RaidRun run) {
-        if (run.downedPlayers().isEmpty()) return;
+        if (run.downedPlayers().isEmpty()) {
+            run.setRespawnWaveCheckedAt(world.getGameTime() - run.startTick()); // audit L12: nobody waits on a mark
+            return;
+        }
         run.setRespawnWaveTicks(net.ledok.arenas_ld.util.RespawnDelays.raidWave(resolveRespawnTimeTicks(controller)));
-        boolean clockFires = respawnClockFires(world, controller, run);
+        boolean clockFires = respawnClockFires(world, controller, run, true);
 
         for (UUID uuid : new ArrayList<>(run.downedPlayers().keySet())) {
             DownedPlayer downed = run.downedPlayers().get(uuid);
@@ -1200,8 +1281,7 @@ public final class RaidRunLifecycle {
             }
             player.setDeltaMovement(0, 0, 0);
             DownedPlayer ticked = downed.tick();
-            if (ticked.isReadyToRespawn() && clockFires) {
-                respawnAtEntrance(world, run, player);
+            if (ticked.isReadyToRespawn() && clockFires && respawnAtEntrance(world, run, player)) {
                 run.clearDowned(uuid);
             } else {
                 run.setDowned(ticked);
@@ -1252,10 +1332,11 @@ public final class RaidRunLifecycle {
         }
     }
 
-    private static void respawnAtEntrance(ServerLevel world, RaidRun run, ServerPlayer player) {
-        if (player == null) return;
+    /** Brings a downed player back at the entrance (or the nearest respawn point); false when there is no spawner. */
+    private static boolean respawnAtEntrance(ServerLevel world, RaidRun run, ServerPlayer player) {
+        if (player == null) return false;
         RaidSource spawner = sourceFor(world, run);
-        if (spawner == null) return;
+        if (spawner == null) return false; // audit L9: not cleared from the downed then, or they'd be a free spectator
 
         BlockPos target = spawner.entrance();
         List<BlockPos> respawnPoints = spawner.respawns();
@@ -1288,6 +1369,7 @@ public final class RaidRunLifecycle {
         if (participant != null) {
             run.updateParticipant(participant.withStatus(ParticipantStatus.ACTIVE, world.getGameTime()));
         }
+        return true;
     }
 
     // ── Party team (temporary no-PvP team for the duration of the raid) ─────────
@@ -1357,13 +1439,24 @@ public final class RaidRunLifecycle {
         return resolveRespawnTimeTicks(controller) + extra;
     }
 
-    /** Whether downed players whose own wait is over may come back now: always, or on a shared clock tick. */
-    private static boolean respawnClockFires(ServerLevel world, @Nullable RaidControllerBlockEntity controller, RaidRun run) {
+    /**
+     * Whether downed players whose own wait is over may come back now: always, or when the shared clock fired. Audit
+     * L12: the clock counts as fired when a mark passed since the last downed-player pass, not only on the mark's exact
+     * tick, which the fight's tick can skip (a split boss dying, a part taking over).
+     *
+     * @param consume whether this is the downed-player pass (it moves the last-checked point); a reconnect only looks
+     */
+    private static boolean respawnClockFires(ServerLevel world, @Nullable RaidControllerBlockEntity controller, RaidRun run,
+                                             boolean consume) {
+        long elapsed = world.getGameTime() - run.startTick();
         if (!net.ledok.arenas_ld.util.RespawnDelays.raidTogether()) {
+            if (consume) run.setRespawnWaveCheckedAt(elapsed);
             return true;
         }
         int wave = net.ledok.arenas_ld.util.RespawnDelays.raidWave(resolveRespawnTimeTicks(controller));
-        return net.ledok.arenas_ld.util.RespawnDelays.ticksToTogetherRespawn(world.getGameTime() - run.startTick(), 0, wave) == 0;
+        boolean due = net.ledok.arenas_ld.util.RespawnDelays.togetherWaveDue(run.respawnWaveCheckedAt(), elapsed, wave);
+        if (consume) run.setRespawnWaveCheckedAt(elapsed);
+        return due;
     }
 
     /** Ticks until a downed player is back (for the countdown); -1 when not downed. */
@@ -1475,7 +1568,8 @@ public final class RaidRunLifecycle {
         if (!pos.equals(run.bossLastPos()) || run.bossPosUnseen()) {
             run.setBossLastPos(pos);
             run.setBossPosUnseen(false);
-            controller.setChanged();
+            // Audit L22: no setChanged() per step (it saved the chunk every ~10 s while the boss moved); the
+            // controller's RunSaveCadence marks it when the boss enters another chunk, and once a minute.
         }
         followBossChunk(world, run);
         markRaidBoss(boss, world, run.spawnerPos());

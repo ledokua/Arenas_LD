@@ -138,6 +138,13 @@ public final class RaidRun {
     public long startTick() { return startTick; }
     public int respawnWaveTicks() { return respawnWaveTicks; }
     public void setRespawnWaveTicks(int ticks) { this.respawnWaveTicks = Math.max(1, ticks); }
+    /**
+     * Audit L12: ticks since the start at the last downed-player pass (-1 = none yet), so a shared respawn mark the
+     * fight's tick skipped still fires on the next pass. In memory only: after a restart the exact mark counts again.
+     */
+    private long respawnWaveCheckedAt = -1L;
+    long respawnWaveCheckedAt() { return respawnWaveCheckedAt; }
+    void setRespawnWaveCheckedAt(long elapsed) { this.respawnWaveCheckedAt = elapsed; }
     @Nullable public UUID bossUuid() { return bossRef == null ? null : bossRef.bossUuid(); }
     @Nullable public ResourceKey<Level> bossDimension() { return bossRef == null ? null : bossRef.bossDimension(); }
     @Nullable public BlockPos bossLastPos() { return bossLastPos; }

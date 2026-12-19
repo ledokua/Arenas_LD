@@ -136,6 +136,8 @@ public class ArenaControllerBlockEntity extends BlockEntity
     private double hpScalePerWave = DEFAULT_HP_SCALE_PER_WAVE;
 
     private transient boolean chunkForceLoaded = false;
+    /** Audit L22: when this controller's chunk is marked unsaved for its runs. */
+    private final transient net.ledok.arenas_ld.util.RunSaveCadence saveCadence = new net.ledok.arenas_ld.util.RunSaveCadence();
 
     /** Display name for the hub and chat (arenas had none before the API). */
     private String arenaName = "";
@@ -216,6 +218,7 @@ public class ArenaControllerBlockEntity extends BlockEntity
         be.tickCooldowns(serverLevel);
         be.tickLobbies(serverLevel);
         be.tickActiveRuns(serverLevel);
+        be.reconcileInstances(serverLevel);
         if (!be.queuedLobbyIds.isEmpty() && serverLevel.getGameTime() % 20 == 0) be.promoteNextQueuedLobby();
         if (serverLevel.getGameTime() % 20 == 0) be.tickQueueDiagnostics(serverLevel);
         be.pushViewersIfDirty(serverLevel);
@@ -278,9 +281,20 @@ public class ArenaControllerBlockEntity extends BlockEntity
         }
         // Run state (timers, phases, participants, return points) changes every tick, yet nothing
         // else marks this chunk unsaved; without this, a restart can bring back stale run state
-        // (a player who left listed as ACTIVE, a finished run as RUNNING). Cheaper than
-        // setChanged(), which also pokes neighbouring comparators.
-        controllerLevel.blockEntityChanged(worldPosition);
+        // (a player who left listed as ACTIVE, a finished run as RUNNING). Audit L22: marked when that
+        // state changes or once a minute (not every tick: each save serializes the runs' stats), and
+        // saved at once when a run ends (L17: a crash must not replay the payout); see RunSaveCadence.
+        saveCadence.afterTick(controllerLevel, worldPosition, saveSignature());
+    }
+
+    /** What a restart must keep of the runs (audit L22, {@link net.ledok.arenas_ld.util.RunSaveCadence}). */
+    private net.ledok.arenas_ld.util.RunSaveCadence.Signature saveSignature() {
+        var signature = new net.ledok.arenas_ld.util.RunSaveCadence.Signature();
+        for (ArenaRun run : activeRuns.values()) {
+            signature.run(run.phase(), run.outcome(), run.outcome() != net.ledok.arenas_ld.arena.run.ArenaOutcome.IN_PROGRESS,
+                run.participants(), run.downedPlayers(), run.disconnectedAt(), run.currentWave());
+        }
+        return signature;
     }
 
     private net.ledok.arenas_ld.util.BreakableBlocks breakableBlocks = net.ledok.arenas_ld.util.BreakableBlocks.DEFAULT;
@@ -558,6 +572,37 @@ public class ArenaControllerBlockEntity extends BlockEntity
             && !net.ledok.arenas_ld.activity.ActivityRegistry.instanceHeldByOther(this, inst.key());
     }
 
+    /**
+     * Audit L14: once a second, an instance marked RUNNING with no run stored for it is let go (freed, or unlinked when
+     * its removal is pending), as a run's end would. Only an exception between reserving the instance and storing its
+     * run leaves one like that; nothing else would ever free it. An instance whose position a stored run still uses
+     * (a save from before dimension-aware keys) is left alone.
+     */
+    private void reconcileInstances(ServerLevel level) {
+        if (level.getGameTime() % 20 != 0) return;
+        boolean changed = false;
+        for (int i = 0; i < instances.size(); i++) {
+            ArenaInstanceState inst = instances.get(i);
+            if (inst.status() != InstanceStatus.RUNNING || activeRuns.containsKey(inst.key())
+                || activeRuns.keySet().stream().anyMatch(key -> key.pos().equals(inst.spawnerPos()))) {
+                continue;
+            }
+            ArenasLdMod.LOGGER.warn("Arena controller at {}: instance {} in {} was RUNNING with no run; freed.",
+                worldPosition, inst.spawnerPos().toShortString(), inst.dimension().location());
+            if (pendingInstanceRemovals.remove(inst.key())) {
+                instances.remove(i--);
+                net.ledok.arenas_ld.activity.SettingsSnapshots.changed(this);
+            } else {
+                instances.set(i, inst.withStatus(InstanceStatus.FREE, 0));
+            }
+            changed = true;
+        }
+        if (changed) {
+            promoteNextQueuedLobby();
+            markDirtyAndSync();
+        }
+    }
+
     private boolean isPreparingInstance(ArenaInstanceState inst) {
         return preparing.containsValue(inst.key());
     }
@@ -660,7 +705,8 @@ public class ArenaControllerBlockEntity extends BlockEntity
         if (lobby == null || !lobby.isOwner(player.getUUID()) || !queuedLobbyIds.remove(lobby.lobbyId())) {
             return false;
         }
-        notifyLobbyMembers(lobby, Component.translatable("message.arenas_ld.lobby.left_queue"),
+        notifyLobbyMembers(lobby, Component.translatableWithFallback("message.arenas_ld.lobby.left_queue",
+                "Your lobby left the queue. The party stays together."),
             net.ledok.arenas_ld.packet.LobbyNoticePayload.Severity.INFO);
         markDirtyAndSync();
         return true;
@@ -676,7 +722,8 @@ public class ArenaControllerBlockEntity extends BlockEntity
         if (lobby.status() == LobbyStatus.IN_RUN) {
             if (notify && level instanceof ServerLevel sl) {
                 ServerPlayer p = sl.getServer().getPlayerList().getPlayer(uuid);
-                if (p != null) p.sendSystemMessage(Component.translatable("message.arenas_ld.cannot_leave_running"));
+                if (p != null) p.sendSystemMessage(Component.translatableWithFallback("message.arenas_ld.cannot_leave_running",
+                "You can't leave the lobby while its run is in progress."));
             }
             return false;
         }
@@ -730,7 +777,8 @@ public class ArenaControllerBlockEntity extends BlockEntity
         }
         PendingInvite invite = findInvite(lobbyId, uuid);
         if (invite == null) {
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.invite_expired_or_not_found"));
+            player.sendSystemMessage(Component.translatableWithFallback("message.arenas_ld.invite_expired_or_not_found",
+                "That invite has expired or no longer exists."));
             return false;
         }
         Lobby lobby = getLobbyById(lobbyId);

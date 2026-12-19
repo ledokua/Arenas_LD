@@ -72,6 +72,11 @@ final class FightStats {
     private FightStats() {
     }
 
+    /** Audit L22: the server stopped; the damage-type holders belong to its registries. */
+    static void clearForServerStop() {
+        SCHOOL_POWER.clear();
+    }
+
     @SuppressWarnings("unchecked")
     private static Holder<Attribute>[] attributes() {
         if (attributes == null) {

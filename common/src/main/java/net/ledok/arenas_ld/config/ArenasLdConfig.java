@@ -378,6 +378,16 @@ public class ArenasLdConfig {
         if (puffish_skills_tree_id == null) {
             puffish_skills_tree_id = "puffish_skills:combat";
         }
+        // Audit L22: a null here broke the startup config check. An explicit null means "none" (as empty does).
+        if (rental_class_presets == null) {
+            rental_class_presets = new java.util.LinkedHashMap<>();
+        }
+        if (rental_spell_max_tier == null) {
+            rental_spell_max_tier = new java.util.LinkedHashMap<>();
+        }
+        if (rental_spell_tiers == null) {
+            rental_spell_tiers = new ArrayList<>();
+        }
     }
 
     /** Writes the current config through a temp file, so a crash mid-write cannot truncate it. */

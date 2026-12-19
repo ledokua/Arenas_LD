@@ -1,0 +1,14 @@
+{
+  "replace": false,
+  "values": [
+    "arenas_ld:raid_boss_spawner",
+    "arenas_ld:arena_spawner",
+    "arenas_ld:arena_controller",
+    "arenas_ld:phase_block",
+    "arenas_ld:raid_controller",
+    "arenas_ld:room_controller",
+    "arenas_ld:mob_spawner",
+    "arenas_ld:dungeon_boss_spawner",
+    "arenas_ld:dungeon_controller"
+  ]
+}

@@ -54,4 +54,19 @@ public final class RespawnDelays {
         long fireAt = ((readyAt + interval - 1) / interval) * interval;
         return fireAt - Math.max(0, elapsed);
     }
+
+    /**
+     * Whether the shared clock fired since the last check (audit L12): a mark (a multiple of {@code wave} ticks since
+     * the raid started) in {@code (lastChecked, elapsed]}, so a mark whose exact tick was skipped still counts on the
+     * next check. With no earlier check ({@code lastChecked} below 0, or not before {@code elapsed}), only a mark right
+     * now counts.
+     */
+    public static boolean togetherWaveDue(long lastChecked, long elapsed, int wave) {
+        int interval = Math.max(1, wave);
+        long now = Math.max(0, elapsed);
+        if (lastChecked < 0 || lastChecked >= now) {
+            return now % interval == 0;
+        }
+        return now / interval > lastChecked / interval;
+    }
 }

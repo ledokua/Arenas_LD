@@ -648,7 +648,8 @@ public final class ArenaRunLifecycle {
         if (run.currentObjective() == ObjectiveType.KILL_MARKED) {
             for (UUID uuid : new ArrayList<>(run.aliveMobs())) {
                 Entity e = world.getEntity(uuid);
-                if (e != null) e.discard();
+                // Audit L10: a dying split slime would split on the discard, its parts left untracked.
+                if (e != null) net.ledok.arenas_ld.util.RunSplits.discardWithoutSplit(e);
                 run.removeAliveMob(uuid);
             }
         }
@@ -957,7 +958,8 @@ public final class ArenaRunLifecycle {
     private static void discardAliveMobs(ServerLevel world, ArenaRun run) {
         for (UUID uuid : new ArrayList<>(run.aliveMobs())) {
             Entity e = world.getEntity(uuid);
-            if (e != null) e.discard();
+            // Audit L10: a dying split slime would split on the discard, its parts left untracked.
+            if (e != null) net.ledok.arenas_ld.util.RunSplits.discardWithoutSplit(e);
         }
         run.clearAliveMobs();
     }
@@ -1077,7 +1079,7 @@ public final class ArenaRunLifecycle {
 
     /** Non-linear end-of-run summary: currency + skill XP scaled by deepest wave reached. */
     private static void payoutSummary(ServerLevel world, ArenaControllerBlockEntity controller, ArenaRun run) {
-        int waves = run.currentWave();
+        int waves = run.paidWaves(); // audit L15: a wave the party failed isn't paid
         if (waves <= 0) return;
         long currency = controller.computeCurrencyReward(waves);
         int xp = controller.computeXpReward(waves);
@@ -1174,6 +1176,42 @@ public final class ArenaRunLifecycle {
             waveTimerBefore - run.waveTicksRemaining(), -1, false));
     }
 
+    /**
+     * Audit L11: whether a lethal hit on this run's player comes after the fight (the exit timer). Nobody is downed then
+     * (no wave revives them any more, so they'd stay a spectator to the end): {@link #standUpAfterFight} instead.
+     */
+    public static boolean fightOver(ArenaRun run) {
+        return run.phase() == ArenaPhase.CLOSING || run.phase() == ArenaPhase.DONE;
+    }
+
+    /**
+     * Audit L11: a lethal hit, or a reconnect, after the fight: the player is back on their feet at the nearest respawn
+     * point (full health, as a revive) and waits out the exit timer with the others, still on the run's board. With the
+     * spawner gone there is no respawn point: they go home now, as by Exit Now.
+     */
+    public static void standUpAfterFight(ServerLevel world, @Nullable ArenaControllerBlockEntity controller, ArenaRun run,
+                                         ServerPlayer player) {
+        RunParticipant participant = run.participants().get(player.getUUID());
+        if (participant != null && participant.status() != ParticipantStatus.REMOVED) {
+            ArenaSpawnerBlockEntity spawner = spawnerFor(world, run);
+            if (spawner != null) {
+                run.clearDowned(player.getUUID());
+                if (participant.status() != ParticipantStatus.ACTIVE) {
+                    run.updateParticipant(participant.withStatus(ParticipantStatus.ACTIVE, world.getGameTime()));
+                }
+                net.ledok.arenas_ld.util.DownedSpectators.release(player);
+                player.setGameMode(run.survivalMode() ? GameType.SURVIVAL : GameType.ADVENTURE);
+                player.setHealth(player.getMaxHealth());
+                teleportToRespawn(world, run, spawner, player);
+            } else {
+                net.ledok.arenas_ld.util.RunExit.leave(world.getServer(), player, exitAdapter(world, controller, run));
+            }
+        }
+        if (player.getHealth() <= 0.0F) {
+            player.setHealth(player.getMaxHealth()); // the death is cancelled: never left at 0 health
+        }
+    }
+
     public static void handlePlayerHardcoreDeath(ServerLevel world, @Nullable ArenaControllerBlockEntity controller,
                                                  ArenaRun run, ServerPlayer player) {
         if (player == null || run == null) return;
@@ -1223,6 +1261,11 @@ public final class ArenaRunLifecycle {
         boolean downed = run.downedPlayers().containsKey(player.getUUID());
         if (!wasAway && !downed) {
             return; // never left the run (it started as they joined): nothing to restore
+        }
+        if (fightOver(run)) {
+            // Audit L11: back during the exit timer: no wave revives anyone any more, so not downed again.
+            standUpAfterFight(world, controller, run, player);
+            return;
         }
         boolean partyAway = run.participants().values().stream()
             .filter(p -> p.status() != ParticipantStatus.REMOVED && !p.playerUuid().equals(player.getUUID()))

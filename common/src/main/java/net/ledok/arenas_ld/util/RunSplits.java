@@ -304,6 +304,19 @@ public final class RunSplits {
         return new double[]{Math.min(current, max), max};
     }
 
+    /**
+     * Discards a run mob without letting it split (audit L10/L13). Vanilla {@code Slime.remove} splits a slime that is
+     * dying (health 0, death animation running) on any removal, a discard included: a run that ends or a wave cleared
+     * by its marked mob would leave the parts behind with no run to own them (persistent run mobs nothing cleans up).
+     * A dying slime gets 1 health first, so the removal no longer counts as its death.
+     */
+    public static void discardWithoutSplit(Entity entity) {
+        if (entity instanceof Slime slime && slime.isDeadOrDying()) {
+            slime.setHealth(1.0F);
+        }
+        entity.discard();
+    }
+
     public static void clear() {
         SPLITTING.clear();
     }

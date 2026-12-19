@@ -14,6 +14,16 @@ import java.util.Locale;
 public final class RewardMath {
     /** No payout rolls a table more often than this, whatever stacks up. */
     public static final int MAX_ROLLS = 100;
+    /**
+     * Audit L19: no payout pays more currency than this (1,000,000,000), whatever stacks up; before, extreme
+     * multipliers saturated at {@code Long.MAX_VALUE}, which an economy's balance sum would overflow.
+     */
+    public static final long MAX_CURRENCY = 1_000_000_000L;
+    /**
+     * Audit L19: no payout grants more skill XP than this (1,000,000,000), so normal + conversion XP can't overflow
+     * an int (it went negative before).
+     */
+    public static final int MAX_XP = 1_000_000_000;
 
     private RewardMath() {
     }
@@ -65,7 +75,17 @@ public final class RewardMath {
 
     /** {@code base × multiplier}, rounded half up (skill XP). */
     public static int scale(int base, double multiplier) {
-        return (int) Math.min(Integer.MAX_VALUE, scale((long) base, multiplier));
+        return (int) Math.min(MAX_XP, scale((long) base, multiplier));
+    }
+
+    /** Audit L19: a base plus flat bonuses as currency, in [0, {@link #MAX_CURRENCY}] (NaN counts as 0). */
+    static long clampCurrency(double value) {
+        return Double.isNaN(value) ? 0 : (long) Math.clamp(value, 0.0, MAX_CURRENCY);
+    }
+
+    /** Audit L19: a base plus flat bonuses as XP, in [0, {@link #MAX_XP}] (NaN counts as 0). */
+    static int clampXp(double value) {
+        return Double.isNaN(value) ? 0 : (int) Math.clamp(value, 0.0, MAX_XP);
     }
 
     /**

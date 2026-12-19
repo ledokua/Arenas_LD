@@ -24,7 +24,8 @@ public class MouseHandlerMixin {
             ci.cancel();
             return;
         }
-        if (player != null && player.isShiftKeyDown()
+        // Audit L21: not with a screen open (scrolling a list with Shift held changed the tool's mode).
+        if (player != null && Minecraft.getInstance().screen == null && vertical != 0 && player.isShiftKeyDown()
                 && player.getMainHandItem().getItem() instanceof DungeonToolItem) {
             ArenasNetwork.sendToServer(new ModPackets.CycleDungeonToolModePayload(vertical > 0));
             ci.cancel();

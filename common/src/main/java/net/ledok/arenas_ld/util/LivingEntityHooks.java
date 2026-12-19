@@ -78,14 +78,20 @@ public final class LivingEntityHooks {
         switch (RunIndex.active(player.server, player.getUUID())) {
             case RunIndex.DungeonRef dungeon -> handleDungeonPlayerDown(player, dungeon.run());
             case RunIndex.RaidRef raid -> {
-                if (raid.run().hardcoreEnabled()) {
+                if (RaidRunLifecycle.fightOver(raid.run())) {
+                    // Audit L11: after the fight nobody is downed (no countdown would run): back on their feet.
+                    RaidRunLifecycle.standUpAfterFight(raid.runLevel(), raid.controller(), raid.run(), player);
+                } else if (raid.run().hardcoreEnabled()) {
                     RaidRunLifecycle.handlePlayerHardcoreDeath(raid.runLevel(), raid.run(), player);
                 } else {
                     RaidRunLifecycle.handlePlayerDown(raid.runLevel(), raid.controller(), raid.run(), player);
                 }
             }
             case RunIndex.ArenaRef arena -> {
-                if (arena.run().hardcoreEnabled()) {
+                if (ArenaRunLifecycle.fightOver(arena.run())) {
+                    // Audit L11: the same for an arena run on its exit timer.
+                    ArenaRunLifecycle.standUpAfterFight(arena.runLevel(), arena.controller(), arena.run(), player);
+                } else if (arena.run().hardcoreEnabled()) {
                     ArenaRunLifecycle.handlePlayerHardcoreDeath(arena.runLevel(), arena.controller(), arena.run(), player);
                 } else {
                     ArenaRunLifecycle.handlePlayerDown(arena.runLevel(), arena.controller(), arena.run(), player);

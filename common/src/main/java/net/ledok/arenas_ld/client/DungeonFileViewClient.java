@@ -31,6 +31,12 @@ public final class DungeonFileViewClient {
         }
     }
 
+    /** Audit L21: on disconnect, so another server's tool doesn't draw this one's file. */
+    public static void clear() {
+        view = null;
+        raidView = null;
+    }
+
     @Nullable
     public static DungeonFileViewPayload view() {
         return view;

@@ -1,7 +1,6 @@
 package net.ledok.arenas_ld.util;
 
 import net.ledok.arenas_ld.ArenasLdMod;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.ItemStack;
 
 import java.lang.reflect.Method;
@@ -191,16 +190,6 @@ public final class EconomyCompat {
         }
     }
 
-    public static void deliverCurrencyByName(MinecraftServer server, String username, long amount, String reason) {
-        if (!isAvailable() || server == null || username == null || username.isBlank() || amount <= 0L) {
-            return;
-        }
-        UUID uuid = resolveUuid(server, username);
-        if (uuid != null) {
-            deliverCurrency(uuid, amount, reason);
-        }
-    }
-
     /**
      * 4.61.0 (audit M16): whether items can go to the Economy_LD inbox: {@link #isAvailable()} checks only the
      * currency API, and a build without {@code deliverItem} (or without an instance yet) would lose them.
@@ -243,17 +232,5 @@ public final class EconomyCompat {
             logFailure("deliverItem (" + what + ")", playerUuid, t);
             return false;
         }
-    }
-
-    private static UUID resolveUuid(MinecraftServer server, String username) {
-        var online = server.getPlayerList().getPlayerByName(username);
-        if (online != null) {
-            return online.getUUID();
-        }
-        var cache = server.getProfileCache();
-        if (cache == null) {
-            return null;
-        }
-        return cache.get(username).map(profile -> profile.getId()).orElse(null);
     }
 }

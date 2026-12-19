@@ -124,6 +124,9 @@ public final class DungeonFileTool {
      * fitting is selected.
      */
     public static void sendSelectedView(ServerPlayer player, DungeonToolDataComponent data) {
+        if (!BuilderAccess.canBuild(player)) {
+            return; // audit L22: the layout is for builders
+        }
         var raid = net.ledok.arenas_ld.raid.file.RaidFileTool.source(player, data);
         if (raid != null) {
             net.ledok.arenas_ld.raid.file.RaidFileTool.sendView(player, raid);

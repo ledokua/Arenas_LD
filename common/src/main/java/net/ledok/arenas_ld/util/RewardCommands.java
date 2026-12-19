@@ -120,6 +120,7 @@ public final class RewardCommands {
             .withPosition(origin)
             .withPermission(2)
             .withSuppressedOutput();
+        boolean queued = false;
         for (String raw : commands) {
             String command = clean(raw);
             if (command.isEmpty()) {
@@ -135,8 +136,13 @@ public final class RewardCommands {
                     executeFor(source, command, player.getGameProfile().getName());
                 } else if (queueOffline) {
                     PendingRewardCommandsStore.get(server).add(uuid, command);
+                    queued = true;
                 }
             }
+        }
+        if (queued) {
+            // Audit L17: on disk with the run's end (saved at once too), not at the next world save.
+            PendingRewardCommandsStore.get(server).saveNow(server);
         }
     }
 
@@ -173,6 +179,12 @@ public final class RewardCommands {
         for (String command : pending) {
             executeFor(source, command, name);
         }
+        // Audit L17: the commands ran once; a crash before the next world save would run them again (Economy_LD
+        // pays at once). What they gave is in the player's file, so that is written first, then the emptied queue.
+        if (!player.serverLevel().noSave()) {
+            ((net.ledok.arenas_ld.mixin.PlayerListSaveInvoker) player.server.getPlayerList()).arenasLd$savePlayer(player);
+        }
+        PendingRewardCommandsStore.get(player.server).saveNow(player.server);
     }
 
     /** Runs one command; a bad command is logged and never breaks the reward it belongs to. */

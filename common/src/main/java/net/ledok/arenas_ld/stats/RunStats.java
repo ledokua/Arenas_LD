@@ -179,10 +179,18 @@ public final class RunStats {
     String key() {
         if (key == null) {
             RunDetailsSource s = source();
-            key = s.instance().dimension().location() + "@" + s.instance().pos().toShortString().replace(" ", "")
-                + "@" + s.startTick();
+            key = instanceKeyPrefix(s.instance().dimension(), s.instance().pos()) + s.startTick();
         }
         return key;
+    }
+
+    /**
+     * The start of the run key ({@link #MOB_TAG_PREFIX} excluded) every run on this instance has; the run's start tick
+     * follows. Audit L1: the dungeon's stray sweep reads it to tell an earlier run's mobs from its own.
+     */
+    public static String instanceKeyPrefix(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension,
+                                           net.minecraft.core.BlockPos pos) {
+        return dimension.location() + "@" + pos.toShortString().replace(" ", "") + "@";
     }
 
     // ── run side ─────────────────────────────────────────────────────────────
@@ -311,6 +319,19 @@ public final class RunStats {
             && ((RunStatsHolder) owner).arenasLd$runStats() instanceof PlayerCounters counters) {
             ((RunStatsHolder) living).arenasLd$setRunStats(counters);
         }
+    }
+
+    /**
+     * Audit L22: the server stopped. {@code PENDING} holds loaded entities, and the heal fields the last heal's
+     * counters; in singleplayer the next world would otherwise keep the old world's entities alive.
+     */
+    public static void clearForServerStop() {
+        PENDING.clear();
+        current = null;
+        lastHealed = null;
+        lastTopHeal = null;
+        healContext = null;
+        FightStats.clearForServerStop();
     }
 
     /** {@code Entity.load}: a run mob read from disk waits for its run to mark it again. */

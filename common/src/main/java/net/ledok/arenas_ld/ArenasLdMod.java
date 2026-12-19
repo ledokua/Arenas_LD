@@ -87,6 +87,15 @@ public class ArenasLdMod {
         ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.util.RunSplits.clear());
         ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.util.RunPreparation.clear());
         ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.util.RunMinions.clear());
+        // Audit L22: controllers mark their runs unsaved only on changes and once a minute; the stop saves the last tick.
+        ArenasEvents.SERVER_STOPPING.add(net.ledok.arenas_ld.util.RunSaveCadence::onStopping);
+        ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.util.RunSaveCadence.clear());
+        // Audit L22: static state that held entities or registry holders across a singleplayer world switch.
+        ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.stats.RunStats.clearForServerStop());
+        ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.raid.file.RaidLegacyDoors.clearForServerStop());
+        // Audit L22: the per-player lobby packet limit.
+        ArenasEvents.PLAYER_DISCONNECT.add((player, server) -> net.ledok.arenas_ld.activity.LobbyScreens.forgetActions(player.getUUID()));
+        ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.activity.LobbyScreens.forgetActions(null));
         net.ledok.arenas_ld.util.RunLeftovers.register();
         net.ledok.arenas_ld.util.DownedSpectators.register();
         net.ledok.arenas_ld.util.RunEffects.register();

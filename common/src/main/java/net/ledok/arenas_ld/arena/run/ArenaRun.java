@@ -161,6 +161,15 @@ public final class ArenaRun {
     public int prepareTicksRemaining() { return prepareTicksRemaining; }
     public int betweenWaveTicksRemaining() { return betweenWaveTicksRemaining; }
     public boolean betweenWaves() { return currentWave > 0 && lastClearedWave == currentWave; }
+    /**
+     * The waves the end payout counts (audit L15): a wave the party failed (wiped on it, or its timer ran out) isn't
+     * one of them, so a wipe on wave N pays N − 1 waves. A staff end or a missing spawner isn't the party's failure:
+     * those keep counting the wave reached, as does a wipe between waves (the last wave was cleared).
+     */
+    public int paidWaves() {
+        boolean failedWave = (outcome == ArenaOutcome.WIPED || outcome == ArenaOutcome.TIMEOUT) && !betweenWaves();
+        return failedWave ? Math.max(0, currentWave - 1) : currentWave;
+    }
     boolean markWaveCleared() {
         if (currentWave <= lastClearedWave) return false;
         lastClearedWave = currentWave;

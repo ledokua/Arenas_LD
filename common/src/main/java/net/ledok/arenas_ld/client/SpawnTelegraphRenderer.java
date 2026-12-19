@@ -49,7 +49,7 @@ public final class SpawnTelegraphRenderer {
         if (mc.level == null) {
             return;
         }
-        List<BlockPos> positions = SpawnTelegraphStore.active(mc.level.getGameTime());
+        List<BlockPos> positions = SpawnTelegraphStore.active(mc.level.getGameTime(), mc.level.dimension());
         var zone = goalLevel == mc.level && mc.level.getGameTime() <= goalExpires ? goalZone : null;
         if (zone != null && !zone.dimension().equals(mc.level.dimension())) zone = null;
         if (positions.isEmpty() && zone == null) {

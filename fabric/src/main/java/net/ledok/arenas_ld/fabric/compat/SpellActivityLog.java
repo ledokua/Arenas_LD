@@ -73,6 +73,10 @@ public final class SpellActivityLog {
                     }
                     if (args != null && args.length == 1) {
                         try {
+                            // Audit L22: one accessor call for the player, and the rest only for a player in a run.
+                            if (!RunEvents.logs(player(args[0]))) {
+                                return null;
+                            }
                             handler.accept(args[0]);
                         } catch (RuntimeException e) {
                             net.ledok.arenas_ld.ArenasLdMod.LOGGER.debug("[Arenas] Run event log: {} failed", field, e);

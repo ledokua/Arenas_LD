@@ -4,6 +4,7 @@
   "package": "net.ledok.arenas_ld.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "ChunkMapSaveInvoker",
     "DistanceManagerMixin",
     "EndermanLeaveBlockGoalMixin",
     "EndermanTakeBlockGoalMixin",
@@ -15,6 +16,7 @@
     "LivingEntityMinionMixin",
     "LivingEntityRunStatsMixin",
     "MobMixin",
+    "PlayerListSaveInvoker",
     "PlayerRunStatsMixin",
     "RunBlockBreakingMixin",
     "RespawnShieldMixin",

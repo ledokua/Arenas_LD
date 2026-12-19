@@ -122,6 +122,8 @@ public class DungeonControllerBlockEntity extends BlockEntity
     private long priorityFrontSinceTick = -1L;
     /** Whether this controller's own chunk is force-loaded so it keeps ticking unattended. Transient. */
     private transient boolean chunkForceLoaded = false;
+    /** Audit L22: when this controller's chunk is marked unsaved for its runs. */
+    private final transient net.ledok.arenas_ld.util.RunSaveCadence saveCadence = new net.ledok.arenas_ld.util.RunSaveCadence();
     private final List<PendingInvite> pendingInvites = new ArrayList<>();
     private final List<PendingJoinRequest> pendingJoinRequests = new ArrayList<>();
     private final Map<UUID, Long> lobbyOfflineSinceTicks = new HashMap<>();
@@ -1712,9 +1714,21 @@ public class DungeonControllerBlockEntity extends BlockEntity
         }
         // Run state (timers, phases, participants, return points) changes every tick, yet nothing
         // else marks this chunk unsaved; without this, a restart can bring back stale run state
-        // (a player who left listed as ACTIVE, a finished run as RUNNING). Cheaper than
-        // setChanged(), which also pokes neighbouring comparators.
-        serverLevel.blockEntityChanged(pos);
+        // (a player who left listed as ACTIVE, a finished run as RUNNING). Audit L22: marked when that
+        // state changes or once a minute (not every tick: each save serializes the runs' stats), and
+        // saved at once when a run ends (L17: a crash must not replay the payout); see RunSaveCadence.
+        be.saveCadence.afterTick(serverLevel, pos, be.saveSignature());
+    }
+
+    /** What a restart must keep of the runs (audit L22, {@link net.ledok.arenas_ld.util.RunSaveCadence}). */
+    private net.ledok.arenas_ld.util.RunSaveCadence.Signature saveSignature() {
+        var signature = new net.ledok.arenas_ld.util.RunSaveCadence.Signature();
+        for (DungeonRun run : activeRuns.values()) {
+            signature.run(run.phase(), run.outcome(), run.outcome() != net.ledok.arenas_ld.dungeon.run.DungeonOutcome.IN_PROGRESS,
+                run.participants(), run.downedPlayers(), run.disconnectedAt(),
+                run.currentRoomIndex(), run.currentRoomPos(), run.startButton());
+        }
+        return signature;
     }
 
     /**

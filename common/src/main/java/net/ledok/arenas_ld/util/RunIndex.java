@@ -182,7 +182,7 @@ public final class RunIndex {
         }
         RaidControllerBlockEntity controller = raidOwner(server, entry);
         if (controller == null) {
-            drop(player, entry);
+            drop(server, player, entry);
             return null;
         }
         RaidRun run = controller.getActiveRuns().get(entry.instance());
@@ -202,7 +202,7 @@ public final class RunIndex {
         }
         ArenaControllerBlockEntity controller = arenaOwner(server, entry);
         if (controller == null) {
-            drop(player, entry);
+            drop(server, player, entry);
             return null;
         }
         ArenaRun run = controller.getActiveRuns().get(entry.instance());
@@ -221,9 +221,12 @@ public final class RunIndex {
         return participant != null && (includeRemoved || participant.status() != ParticipantStatus.REMOVED);
     }
 
-    /** Drops {@code entry} unless something replaced it meanwhile. */
-    private static void drop(UUID player, Entry entry) {
-        if (BY_PLAYER.remove(player, entry)) {
+    /**
+     * Drops {@code entry} unless something replaced it meanwhile. Audit L22: only on the server thread: elsewhere
+     * {@code getBlockEntity} answers null for every controller, so a live entry would look stale and be lost.
+     */
+    private static void drop(MinecraftServer server, UUID player, Entry entry) {
+        if (server.isSameThread() && BY_PLAYER.remove(player, entry)) {
             DebugLog.log("run index: dropped stale {} entry of {} ({})", entry.mode(), player, entry.instance());
         }
     }

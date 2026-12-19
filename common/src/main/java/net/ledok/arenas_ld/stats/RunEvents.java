@@ -59,6 +59,14 @@ public final class RunEvents {
             && !c.run.ended() ? c : null;
     }
 
+    /**
+     * Whether {@code player}'s events are logged now (in a run that keeps stats). Audit L22: event sources that pay
+     * for their fields (reflection) ask first.
+     */
+    public static boolean logs(Entity player) {
+        return counters(player) != null;
+    }
+
     /** Appends an event; the event list (to change later), or null when capped. */
     static @Nullable List<Object> add(PlayerCounters c, long gameTime, String type, Object... fields) {
         if (c.run.ended()) {

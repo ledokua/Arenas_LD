@@ -100,6 +100,11 @@ public final class RaidLegacyDoors {
     @org.jetbrains.annotations.Nullable private static Scan scan;
     private static boolean tickRegistered;
 
+    /** Audit L22: the server stopped; a scan still going would hold the old server's levels. */
+    public static void clearForServerStop() {
+        scan = null;
+    }
+
     /** Whether a scan is going. */
     public static boolean scanning() {
         return scan != null;

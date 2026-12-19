@@ -787,6 +787,55 @@ public final class ArenasLdGametests implements FabricGameTest {
         net.ledok.arenas_ld.gametest.MediumAuditGameTests.arenaMobLeash(helper, ArenasLdGametests::acceptModPayloads);
     }
 
+    // Low audit fixes L1, L4, L5, L7 for dungeons (LowAuditDungeonGameTests).
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void auditL1DungeonStraySweep(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LowAuditDungeonGameTests.strayMobSweep(helper);
+    }
+
+    // Own batch: it swaps the global prompt provider.
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200, batch = "audit_low_dungeon_start")
+    public void auditL4L5L7DungeonStartAfterEnd(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LowAuditDungeonGameTests.startButtonAfterEnd(helper);
+    }
+
+    // Audit Lows L9, L10, L11, L14 (LowAuditBGameTests).
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void auditL9RaidSpawnerBrokenEndsRun(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LowAuditBGameTests.raidSpawnerBrokenEndsRun(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
+    public void auditL11RaidNoDownAfterFight(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LowAuditBGameTests.raidNoDownAfterFight(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
+    public void auditL11ArenaNoDownAfterFight(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LowAuditBGameTests.arenaNoDownAfterFight(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100, batch = "audit_l10_split")
+    public void auditL10ArenaDyingSlimeLeavesNoParts(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LowAuditBGameTests.arenaDyingSlimeLeavesNoParts(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
+    public void auditL14StuckInstancesFreed(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LowAuditBGameTests.stuckInstancesFreed(helper);
+    }
+
+    // Audit Lows L17, L19 (LowAuditSaveGameTests).
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void auditL17SaveInvokers(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LowAuditSaveGameTests.saveInvokers(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void auditL19BossImmuneBlocks(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LowAuditSaveGameTests.bossImmuneBlocks(helper);
+    }
+
     @GameTest(template = EMPTY_STRUCTURE)
     public void adminInstanceSync(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.AdminOpsGameTests.instanceSync(helper, ArenasLdGametests::acceptModPayloads);

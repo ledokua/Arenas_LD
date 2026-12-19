@@ -96,6 +96,9 @@ public final class LobbyView {
     private @Nullable LobbyNoticePayload.Severity footerSeverity;
     /** When the server notice arrived ({@code Util.getMillis()}). */
     private long footerNoticeAt;
+    /** Audit L21: the member whose kick ✕ was clicked once (a second click within {@link #KICK_CONFIRM_MS} kicks). */
+    private @Nullable UUID kickArmed;
+    private long kickArmedAt;
     private boolean hadOwnLobby;
     private boolean opened;
 
@@ -179,6 +182,9 @@ public final class LobbyView {
         build();
     }
 
+    /** How long the kick button waits for its confirming second click. */
+    private static final long KICK_CONFIRM_MS = 3000L;
+
     /** How long a server notice outlives the snapshots that come right after it. */
     private static final long NOTICE_SNAPSHOT_GRACE_MS = 1500L;
     /** A server notice goes back to the status line after this long without any action or snapshot. */
@@ -204,6 +210,11 @@ public final class LobbyView {
         if (restoreScrollNextTick) {
             restoreScrollNextTick = false;
             restoreScroll();
+        }
+        if (kickArmed != null && net.minecraft.Util.getMillis() - kickArmedAt > KICK_CONFIRM_MS) {
+            kickArmed = null; // the confirmation timed out: back to ✕
+            build();
+            return;
         }
         long second = host.serverTick() / 20L;
         if (second != lastSecond) {
@@ -781,13 +792,24 @@ public final class LobbyView {
         card.item(square);
 
         if (viewerOwns && !isOwner) {
-            Button kick = new Button(16, 16, Component.literal("✕"), () -> {
+            // Audit L21: two clicks — the first arms the button ("Kick?"), a second within 3 s removes the member.
+            boolean armed = member.equals(kickArmed);
+            Component label = armed ? tr("gui.arenas_ld.lobby.kick_confirm") : Component.literal("✕");
+            Button kick = new Button(armed ? Math.max(16, RunWidgets.width(label) + 8) : 16, 16, label, () -> {
                 footerError = null;
                 footerSeverity = null;
-                host.kick(member);
+                if (member.equals(kickArmed) && net.minecraft.Util.getMillis() - kickArmedAt <= KICK_CONFIRM_MS) {
+                    kickArmed = null;
+                    host.kick(member);
+                } else {
+                    kickArmed = member;
+                    kickArmedAt = net.minecraft.Util.getMillis();
+                }
+                build();
             });
             kick.style(RunWidgets.dangerStyle(p));
-            kick.tooltip(tr("gui.arenas_ld.lobby.kick"));
+            kick.tooltip(armed ? Component.translatable("gui.arenas_ld.lobby.kick_confirm.tooltip", name)
+                : tr("gui.arenas_ld.lobby.kick"));
             card.item(kick);
         }
         return card;

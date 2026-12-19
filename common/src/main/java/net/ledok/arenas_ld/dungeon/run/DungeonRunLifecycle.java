@@ -178,6 +178,8 @@ public final class DungeonRunLifecycle {
         run.setRunModifiers(runModifiers);
         run.rewardTable().take(controller.activityId());
         run.setPractice(practiceRoom != null);
+        // Audit L6: the mode is fixed now; a marker set or cleared mid-run doesn't switch it.
+        run.setBranching(branching);
         run.registerRestoredIndex();
         dbs.pinFileDungeon(run);
         if (lobby != null) {
@@ -192,63 +194,73 @@ public final class DungeonRunLifecycle {
                 return null;
             }
         }
-        holdChunksForRun(world, dbsPos);
 
         ServerLevel targetLevel = world.getServer().getLevel(dbs.getEntranceDimension());
         if (targetLevel == null) {
             targetLevel = world;
         }
 
-        for (UUID uuid : partyUuids) {
-            ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
-            if (player == null) continue;
+        // Audit L8: until the controller holds the run, a throw would leave the party registered and busy in a run
+        // nothing ticks; it is undone instead (and rethrown: the lobby's launch reports the failed start).
+        List<UUID> registered = new ArrayList<>();
+        try {
+            holdChunksForRun(world, dbsPos);
 
-            run.addParticipant(new RunParticipant(
-                uuid,
-                player.getGameProfile().getName(),
-                ParticipantStatus.ACTIVE,
-                world.getGameTime()
-            ));
-            run.setReturnPoint(uuid, PlayerReturnPoint.capture(player, true));
-            // Everyone is online now; the snapshot pays an offline winner their perks later.
-            net.ledok.arenas_ld.util.EndRewardPerks.snapshot(run.perkSnapshots(), uuid, net.ledok.arenas_ld.util.EndRewardPerks.Mode.DUNGEON);
-            ArenasLdMod.DUNGEON_MANAGER.registerParticipant(uuid, run);
-            net.ledok.arenas_ld.util.RunLeftovers.enter(controller, net.ledok.arenas_ld.util.RunLeftovers.RunKey.of(run), uuid);
-            BusyStateCompat.setBusy(uuid, BUSY_REASON);
-            addToPartyTeam(world, run, player);
-            if (!run.practice()) PlayerStatsStore.get(world.getServer()).recordRunStart(uuid, PlayerStatsStore.Mode.DUNGEON);
-        }
+            for (UUID uuid : partyUuids) {
+                ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
+                if (player == null) continue;
 
-        // Freeze the per-player HP multiplier at run start — players leaving mid-run don't weaken it.
-        run.setPartyHealthMultiplier(controller.resolvePartyHealthMultiplier(run.participants().size()));
-
-        for (BlockPos roomPos : source.rooms()) {
-            RunRoom roomController = source.room(roomPos);
-            if (roomController != null) {
-                roomController.reset(world);
+                run.addParticipant(new RunParticipant(
+                    uuid,
+                    player.getGameProfile().getName(),
+                    ParticipantStatus.ACTIVE,
+                    world.getGameTime()
+                ));
+                run.setReturnPoint(uuid, PlayerReturnPoint.capture(player, true));
+                // Everyone is online now; the snapshot pays an offline winner their perks later.
+                net.ledok.arenas_ld.util.EndRewardPerks.snapshot(run.perkSnapshots(), uuid, net.ledok.arenas_ld.util.EndRewardPerks.Mode.DUNGEON);
+                registered.add(uuid);
+                ArenasLdMod.DUNGEON_MANAGER.registerParticipant(uuid, run);
+                net.ledok.arenas_ld.util.RunLeftovers.enter(controller, net.ledok.arenas_ld.util.RunLeftovers.RunKey.of(run), uuid);
+                BusyStateCompat.setBusy(uuid, BUSY_REASON);
+                addToPartyTeam(world, run, player);
+                if (!run.practice()) PlayerStatsStore.get(world.getServer()).recordRunStart(uuid, PlayerStatsStore.Mode.DUNGEON);
             }
-        }
 
-        // Branching: the start room begins like any other — its boundary doors (spawn-side,
-        // shared with no other room) open armed/orange; doors into neighbor rooms stay shut.
-        if (!run.practice() && branching && source.startButton() && source.startRoom() != null) {
-            // 4.59.0 START button: the way in stays closed until a party member presses START (tickStartButton).
-            run.setStartButton(DungeonRun.START_WAITING);
-        } else if (!run.practice() && branching && source.startRoom() != null
-                && source.room(source.startRoom()) instanceof RunRoom startRoom) {
-            BlockPos startRoomPos = source.startRoom();
-            for (RoomGraph.Door door : RoomGraph.build(world, source).doorsOf(startRoomPos)) {
-                if (door.partnerOf(startRoomPos) == null) {
-                    startRoom.setDoorGroupState(world, door.anchor(), false, true);
+            // Freeze the per-player HP multiplier at run start — players leaving mid-run don't weaken it.
+            run.setPartyHealthMultiplier(controller.resolvePartyHealthMultiplier(run.participants().size()));
+
+            for (BlockPos roomPos : source.rooms()) {
+                RunRoom roomController = source.room(roomPos);
+                if (roomController != null) {
+                    roomController.reset(world);
                 }
             }
-        }
 
-        // Register the run before moving anyone: if a teleport throws (e.g. vanilla
-        // chunk-tracking corruption), the run must still exist and tick so it can be
-        // forfeited normally and reconnect recovery works, instead of leaving players
-        // registered to a run no controller knows about.
-        controller.startRun(dbsPos, run);
+            // Branching: the start room begins like any other — its boundary doors (spawn-side,
+            // shared with no other room) open armed/orange; doors into neighbor rooms stay shut.
+            if (!run.practice() && branching && source.startButton() && source.startRoom() != null) {
+                // 4.59.0 START button: the way in stays closed until a party member presses START (tickStartButton).
+                run.setStartButton(DungeonRun.START_WAITING);
+            } else if (!run.practice() && branching && source.startRoom() != null
+                    && source.room(source.startRoom()) instanceof RunRoom startRoom) {
+                BlockPos startRoomPos = source.startRoom();
+                for (RoomGraph.Door door : RoomGraph.build(world, source).doorsOf(startRoomPos)) {
+                    if (door.partnerOf(startRoomPos) == null) {
+                        startRoom.setDoorGroupState(world, door.anchor(), false, true);
+                    }
+                }
+            }
+
+            // Register the run before moving anyone: if a teleport throws (e.g. vanilla
+            // chunk-tracking corruption), the run must still exist and tick so it can be
+            // forfeited normally and reconnect recovery works, instead of leaving players
+            // registered to a run no controller knows about.
+            controller.startRun(dbsPos, run);
+        } catch (RuntimeException | Error e) {
+            abortStart(world, controller, run, registered, e);
+            throw e;
+        }
 
         BlockPos entrance = dbs.getAbsoluteEntrancePos();
         if (practiceRoom != null && source.room(practiceRoom) instanceof RunRoom room) {
@@ -288,6 +300,39 @@ public final class DungeonRunLifecycle {
 
         controller.syncAdminViewers();
         return run;
+    }
+
+    /**
+     * Audit L8: undoes a start that threw before the controller held the run: the party is unregistered, no longer
+     * busy and off the run team, the chunk tickets and the file pin go, the rentals are taken back. Nobody was moved
+     * yet. Best effort: a second failure is added to the first, which the caller rethrows.
+     */
+    private static void abortStart(ServerLevel world, DungeonControllerBlockEntity controller, DungeonRun run,
+                                   List<UUID> registered, Throwable cause) {
+        ArenasLdMod.LOGGER.error("Dungeon run at {} failed to start; undoing it for {} player(s)",
+            run.dbsPos(), registered.size(), cause);
+        try {
+            var key = net.ledok.arenas_ld.util.RunLeftovers.RunKey.of(run);
+            for (UUID uuid : registered) {
+                ArenasLdMod.DUNGEON_MANAGER.unregisterParticipant(uuid);
+                BusyStateCompat.clearBusy(uuid, BUSY_REASON);
+                net.ledok.arenas_ld.util.RunLeftovers.left(world.getServer(), uuid, key);
+            }
+            teardownPartyTeam(world, run, Set.of());
+            if (controller.getActiveRuns().get(run.dbsPos()) == run) {
+                controller.removeRun(run.dbsPos());
+            }
+            releaseChunksForRun(world, run);
+            if (world.getBlockEntity(run.dbsPos()) instanceof DungeonBossSpawnerBlockEntity dbs) {
+                dbs.pinFileDungeon(null);
+            }
+            if (run.runStatsOrNull() != null) {
+                net.ledok.arenas_ld.util.RunRentals.cancelRun(world.getServer(), run.runStatsOrNull());
+                run.runStatsOrNull().discard(world.getServer());
+            }
+        } catch (RuntimeException e) {
+            cause.addSuppressed(e);
+        }
     }
 
     private static void tickStarting(ServerLevel world, DungeonControllerBlockEntity controller, DungeonRun run) {
@@ -344,7 +389,21 @@ public final class DungeonRunLifecycle {
             return;
         }
 
-        if (run.practice() || isBranching(world, dbs)) {
+        RunChunkTickets.Owner ticketOwner = RunChunkTickets.owner(run.dbsDimension(), run.dbsPos());
+        if (!run.straysSwept() && RunChunkTickets.entitiesLoaded(world, ticketOwner)) {
+            // Audit L1: mobs an earlier run on this instance left behind (lost track of: a broken room, a restart)
+            // go once the instance's entities are loaded; this run's own carry its start tick and stay.
+            run.markStraysSwept();
+            Set<ChunkPos> chunks = new HashSet<>();
+            for (RunChunkTickets.HeldChunk held : RunChunkTickets.held(ticketOwner)) {
+                if (held.level().equals(world.dimension())) {
+                    chunks.add(held.chunk());
+                }
+            }
+            sweepStrayMobs(world, run.dbsDimension(), run.dbsPos(), run.startTick(), chunks);
+        }
+
+        if (run.practice() || run.branching(() -> isBranching(world, dbs))) {
             tickBranching(world, controller, run, dbs);
             tickDownedPlayers(world, controller, run);
             tickDisconnectedPlayers(world, controller, run);
@@ -366,7 +425,28 @@ public final class DungeonRunLifecycle {
         BlockPos currentRoomPos = rooms.get(run.currentRoomIndex());
         RunRoom room = source.room(currentRoomPos);
         if (room == null) {
+            // Audit L3: the room lost its controller mid-run. As in a branching run (finishRoom), it counts as cleared
+            // with no reward, its doors open (the ones remembered for it), and the run goes on; downed players and
+            // disconnect grace keep ticking.
+            ArenasLdMod.LOGGER.warn("Dungeon run at {}: room {} ({} of {}) lost its controller; auto-clearing",
+                run.dbsPos(), currentRoomPos, run.currentRoomIndex() + 1, rooms.size());
+            for (BlockPos door : run.currentRoomDoors()) {
+                RunRoom.applyDoor(world, currentRoomPos, door, false, false);
+            }
+            run.setCurrentRoomDoors(List.of());
+            int next = run.currentRoomIndex() + 1;
+            if (next >= rooms.size()) {
+                handleWin(world, controller, run);
+                return;
+            }
+            run.setCurrentRoomIndex(next);
+            tickDownedPlayers(world, controller, run);
+            tickDisconnectedPlayers(world, controller, run);
             return;
+        }
+        if (run.currentRoomDoors().isEmpty() && !room.getDoorPositions().isEmpty()) {
+            // Audit L3: remembered (and saved), so the room can still be opened if it loses its controller.
+            run.setCurrentRoomDoors(room.getDoorPositions());
         }
 
         if (!room.isActivated()) {
@@ -394,6 +474,7 @@ public final class DungeonRunLifecycle {
                     handleWin(world, controller, run);
                 } else {
                     run.setCurrentRoomIndex(next);
+                    run.setCurrentRoomDoors(List.of()); // the next room's are remembered when it first ticks
                     net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(),
                         null, null, net.minecraft.sounds.SoundEvents.PLAYER_LEVELUP, 0.6f, 1.4f);
                 }
@@ -572,9 +653,37 @@ public final class DungeonRunLifecycle {
 
     /** Prompt ids: {@code arenas_ld:dungeon_start/<instance>}. */
     private static final String START_PREFIX = "dungeon_start/";
-    /** Who was sent the chat fallback for which run (no click layer on their client); not saved, resent after a restart. */
-    private static final Map<UUID, BlockPos> START_CHAT_SENT = new java.util.concurrent.ConcurrentHashMap<>();
+    /**
+     * Who was sent the chat fallback for which run (no click layer on their client); not saved, resent after a restart.
+     * Audit L4: keyed by the run ({@link #startChatKey}), not only its instance, so the next run there sends it again;
+     * an entry goes on the press, when the run ends, and when its player leaves the run or disconnects.
+     */
+    private static final Map<UUID, String> START_CHAT_SENT = new java.util.concurrent.ConcurrentHashMap<>();
     private static boolean startHandlerRegistered;
+
+    /** Audit L4: one run (its instance and start tick), for {@link #START_CHAT_SENT}. */
+    private static String startChatKey(DungeonRun run) {
+        return run.dbsDimension().location() + "@" + run.dbsPos().asLong() + "@" + run.startTick();
+    }
+
+    /**
+     * Audit L4: the run no longer waits for START for these players (it ended, or they left it): the button goes and
+     * their chat-fallback mark too. A no-op for a run that isn't waiting for START.
+     */
+    private static void hideStartPrompt(MinecraftServer server, DungeonRun run, Iterable<UUID> players) {
+        if (run.startButton() != DungeonRun.START_WAITING) {
+            return;
+        }
+        var id = startPromptId(run);
+        String key = startChatKey(run);
+        for (UUID uuid : players) {
+            START_CHAT_SENT.remove(uuid, key);
+            ServerPlayer player = server.getPlayerList().getPlayer(uuid);
+            if (player != null) {
+                net.ledok.arenas_ld.util.RunPrompts.hide(player, id);
+            }
+        }
+    }
 
     private static net.minecraft.resources.ResourceLocation startPromptId(DungeonRun run) {
         return net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(ArenasLdMod.MOD_ID,
@@ -593,26 +702,28 @@ public final class DungeonRunLifecycle {
         if (!RunHudSync.isSendTick(world)) {
             return;
         }
-        sendRunHud(world, run, Component.translatable("hud.arenas_ld.dungeon.press_start"),
+        sendRunHud(world, run, net.ledok.arenas_ld.util.ServerTexts.withFallbacks(Component.translatable("hud.arenas_ld.dungeon.press_start")),
             net.ledok.arenas_ld.packet.RunHudPayload.NO_BOSS_HP);
         var prompt = net.ledok.arenas_ld.api.ArenasApi.Prompt.of(startPromptId(run),
             Component.translatable("prompt.arenas_ld.start.title"))
             .withSubtitle(Component.translatable("prompt.arenas_ld.start.subtitle"));
+        String chatKey = startChatKey(run);
         for (UUID uuid : run.activeParticipantUuids()) {
             ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
             if (player == null || player.level() != world) {
                 continue;
             }
             if (!net.ledok.arenas_ld.util.RunPrompts.show(player, prompt)
-                    && !run.dbsPos().equals(START_CHAT_SENT.put(uuid, run.dbsPos()))) {
-                player.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon.start_chat",
+                    && !chatKey.equals(START_CHAT_SENT.put(uuid, chatKey))) {
+                // Audit L20: with fallbacks, for a client older than the START keys (4.59.0).
+                player.sendSystemMessage(net.ledok.arenas_ld.util.ServerTexts.withFallbacks(Component.translatable("message.arenas_ld.dungeon.start_chat",
                     Component.translatable("message.arenas_ld.dungeon.start_chat.button").withStyle(style -> style
                         .withColor(ChatFormatting.GREEN).withBold(true)
                         .withClickEvent(new net.minecraft.network.chat.ClickEvent(
                             net.minecraft.network.chat.ClickEvent.Action.RUN_COMMAND, "/arenasld start"))
                         .withHoverEvent(new net.minecraft.network.chat.HoverEvent(
                             net.minecraft.network.chat.HoverEvent.Action.SHOW_TEXT,
-                            Component.translatable("prompt.arenas_ld.start.subtitle"))))));
+                            Component.translatable("prompt.arenas_ld.start.subtitle")))))));
             }
         }
     }
@@ -624,10 +735,12 @@ public final class DungeonRunLifecycle {
      */
     public static boolean pressStart(ServerPlayer player) {
         DungeonRun run = ArenasLdMod.DUNGEON_MANAGER.getRunForPlayer(player.getUUID());
-        if (run == null || run.startButton() != DungeonRun.START_WAITING || run.currentRoomPos() != null
+        // Audit L4: only while the run is played; a run that ended waiting for START (on its exit timer) starts nothing.
+        if (run == null || !stillPlaying(run) || run.outcome() != DungeonOutcome.IN_PROGRESS
+                || run.startButton() != DungeonRun.START_WAITING || run.currentRoomPos() != null
                 || !run.activeParticipantUuids().contains(player.getUUID())) {
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon.start_nothing")
-                .withStyle(ChatFormatting.GRAY));
+            player.sendSystemMessage(net.ledok.arenas_ld.util.ServerTexts.withFallbacks(Component.translatable("message.arenas_ld.dungeon.start_nothing")
+                .withStyle(ChatFormatting.GRAY)));
             return false;
         }
         ServerLevel world = player.server.getLevel(run.dbsDimension());
@@ -649,8 +762,8 @@ public final class DungeonRunLifecycle {
             ServerPlayer member = world.getServer().getPlayerList().getPlayer(uuid);
             if (member != null) {
                 net.ledok.arenas_ld.util.RunPrompts.hide(member, id);
-                member.sendSystemMessage(Component.translatable("message.arenas_ld.dungeon.start_pressed",
-                    player.getDisplayName()).withStyle(ChatFormatting.GOLD));
+                member.sendSystemMessage(net.ledok.arenas_ld.util.ServerTexts.withFallbacks(Component.translatable("message.arenas_ld.dungeon.start_pressed",
+                    player.getDisplayName()).withStyle(ChatFormatting.GOLD)));
             }
         }
         net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(),
@@ -866,7 +979,7 @@ public final class DungeonRunLifecycle {
      * the start room under START is never locked, so their doors are left alone.
      */
     private static void restoreDoorStates(ServerLevel world, DungeonRun run, RoomSource source) {
-        if (!source.branching()) {
+        if (!run.branching(source::branching)) {
             return;
         }
         RoomGraph graph = null;
@@ -951,6 +1064,20 @@ public final class DungeonRunLifecycle {
                     net.minecraft.world.effect.MobEffectInstance.INFINITE_DURATION, 0, false, false));
             }
         } else {
+            player.removeEffect(net.minecraft.world.effect.MobEffects.GLOWING);
+        }
+    }
+
+    /**
+     * Audit L5: a player back in the run who isn't registered at a door loses a door glow they still have (it was set
+     * before they left, and the save kept it). Only that glow: infinite and hidden, as {@link #setEntryGlow} gives it.
+     */
+    private static void clearStaleEntryGlow(ServerPlayer player, DungeonRun run) {
+        if (run.roomEntryRegistrations().containsKey(player.getUUID())) {
+            return;
+        }
+        MobEffectInstance glow = player.getEffect(net.minecraft.world.effect.MobEffects.GLOWING);
+        if (glow != null && glow.isInfiniteDuration() && !glow.isVisible()) {
             player.removeEffect(net.minecraft.world.effect.MobEffects.GLOWING);
         }
     }
@@ -1069,6 +1196,7 @@ public final class DungeonRunLifecycle {
         if (!stillPlaying(run)) {
             return; // already won or lost: never pay or report twice
         }
+        hideStartPrompt(world.getServer(), run, run.participants().keySet()); // audit L4
         long runDurationTicks = world.getGameTime() - run.startTick();
         int runDurationSeconds = (int) (runDurationTicks / 20);
         // The shared completion payout (also the raid's); the leaderboard is the dungeon's own step,
@@ -1207,7 +1335,8 @@ public final class DungeonRunLifecycle {
             return Component.translatable(run.pendingGraceTicks() > 0
                 ? "status.arenas_ld.dungeon.entering_room" : "status.arenas_ld.dungeon.room", cleared + 1);
         }
-        if (cleared > 0 || (dbs != null && isBranching(world, dbs))) {
+        Boolean branching = run.branchingOrNull(); // audit L6: the run's own mode when known
+        if (cleared > 0 || (branching != null ? branching : dbs != null && isBranching(world, dbs))) {
             return Component.translatable("status.arenas_ld.dungeon.exploring", cleared);
         }
         if (dbs == null) {
@@ -1242,8 +1371,20 @@ public final class DungeonRunLifecycle {
                 }
             }
         }
+        if (dbsBe instanceof DungeonBossSpawnerBlockEntity lossDbs
+                && activeRoomController(world, lossDbs, run) instanceof RunRoom currentRoom) {
+            // Audit L7: the room the party fought in stops too, so nobody is downed on the exit timer.
+            for (UUID mobUuid : new ArrayList<>(currentRoom.getAliveMobs())) {
+                Entity entity = world.getEntity(mobUuid);
+                if (entity != null && entity.isAlive()) {
+                    entity.discard();
+                }
+            }
+        }
 
         clearRunEffects(world, run);
+        // Audit L4: a run that ends while it waits for START (its timer ran out, staff ended it) takes the button away.
+        hideStartPrompt(world.getServer(), run, run.participants().keySet());
 
         String messageKey = switch (reason) {
             case LOSS_TIMEOUT -> "message.arenas_ld.dungeon.loss_timeout";
@@ -1291,6 +1432,7 @@ public final class DungeonRunLifecycle {
         // Players who left early, or whose run was stuck (a corrupt save), may be in another run
         // by now: their registration, busy flag, team, HUD and whereabouts belong to that one.
         Set<UUID> elsewhere = playersInOtherRuns(run);
+        hideStartPrompt(world.getServer(), run, run.participants().keySet()); // audit L4 (a stuck run closed by staff)
         for (UUID uuid : run.participants().keySet()) {
             if (elsewhere.contains(uuid)) {
                 continue;
@@ -1416,6 +1558,7 @@ public final class DungeonRunLifecycle {
             @Override public PlayerReturnPoint returnPoint(UUID player) { return run.returnPoints().get(player); }
             @Override public void forgetReturnPoint(UUID player) { run.removeReturnPoint(player); }
             @Override public void markRemoved(UUID player, long now) {
+                hideStartPrompt(server, run, List.of(player)); // audit L4: no START button for a player who left
                 RunParticipant participant = run.participants().get(player);
                 if (participant != null) {
                     run.updateParticipant(participant.withStatus(ParticipantStatus.REMOVED, now));
@@ -1700,12 +1843,21 @@ public final class DungeonRunLifecycle {
             ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
             net.ledok.arenas_ld.util.EndRewardPerks perks = net.ledok.arenas_ld.util.EndRewardPerks.resolve(
                 run.perkSnapshots(), uuid, player != null, net.ledok.arenas_ld.util.EndRewardPerks.Mode.DUNGEON);
+            boolean xpPaid = player != null && puffishLoaded;
+            // Audit L16: the XP level window as a completion applies it (CompletionPayout): the player's class level
+            // against the tier's run level; no conversions when it leaves them no XP, and it cuts their XP last.
+            int classLevel = xpPaid ? net.ledok.arenas_ld.rewards.RaidExperiencePacing.classLevel(player) : -1;
+            List<net.ledok.arenas_ld.rewards.RewardModifier> modifiers = net.ledok.arenas_ld.rewards.XpLevelWindow.conversionsFor(
+                net.ledok.arenas_ld.rewards.RewardPayout.join(net.ledok.arenas_ld.rewards.RewardPayout.join(
+                    perks.modifiers(), net.ledok.arenas_ld.util.RunRentals.rewardModifiers(run.runStatsOrNull(), uuid)), runModifiers),
+                "dungeon", classLevel, runLevel);
             net.ledok.arenas_ld.rewards.RewardPayout payout = net.ledok.arenas_ld.rewards.RewardPayout.compute(1,
                 reward.currency(), reward.skillXp(), net.ledok.arenas_ld.rewards.RewardPayout.conversionsIfXpPaid(
-                    net.ledok.arenas_ld.rewards.RewardPayout.join(net.ledok.arenas_ld.rewards.RewardPayout.join(
-                    perks.modifiers(), net.ledok.arenas_ld.util.RunRentals.rewardModifiers(run.runStatsOrNull(), uuid)), runModifiers),
-                    player != null && puffishLoaded), // 4.61.0 (audit M15)
+                    modifiers, xpPaid), // 4.61.0 (audit M15)
                 false, world.random).withCurrencyCap(net.ledok.arenas_ld.rewards.CurrencyCap.forLevel(runLevel));
+            if (xpPaid) {
+                payout = net.ledok.arenas_ld.rewards.XpLevelWindow.apply(payout, "dungeon", classLevel, runLevel);
+            }
             long currency = payout.currency();
             int skillXp = payout.xp();
             List<ItemStack> loot = payout.rolls() <= 0 ? List.of() : RewardDelivery.rollLoot(world, reward.lootTableId(), player,
@@ -1771,6 +1923,13 @@ public final class DungeonRunLifecycle {
     public static void handlePlayerDown(ServerLevel world, DungeonControllerBlockEntity controller, DungeonRun run, ServerPlayer player) {
         RunParticipant participant = run.participants().get(player.getUUID());
         if (participant == null) {
+            return;
+        }
+        if (!stillPlaying(run)) {
+            // Audit L7: the run is over (its exit timer runs): a lethal hit now (a mob still about, lava, a fall) downs
+            // nobody, who would stay a spectator with a countdown that never runs. Back to full health instead.
+            player.setHealth(player.getMaxHealth());
+            player.clearFire();
             return;
         }
         if (run.hardcoreEnabled()) {
@@ -1856,7 +2015,7 @@ public final class DungeonRunLifecycle {
                 ? room.closestRespawnPos(near)
                 : null;
         }
-        if (source.branching()) {
+        if (run.branching(source::branching)) { // audit L6: the run's own mode
             List<BlockPos> cleared = new ArrayList<>(run.clearedRooms());
             for (int i = cleared.size() - 1; i >= 0; i--) {
                 if (source.room(cleared.get(i)) instanceof RunRoom clearedRoom
@@ -1956,6 +2115,8 @@ public final class DungeonRunLifecycle {
      */
     public static void handlePlayerDisconnect(MinecraftServer server, ServerPlayer player) {
         UUID uuid = player.getUUID();
+        // Audit L4: back online, they get the START chat line again (Eden's click layer forgets its prompts itself).
+        START_CHAT_SENT.remove(uuid);
         DungeonRun run = ArenasLdMod.DUNGEON_MANAGER.getRunForPlayer(uuid);
         if (run == null) {
             return;
@@ -1969,6 +2130,10 @@ public final class DungeonRunLifecycle {
             return;
         }
         long now = world.getGameTime();
+        if (run.roomEntryRegistrations().remove(uuid) != null) {
+            // Audit L5: the door glow goes now, while the player is still here; the next tick couldn't reach them.
+            player.removeEffect(net.minecraft.world.effect.MobEffects.GLOWING);
+        }
         DebugLog.log("disconnect: {} leaves run at {} (status was {})", DebugLog.describe(player), run.dbsPos(), participant.status());
         run.updateParticipant(participant.withStatus(ParticipantStatus.DISCONNECTED, now));
         run.markDisconnected(uuid, now);
@@ -2047,6 +2212,7 @@ public final class DungeonRunLifecycle {
         run.clearDisconnected(uuid);
         ArenasLdMod.DUNGEON_MANAGER.registerParticipant(uuid, run);
         BusyStateCompat.setBusy(uuid, BUSY_REASON);
+        clearStaleEntryGlow(player, run);
 
         DungeonBossSpawnerBlockEntity dbs = world != null
             && world.getBlockEntity(run.dbsPos()) instanceof DungeonBossSpawnerBlockEntity d ? d : null;
@@ -2115,6 +2281,48 @@ public final class DungeonRunLifecycle {
                 entranceLevel != null ? entranceLevel.dimension() : world.dimension(), dbs.getAbsoluteEntrancePos(), radius);
         }
         return chunks;
+    }
+
+    /**
+     * Audit L1: discards the loaded mobs in {@code chunks} that an earlier run on this instance spawned and lost track
+     * of (a room broken or unlinked mid-run, a mob counted dead after a restart): they carry this instance's run key
+     * ({@link net.ledok.arenas_ld.stats.RunStats#MOB_TAG_PREFIX}) with another start tick. The run starting at
+     * {@code startTick} keeps its own, and other instances' and activities' mobs carry other keys. Mobs of a run that
+     * kept no stats (practice, stats off) carry no key and are left alone.
+     *
+     * @return how many were discarded
+     */
+    public static int sweepStrayMobs(ServerLevel world, net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dbsDimension,
+                                     BlockPos dbsPos, long startTick, java.util.Collection<ChunkPos> chunks) {
+        if (chunks.isEmpty()) {
+            return 0;
+        }
+        String instance = net.ledok.arenas_ld.stats.RunStats.MOB_TAG_PREFIX
+            + net.ledok.arenas_ld.stats.RunStats.instanceKeyPrefix(dbsDimension, dbsPos);
+        String own = instance + startTick;
+        int discarded = 0;
+        for (ChunkPos chunk : chunks) {
+            net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(chunk.getMinBlockX(), world.getMinBuildHeight(),
+                chunk.getMinBlockZ(), chunk.getMaxBlockX() + 1, world.getMaxBuildHeight(), chunk.getMaxBlockZ() + 1);
+            for (net.minecraft.world.entity.LivingEntity mob : world.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,
+                    box, entity -> !(entity instanceof net.minecraft.world.entity.player.Player) && entity.isAlive())) {
+                boolean earlierRun = false;
+                for (String tag : mob.getTags()) {
+                    if (tag.startsWith(instance) && !tag.equals(own)) {
+                        earlierRun = true;
+                        break;
+                    }
+                }
+                if (earlierRun) {
+                    ArenasLdMod.LOGGER.info("Dungeon run at {}: discarding a {} an earlier run left at {}",
+                        dbsPos, BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()), mob.blockPosition().toShortString());
+                    ArenasLdMod.DUNGEON_MANAGER.unregisterMob(mob.getUUID());
+                    mob.discard();
+                    discarded++;
+                }
+            }
+        }
+        return discarded;
     }
 
     private static void releaseChunksForRun(ServerLevel world, DungeonRun run) {

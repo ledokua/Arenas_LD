@@ -126,7 +126,8 @@ public final class SpawnerPacketHandlers {
         ArenasNetwork.registerServerReceiver(CycleDungeonToolModePayload.TYPE, (payload, context) -> {
             context.execute(() -> {
                 ItemStack stack = context.player().getMainHandItem();
-                if (stack.getItem() instanceof DungeonToolItem) {
+                // Audit L22: builders only, as every other tool action (a forged tool got the file layout).
+                if (stack.getItem() instanceof DungeonToolItem && BuilderAccess.canBuild(context.player())) {
                     DungeonToolDataComponent data = stack.getOrDefault(DataComponentRegistry.DUNGEON_TOOL_DATA, DungeonToolDataComponent.DEFAULT);
                     int modeCount = DungeonToolItem.Mode.values().length;
                     int newMode = (data.mode() + (payload.forward() ? 1 : -1) + modeCount) % modeCount;
@@ -148,7 +149,8 @@ public final class SpawnerPacketHandlers {
                 ItemStack stack = payload.mainHand()
                     ? context.player().getMainHandItem()
                     : context.player().getOffhandItem();
-                if (stack.getItem() instanceof DungeonToolItem) {
+                // Audit L22: builders only, as every other tool action (a forged tool got the file layout).
+                if (stack.getItem() instanceof DungeonToolItem && BuilderAccess.canBuild(context.player())) {
                     int modeCount = DungeonToolItem.Mode.values().length;
                     int newMode = Math.floorMod(payload.mode(), modeCount);
                     DungeonToolDataComponent data = stack.getOrDefault(DataComponentRegistry.DUNGEON_TOOL_DATA, DungeonToolDataComponent.DEFAULT);

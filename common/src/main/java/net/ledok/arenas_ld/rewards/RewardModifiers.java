@@ -118,6 +118,7 @@ public final class RewardModifiers {
         flat.ifPresent(v -> out.add(new RewardModifier(Stat.LOOT, RewardModifier.Kind.FLAT, Math.clamp(v, 0.0, 20.0),
             "luckperms", name)));
         OptionalDouble lootBonus = bonus(meta, prefix, "loot_bonus");
+        // Audit L19: every *_bonus is clamped by bonus() to [-1, 10] (−100% … +1000%).
         if (lootBonus.isPresent()) {
             out.add(RewardModifier.increased(Stat.LOOT, lootBonus.getAsDouble(), "luckperms", name));
         } else if (flat.isEmpty()) {
@@ -136,8 +137,18 @@ public final class RewardModifiers {
 
     private static OptionalDouble bonus(Meta meta, String modePrefix, String key) {
         OptionalDouble perMode = meta.number(modePrefix + key);
-        return perMode.isPresent() ? perMode : meta.number("arenas_ld." + key);
+        OptionalDouble value = perMode.isPresent() ? perMode : meta.number("arenas_ld." + key);
+        if (value.isEmpty() || key.endsWith("_flat")) {
+            return value; // loot_flat has its own bounds (0 … 20) where it is read
+        }
+        double v = value.getAsDouble();
+        // Audit L19: a LuckPerms typo (5000 instead of 0.5) must not pay ×5001; NaN/infinite counts as no bonus.
+        return OptionalDouble.of(Double.isFinite(v) ? Math.clamp(v, MIN_BONUS, MAX_BONUS) : 0.0);
     }
+
+    /** Audit L19: the bounds of a LuckPerms {@code *_bonus} (increased): −100% … +1000%. */
+    static final double MIN_BONUS = -1.0;
+    static final double MAX_BONUS = 10.0;
 
     /**
      * The old integer roll key as an increased bonus over the base rolls. The old arena key is not read:

@@ -64,8 +64,44 @@ public record LootRewardPayload(Source source, List<Entry> items, List<MobEffect
         return merged;
     }
 
-    /** Cards beyond this are dropped from the popup (delivery itself is unaffected). */
+    /**
+     * Cards beyond this are dropped from the popup (delivery itself is unaffected). Audit L21: the last card then says
+     * how many didn't fit ({@link #moreMarker}).
+     */
     public static final int MAX_ENTRIES = 32;
+
+    /** The custom-data key of the "+N more" card. */
+    static final String MORE_KEY = "arenas_ld_loot_more";
+
+    /**
+     * Audit L21: the card that stands for {@code hidden} cards that didn't fit: a chest counted {@code hidden} (so a
+     * client from before shows "chest xN"), marked so a current client draws "+N" ({@link #moreCount}). No new wire
+     * format: it is an ordinary item entry.
+     */
+    static ItemStack moreMarker(int hidden) {
+        ItemStack stack = new ItemStack(net.minecraft.world.item.Items.CHEST, Math.max(1, hidden));
+        net.minecraft.nbt.CompoundTag tag = new net.minecraft.nbt.CompoundTag();
+        tag.putInt(MORE_KEY, hidden);
+        stack.set(net.minecraft.core.component.DataComponents.CUSTOM_DATA,
+            net.minecraft.world.item.component.CustomData.of(tag));
+        return stack;
+    }
+
+    /** How many cards a "+N more" card stands for; 0 for any other stack. */
+    public static int moreCount(ItemStack stack) {
+        var data = stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
+        return data == null || !data.contains(MORE_KEY) ? 0 : data.copyTag().getInt(MORE_KEY);
+    }
+
+    /** The entries as sent: at most {@link #MAX_ENTRIES}, the last one the "+N more" card when some didn't fit. */
+    static List<Entry> capped(List<Entry> items) {
+        if (items.size() <= MAX_ENTRIES) {
+            return items;
+        }
+        List<Entry> out = new ArrayList<>(items.subList(0, MAX_ENTRIES - 1));
+        out.add(new Entry(moreMarker(items.size() - (MAX_ENTRIES - 1)), Destination.INVENTORY));
+        return out;
+    }
 
     /** Effect cards beyond this are dropped from the popup (the effects are still applied). */
     public static final int MAX_EFFECTS = 16;
@@ -78,9 +114,7 @@ public record LootRewardPayload(Source source, List<Entry> items, List<MobEffect
 
     private static void write(RegistryFriendlyByteBuf buf, LootRewardPayload payload) {
         buf.writeByte(payload.source.ordinal());
-        List<Entry> items = payload.items.size() > MAX_ENTRIES
-            ? payload.items.subList(0, MAX_ENTRIES)
-            : payload.items;
+        List<Entry> items = capped(payload.items);
         buf.writeVarInt(items.size());
         for (Entry entry : items) {
             ItemStack.STREAM_CODEC.encode(buf, entry.stack());

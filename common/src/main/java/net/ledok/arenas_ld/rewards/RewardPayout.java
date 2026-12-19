@@ -30,8 +30,9 @@ public record RewardPayout(double baseRolls, double expectedRolls, int rolls, lo
             effective.removeIf(m -> m.kind() == RewardModifier.Kind.FLAT);
         }
         double rollsBase = baseRolls > 0 ? Math.max(0, baseRolls + RewardMath.flat(effective, Stat.LOOT)) : 0;
-        long currencyBase = Math.max(0, baseCurrency + Math.round(RewardMath.flat(effective, Stat.CURRENCY)));
-        int xpBase = (int) Math.max(0, baseXp + Math.round(RewardMath.flat(effective, Stat.XP)));
+        // Audit L19: in double and clamped, so a huge flat bonus can't wrap around.
+        long currencyBase = RewardMath.clampCurrency((double) baseCurrency + RewardMath.flat(effective, Stat.CURRENCY));
+        int xpBase = RewardMath.clampXp((double) baseXp + RewardMath.flat(effective, Stat.XP));
         double expected = rollsBase * RewardMath.multiplier(effective, Stat.LOOT);
 
         // Conversions last: each final loot roll, and the currency, become increased XP.
@@ -48,10 +49,13 @@ public record RewardPayout(double baseRolls, double expectedRolls, int rolls, lo
             effective.add(RewardModifier.increased(Stat.XP, currencyRate, "convert:currency", convertName(modifiers, Stat.CURRENCY)));
             currencyConverted = true;
         }
-        long currency = currencyConverted ? 0 : RewardMath.scale(currencyBase, RewardMath.multiplier(effective, Stat.CURRENCY));
+        long currency = currencyConverted ? 0 : Math.min(RewardMath.MAX_CURRENCY,
+            RewardMath.scale(currencyBase, RewardMath.multiplier(effective, Stat.CURRENCY)));
         // Normal XP and conversion XP are rounded apart (4.49.1), so the cap and the window can keep the conversion whole.
-        int xp = RewardMath.scale(xpBase, RewardMath.multiplier(effective.stream().filter(m -> !isConversion(m)).toList(), Stat.XP))
-            + conversionXp(xpBase, effective);
+        // Audit L19: each is at most MAX_XP, and so is the sum (in long, so it can't wrap).
+        int xp = (int) Math.min(RewardMath.MAX_XP, (long) RewardMath.scale(xpBase,
+            RewardMath.multiplier(effective.stream().filter(m -> !isConversion(m)).toList(), Stat.XP))
+            + conversionXp(xpBase, effective));
         return new RewardPayout(rollsBase == 0 ? 0 : baseRolls, expected, lootConverted ? 0 : RewardMath.rolls(expected, random.nextDouble()),
             baseCurrency, currency, baseXp, xp, List.copyOf(effective), lootConverted, currencyConverted);
     }
@@ -143,7 +147,7 @@ public record RewardPayout(double baseRolls, double expectedRolls, int rolls, lo
     }
 
     private int xpBase() {
-        return (int) Math.max(0, baseXp + Math.round(RewardMath.flat(modifiers, Stat.XP)));
+        return RewardMath.clampXp((double) baseXp + RewardMath.flat(modifiers, Stat.XP));
     }
 
     private List<RewardModifier> normalXpModifiers() {

@@ -240,66 +240,66 @@ still has that bug, but it only matters in singleplayer or LAN worlds that run d
 ## Low
 
 **Dungeons**
-- **L1. Run mobs that lose tracking persist forever.** Dungeons have no stray sweep, unlike raids. Sources: M5, a room
+- **L1. Run mobs that lose tracking persist forever.** — fixed in 4.62.0 (stray sweep of earlier runs' mobs in the held chunks; runs without stats put no key on mobs, so those aren't swept) Dungeons have no stray sweep, unlike raids. Sources: M5, a room
   unlinked or a spawner broken mid-run, a dropped file-room key. Fix: at run start, sweep the instance's chunks for
   unowned run-tagged mobs.
-- **L2. A lost current room cages the party.** `finishRoom` with `room == null` opens no doors, though the comment
+- **L2. A lost current room cages the party.** — fixed in 4.61.0 (M4: remembered doors open); runs saved before 4.61.0 have no remembered doors (logged) `finishRoom` with `room == null` opens no doors, though the comment
   promises the party isn't caged. Fix: open the doors from the door graph.
-- **L3. A legacy run with a missing current room stalls.** `if (room == null) return;` also skips downed respawns and
+- **L3. A legacy run with a missing current room stalls.** — fixed in 4.62.0 (counts as cleared without room reward; needs LeDok: a lost *last* room wins the run, as branching runs do — or should it be LOSS_FORCED?) `if (room == null) return;` also skips downed respawns and
   disconnect expiry until the timer ends.
-- **L4. Dungeon START button leftovers (4.59+):**
+- **L4. Dungeon START button leftovers (4.59+):** — fixed in 4.62.0 (dungeon + raid: chat-sent per run, prompt hidden on run end, /exit and grace expiry, `pressStart` checks the phase)
   - `START_CHAT_SENT` (`dungeon/run/DungeonRunLifecycle.java:538`) is only cleared on a press: a later run on the same
     instance gets no chat line.
   - The prompt isn't hidden when the run ends, or on `/exit` or disconnect while waiting.
   - `pressStart` doesn't check the run phase. The raid twin has the same map.
-- **L5. A door-registration glow sticks after a disconnect.** The glow (infinite duration) set while waiting at a door
+- **L5. A door-registration glow sticks after a disconnect.** — fixed in 4.62.0 The glow (infinite duration) set while waiting at a door
   is cleared while the player is offline, which does nothing, and is never cleared after reconnect.
-- **L6. A run can flip between linear and branching mid-run.** The mode is re-read every tick from the live start and
+- **L6. A run can flip between linear and branching mid-run.** — fixed in 4.62.0 (mode saved at start) The mode is re-read every tick from the live start and
   final markers. Fix: snapshot the mode at run start.
-- **L7. Players can still be downed after a loss.** The current room's mobs keep fighting during the close timer, and
+- **L7. Players can still be downed after a loss.** — fixed in 4.62.0 (current room's mobs removed on a loss; a lethal hit on an ended run heals instead of downing) The current room's mobs keep fighting during the close timer, and
   players can be downed then.
-- **L8. Start ordering and save gaps:**
+- **L8. Start ordering and save gaps:** — start ordering and `ownerName` fixed in 4.62.0 (dungeons); all-or-nothing State decoding not worth fixing (`BrokenSave` keeps the tag by design; lists stay strict so nothing is silently lost)
   - Participants are registered and marked busy before `controller.startRun`, so a throw in between orphans them.
   - The controller State decodes all-or-nothing.
   - `ownerName` isn't saved.
 
 **Raids and arenas**
-- **L9. A raid spawner broken mid-run leaves free spectators.** Downed players are cleared but never respawned, so they
+- **L9. A raid spawner broken mid-run leaves free spectators.** — fixed in 4.62.0 (the raid ends as LOSS_FORCED) Downed players are cleared but never respawned, so they
   stay free spectators. Fix: end the raid as arenas do.
-- **L10. Arena discards of dying split slimes leave parts behind.** Dying split slimes are discarded without an
+- **L10. Arena discards of dying split slimes leave parts behind.** — fixed in 4.62.0 Dying split slimes are discarded without an
   `isAlive` check, so their parts spawn and stay as untracked persistent run mobs. The raid checks it.
-- **L11. Players can be downed during CLOSING.** A lethal hit or a reconnect in CLOSING makes a player a downed
+- **L11. Players can be downed during CLOSING.** — fixed in 4.62.0 (raid + arena: stood up at the respawn point with full health, not downed) A lethal hit or a reconnect in CLOSING makes a player a downed
   spectator with a countdown that never runs.
-- **L12. The shared raid respawn wave can be missed.** It fires on an exact tick, and `tickRunning` returns early
+- **L12. The shared raid respawn wave can be missed.** — fixed in 4.62.0 (fires when a respawn time passed since the last check) It fires on an exact tick, and `tickRunning` returns early
   during a split boss's death and after a part takes over. Downed players then wait one more full wave.
-- **L13. A split boss whose new current part is gone can count as a loss.** When the taking-over part isn't loaded
+- **L13. A split boss whose new current part is gone can count as a loss.** — second half fixed in 4.62.0 (dying parts discarded without a split at raid end); first half not worth fixing (telling "gone" from "unloaded" needs per-part positions + chunk tickets saved with the run; rare, and the failure is a loss, never extra rewards) When the taking-over part isn't loaded
   and is really gone, the run can decide LOSS after 100 ticks although every real part is dead. A part that is dying
   when the raid ends splits afterwards with no owner.
-- **L14. An instance stuck RUNNING with no run is never freed.** Only an exception between reserving the instance and
+- **L14. An instance stuck RUNNING with no run is never freed.** — fixed in 4.62.0 (raid + arena reconcile once a second) Only an exception between reserving the instance and
   storing the run causes it. Fix: reconcile each tick.
-- **L15. The arena end payout counts the failed wave.** It uses `currentWave()`, so a wipe on wave N pays N waves.
+- **L15. The arena end payout counts the failed wave.** — fixed in 4.62.0 (wipe/timeout pays cleared waves; needs LeDok: should a staff end or missing spawner mid-wave also pay one wave less?) It uses `currentWave()`, so a wipe on wave N pays N waves.
 
 **Rewards and economy**
-- **L16. Room-clear XP skips the XP level window.** `grantRoomReward` (`dungeon/run/DungeonRunLifecycle.java:1533`)
+- **L16. Room-clear XP skips the XP level window.** — fixed in 4.62.0 `grantRoomReward` (`dungeon/run/DungeonRunLifecycle.java:1533`)
   doesn't apply the window or the conversion rule that completions use.
-- **L17. A crash after a payout can pay twice.** Economy_LD writes at once; the run is saved only at the next chunk
+- **L17. A crash after a payout can pay twice.** — partly fixed in 4.62.0 (controller chunk + players saved at run end, pending commands saved at once); room-clear/wave rewards still reach disk within ~10 s, and PlayerStatsStore isn't force-saved Economy_LD writes at once; the run is saved only at the next chunk
   save. `PendingRewardCommandsStore.take()` isn't saved at once either. Fix: save before paying, or pay from a saved
   to-pay list.
-- **L18. Loot rolls use the player's live luck.** `util/RewardDelivery.java:80` uses `withLuck(player.getLuck())`, so
+- **L18. Loot rolls use the player's live luck.** — needs LeDok (luck was passed on purpose in 4.6.1: keep it, or roll with luck 0?) `util/RewardDelivery.java:80` uses `withLuck(player.getLuck())`, so
   Luck potions and gear count. Fix: roll with luck 0, or blacklist `minecraft:luck`.
-- **L19. Wither and Ender Dragon can break the "unbreakable" blocks.** They aren't in `#wither_immune` or
+- **L19. Wither and Ender Dragon can break the "unbreakable" blocks.** — fixed in 4.62.0 (`#wither_immune`/`#dragon_immune`; currency and XP capped at 1,000,000,000 per payout; LuckPerms bonuses clamped to −100%…+1000%) They aren't in `#wither_immune` or
   `#dragon_immune`, so a broken room controller auto-clears the room or wins the run. Extreme multipliers can also
   overflow XP (int) or saturate currency, and the LuckPerms `*_bonus` values aren't clamped.
 
 **Client and UX (4.58.0 pack client)**
-- **L20. Raw text keys.**
+- **L20. Raw text keys.** — fixed in 4.62.0 (missing keys added, uk title translated; START texts sent with server-side fallbacks)
   - Missing from both lang files: `message.arenas_ld.cannot_leave_running`,
     `message.arenas_ld.invite_expired_or_not_found`, `gui.arenas_ld.boss_spawner`.
   - Untranslated in `uk_ua`: `container.arenas_ld.raid_controller` (the raid lobby title).
   - Keys added in 4.59/4.60 without a fallback show raw on the pack's 4.58.0 client: the START texts
     (`prompt.arenas_ld.start.*`, `hud.arenas_ld.dungeon.press_start`, `message.arenas_ld.*.start_*`). This only
     matters where a file dungeon or raid uses the START button.
-- **L21. Client polish.**
+- **L21. Client polish.** — fixed in 4.62.0 except: the end screen is not a bug (dead path since 4.36.1); the Rewards tab items and the per-frame HUD work are not worth fixing (record format + payload change and more RAM; microseconds)
   - The dungeon lobby sends every viewer the full tier configs, reward commands included.
   - Shift-scroll with the Dungeon Tool changes its mode even with a screen open (`mixin/client/MouseHandlerMixin`).
   - The loot popup drops entries past 32 with no "+N" marker.
@@ -311,7 +311,7 @@ still has that bug, but it only matters in singleplayer or LAN worlds that run d
   - Spawn telegraphs aren't keyed by dimension.
 
 **Performance and lifecycle**
-- **L22. Small leaks and costs:**
+- **L22. Small leaks and costs:** — fixed in 4.62.0 except the heal-label stack walk (not worth fixing: bounded at 24 frames, run players only); refused lobby actions still re-broadcast but are rate-limited (burst 20, then 10/s)
   - Controllers with a run are marked dirty every tick, so their chunk is serialized about every 10 s, including the
     event JSON (3–10 MB of garbage per active run).
   - Lobby packets always re-sync and re-broadcast, even when refused, and aren't rate-limited.

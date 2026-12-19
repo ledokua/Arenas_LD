@@ -133,7 +133,8 @@ public final class ConfigCheck {
         checkIds(out, "run_effect_blacklist", config.run_effect_blacklist, BuiltInRegistries.MOB_EFFECT, false);
         checkIds(out, "run_breakable_blocks", config.run_breakable_blocks, BuiltInRegistries.BLOCK, true);
         checkIds(out, "run_blocked_use_blocks", config.run_blocked_use_blocks, BuiltInRegistries.BLOCK, true);
-        config.rental_spell_max_tier.forEach((level, tier) -> {
+        // Audit L22: null-safe (a config object that skipped sanitize, e.g. built by a test).
+        (config.rental_spell_max_tier == null ? Map.<String, Integer>of() : config.rental_spell_max_tier).forEach((level, tier) -> {
             try {
                 Integer.parseInt(level.trim());
             } catch (NumberFormatException e) {
