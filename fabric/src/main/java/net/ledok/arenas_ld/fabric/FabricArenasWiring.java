@@ -33,6 +33,7 @@ final class FabricArenasWiring {
 
     static void register() {
         registerPayloads();
+        FabricProtocolCheck.register();
         registerEvents();
         registerDataReloadListeners();
     }

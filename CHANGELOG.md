@@ -1,5 +1,56 @@
 # Changelog
 
+## 4.61.0
+
+The Medium findings of AUDIT.md (LeDok 2026-12-20). **Server and client** (the client part: the real "Leave Queue",
+boss bars, the protocol channel); a 4.58.0–4.60.x client still works with this server. Includes 4.60.4.
+
+- **M1** dungeon/raid file ids may not contain `.` (no `..`), the path must stay in `config/arenas_ld/<kind>/`, and
+  `new` refuses an existing file.
+- **M2** dungeon invites need an online invitee, don't repeat a pending invite (and its chat lines), at most 16 pending
+  per lobby.
+- **M3** a current room reset mid-run (branching dungeons) is activated again instead of caging the party; a run
+  restored from disk re-applies its door states on its first tick.
+- **M4** a file dungeon keeps the file it started with for the whole run (also across a restart), saves room keys and
+  the current room's doors, re-maps rooms by key when the file changes, and a lost room opens its doors.
+- **M5** after a restart, a missing run mob counts as dead only once the chunks around the run's held chunks have their
+  entities loaded too (at most 200 ticks), and the end of the close timer waits for entities before despawning.
+- **M6** raid and arena: a participant a crash left absent (offline, no disconnect on record) is treated as
+  disconnected, so the grace removes them (an untimed raid no longer runs forever; an arena wipe is seen).
+- **M7** raid leaderboard time = win − boss spawn (START raids) or run start, saved on the run; no close timer.
+- **M8** the raid leaderboard lists only players still in the run at the win.
+- **M9** arena wave mobs past the battle radius (+4) are put back in the arena every second.
+- **M10** arena players who leave for good (/exit, grace, hardcore knock-out) leave the running lobby; members offline
+  at launch are dropped from it, as raids do.
+- **M12** "Leave Queue" (raid and arena) takes the party out of the queue and keeps it (new `raid_leave_queue` payload;
+  arena `dequeue` action). An older client still sends "leave".
+- **M13** vanilla boss bars are hidden only while the run HUD shows a boss HP row (arena boss bars show again), and
+  move below the run HUD.
+- **M14** network protocol number (`ArenasNetwork.PROTOCOL`, 1): Fabric refuses a client with a different Arenas
+  protocol at login with a clear message; clients without it (4.60.x and older) are let in. NeoForge `versioned` uses it.
+- **M15** a winner who can't be paid XP (offline, no Puffish Skills) keeps the loot and currency a "to XP" modifier
+  would have converted.
+- **M16** Economy_LD item delivery reports failure; failed or unavailable inbox deliveries drop at the player's feet
+  instead of vanishing; every Economy_LD future is watched.
+- **M17** the run-record cache keeps at most 8 records / 100,000 events (was 64 full records); older ones are read
+  from disk.
+- Not done: **M11** (raid START wait limit) needs LeDok's value.
+- Tests: game tests 178/178, unit tests 204; new MediumAuditGameTests, busy/invite/leash tests and unit tests. Some
+  timing-fragile game tests were made robust (own batches, persistent test mobs, a clock-based wait).
+
+## 4.60.4
+
+The three High findings of AUDIT.md (2026-12-19). **Server only.** Includes 4.60.3.
+
+- **H1:** players who left an arena run (/exit, hardcore knock-out, expired disconnect grace) no longer get the wave
+  loot, wave heal and gear repair, or the run's chat lines (`onlineParticipants` skips REMOVED participants).
+- **H2:** a run tick that throws no longer crashes the server. `RunTickGuard` logs it; after 20 failed ticks in a row
+  the run is force-ended as staff would; if the ending fails too, the run stops being ticked until the next restart,
+  so the server keeps running (the 2026-12-06 bug would have ended one run instead of crash-looping live).
+- **H3:** raid and arena players who reconnect into a restored run are marked busy again (BusyLib keeps busy marks in
+  memory only, so a restart dropped them); dungeons already did this.
+- Tests: unit `RunTickGuardTest`, game test `busyAfterRestart`, and `arenaExitMidRun` checks H1.
+
 ## 4.60.3
 
 **Server only.** Includes 4.60.2 and 4.53.3 (shipped to live from branch hotfix-4.53.2).

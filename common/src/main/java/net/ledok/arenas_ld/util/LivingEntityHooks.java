@@ -86,7 +86,7 @@ public final class LivingEntityHooks {
             }
             case RunIndex.ArenaRef arena -> {
                 if (arena.run().hardcoreEnabled()) {
-                    ArenaRunLifecycle.handlePlayerHardcoreDeath(arena.runLevel(), arena.run(), player);
+                    ArenaRunLifecycle.handlePlayerHardcoreDeath(arena.runLevel(), arena.controller(), arena.run(), player);
                 } else {
                     ArenaRunLifecycle.handlePlayerDown(arena.runLevel(), arena.controller(), arena.run(), player);
                 }

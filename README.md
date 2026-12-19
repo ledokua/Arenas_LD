@@ -2101,6 +2101,16 @@ One gap to plan around: **Economy_LD has no NeoForge build**, so on NeoForge cur
 reward inbox effectively do not exist, even though Arenas_LD's own integration is loader-neutral
 reflection.
 
+### Network protocol
+
+Since 4.61.0 the client and server compare an Arenas protocol number (`ArenasNetwork.PROTOCOL`, now `1`) at login.
+**Bump it whenever a payload codec or a synced data-component codec changes** (a field added, removed, reordered or
+retyped; a payload added or removed). A client with a different number is refused with "Arenas_LD versions differ
+(server protocol X, client Y): update your modpack" instead of being kicked mid-run with "Network Protocol Error".
+On Fabric the client announces the number through the configuration channel `arenas_ld:protocol_<number>`; clients
+from before 4.61.0 have no such channel and are let in (one log line), so the check needs no forced pack update.
+On NeoForge the number is the payload registrar's version.
+
 ## Game tests
 
 For developers: `./gradlew :fabric:runGametestServer` runs the game tests on a headless Fabric server and writes

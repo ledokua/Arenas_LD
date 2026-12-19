@@ -214,6 +214,26 @@ public final class RaidRun {
     public int startCountdown() { return startCountdown; }
     public void setStartCountdown(int ticks) { this.startCountdown = ticks; }
 
+    /**
+     * 4.61.0 (audit M7): game time the raid was won (-1 = not won, or won before 4.61.0) and the boss of a START raid
+     * spawned (-1 = no START, or before 4.61.0). The leaderboard time runs from the boss's arrival to the win, not
+     * from the party's entry to the end of the close timer. Saved.
+     */
+    private long winTick = -1L;
+    private long bossSpawnTick = -1L;
+
+    public long winTick() { return winTick; }
+    void setWinTick(long tick) { this.winTick = tick; }
+    public long bossSpawnTick() { return bossSpawnTick; }
+    void setBossSpawnTick(long tick) { this.bossSpawnTick = tick; }
+
+    /** The fight's length for the leaderboard: boss arrival (the START press, else the run start) to the win. */
+    public long fightTicks(long gameTime) {
+        long from = bossSpawnTick >= 0 ? bossSpawnTick : startTick;
+        long to = winTick >= 0 ? winTick : gameTime;
+        return Math.max(0L, to - from);
+    }
+
     boolean bossPosUnseen() { return bossPosUnseen; }
     void setBossPosUnseen(boolean unseen) { bossPosUnseen = unseen; }
 
@@ -325,9 +345,14 @@ public final class RaidRun {
             Codec.BOOL.optionalFieldOf("bossSplit", false).forGetter(RaidRun::bossSplit),
             Codec.BOOL.optionalFieldOf("bossPosUnseen", false).forGetter(RaidRun::bossPosUnseen),
             Codec.INT.optionalFieldOf("startButton", 0).forGetter(RaidRun::startButton),
-            Codec.INT.optionalFieldOf("startCountdown", 0).forGetter(RaidRun::startCountdown)
-        ).apply(instance, (run, bossLastPos, runStats, bossParts, bossSplit, bossPosUnseen, startButton, startCountdown) -> {
+            Codec.INT.optionalFieldOf("startCountdown", 0).forGetter(RaidRun::startCountdown),
+            Codec.LONG.optionalFieldOf("winTick", -1L).forGetter(RaidRun::winTick),
+            Codec.LONG.optionalFieldOf("bossSpawnTick", -1L).forGetter(RaidRun::bossSpawnTick)
+        ).apply(instance, (run, bossLastPos, runStats, bossParts, bossSplit, bossPosUnseen, startButton, startCountdown,
+                           winTick, bossSpawnTick) -> {
             run.startButton = startButton;
+            run.winTick = winTick;
+            run.bossSpawnTick = bossSpawnTick;
             run.startCountdown = startCountdown;
             run.savedRunStats = runStats;
             run.bossPosUnseen = bossPosUnseen;

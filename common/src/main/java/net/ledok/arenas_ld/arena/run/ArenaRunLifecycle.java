@@ -175,6 +175,7 @@ public final class ArenaRunLifecycle {
         if (run.phase() != ArenaPhase.DONE && !net.ledok.arenas_ld.util.RunChunkTickets.isHeld(chunkOwner(run))) {
             // A run restored after a restart (or started before this version): tickets aren't saved.
             holdChunks(world, run, spawnerFor(world, run));
+            net.ledok.arenas_ld.util.RunChunkTickets.markRestored(world.getServer(), chunkOwner(run));
         }
         switch (run.phase()) {
             case STARTING -> run.setPhase(ArenaPhase.RUNNING);
@@ -199,8 +200,11 @@ public final class ArenaRunLifecycle {
             return;
         }
 
+        // 4.61.0 (audit M6): every tick, not only while nobody is online, so a player a crash left absent is
+        // downed and timed out by the normal grace (and a party wipe is seen while the others are online).
+        recordUnrecordedDisconnects(world, controller, run);
         tickDisconnectedPlayers(world, controller, run);
-        pruneDeadMobs(world, run);
+        pruneDeadMobs(world, run, spawner);
         updateWaveBossBar(world, run, spawner);
 
         // Abandoned: nobody from the party is still in it (left with /exit, timed out past grace).
@@ -217,7 +221,6 @@ public final class ArenaRunLifecycle {
             // Everyone still in the run is away within disconnect grace (a dropped connection, a
             // server restart): the run holds still — no wave timer, no wipe, no next wave — until
             // someone is back or grace runs out for all of them. It used to be lost on the spot.
-            recordUnrecordedDisconnects(world, controller, run);
             return;
         }
 
@@ -287,11 +290,17 @@ public final class ArenaRunLifecycle {
         }
     }
 
-    private static void pruneDeadMobs(ServerLevel world, ArenaRun run) {
+    /** 4.61.0 (audit M9): how far past the battle radius a wave mob may stray before it is pulled back. */
+    private static final int LEASH_MARGIN = 4;
+    /** 4.61.0 (audit M9): how often (ticks) wave mobs are checked against the leash. */
+    private static final int LEASH_INTERVAL = 20;
+
+    private static void pruneDeadMobs(ServerLevel world, ArenaRun run, ArenaSpawnerBlockEntity spawner) {
         // A mob that isn't found counts as gone only once the held area's entities are loaded;
         // before that it is most likely still on disk (run start, server restart). Asked only on a
         // miss, so a tick where every mob is found doesn't walk the held chunks.
         Boolean settled = null;
+        boolean leashTick = world.getGameTime() % LEASH_INTERVAL == 0;
         for (UUID uuid : new ArrayList<>(run.aliveMobs())) {
             Entity entity = world.getEntity(uuid);
             if (entity == null && settled == null) {
@@ -300,8 +309,74 @@ public final class ArenaRunLifecycle {
             // A run slime that died but hasn't split yet still holds the wave: its parts come when it's removed.
             if (entity == null ? settled : !entity.isAlive() && !net.ledok.arenas_ld.util.RunSplits.pendingSplit(entity)) {
                 run.removeAliveMob(uuid);
+            } else if (leashTick && entity != null && entity.isAlive()) {
+                leash(world, run, spawner, entity);
             }
         }
+    }
+
+    /**
+     * 4.61.0 (audit M9): a wave mob found farther than the battle radius (plus {@link #LEASH_MARGIN}) from the spawner
+     * is put back inside, on a clear spot of the wave ring (the arena center when there is none). Before this a mob
+     * that wandered out of the held area unloaded with its chunk, counted as killed (the wave cleared and paid) and
+     * stayed on disk as a scaled, persistent run mob.
+     */
+    private static void leash(ServerLevel world, ArenaRun run, ArenaSpawnerBlockEntity spawner, Entity entity) {
+        BlockPos origin = run.spawnerPos();
+        double limit = spawner.getBattleRadius() + LEASH_MARGIN;
+        double dx = entity.getX() - (origin.getX() + 0.5);
+        double dz = entity.getZ() - (origin.getZ() + 0.5);
+        if (dx * dx + dz * dz <= limit * limit) {
+            return;
+        }
+        // A rider goes back with its mount (teleportTo brings the passengers along).
+        Entity moved = entity.getRootVehicle();
+        if (!placeInArena(world, spawner, origin, moved, false)) {
+            moved.moveTo(origin.getX() + 0.5, origin.getY() + 1, origin.getZ() + 0.5, moved.getYRot(), 0.0F);
+        }
+        moved.teleportTo(moved.getX(), moved.getY(), moved.getZ());
+        moved.setDeltaMovement(Vec3.ZERO);
+        moved.resetFallDistance();
+        if (moved instanceof net.minecraft.world.entity.Mob mob) {
+            mob.getNavigation().stop();
+        }
+        net.ledok.arenas_ld.util.DebugLog.log("arena {}: wave mob {} strayed past the battle radius; pulled back", origin, entity.getUUID());
+    }
+
+    /**
+     * Moves {@code entity} to a clear standing spot in the arena: the center for a boss, else a random point of the
+     * ring between the spawn distance and the battle radius. False (the entity is left at the last spot tried) when
+     * ten tries found none.
+     */
+    private static boolean placeInArena(ServerLevel world, ArenaSpawnerBlockEntity spawner, BlockPos origin,
+                                        Entity entity, boolean isBoss) {
+        int radius = spawner.getBattleRadius();
+        int spawnDistance = Math.min(spawner.getSpawnDistance(), Math.max(0, radius - 3));
+        for (int attempt = 0; attempt < 10; attempt++) {
+            double x, z;
+            if (isBoss) {
+                x = origin.getX() + 0.5;
+                z = origin.getZ() + 0.5;
+            } else {
+                double min = spawnDistance;
+                double max = Math.max(spawnDistance + 1, radius - 2);
+                double r = min + world.random.nextDouble() * (max - min);
+                double angle = world.random.nextDouble() * 2 * Math.PI;
+                x = origin.getX() + 0.5 + r * Math.cos(angle);
+                z = origin.getZ() + 0.5 + r * Math.sin(angle);
+            }
+            for (int yOff = 0; yOff <= 5; yOff++) {
+                BlockPos pos = BlockPos.containing(x, origin.getY() + yOff, z);
+                if (world.getBlockState(pos).getCollisionShape(world, pos).isEmpty()
+                    && !world.getBlockState(pos.below()).getCollisionShape(world, pos.below()).isEmpty()) {
+                    entity.moveTo(x, origin.getY() + yOff, z, world.random.nextFloat() * 360.0F, 0.0F);
+                    if (world.noCollision(entity) && !world.containsAnyLiquid(entity.getBoundingBox())) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /** A run slime split ({@link net.ledok.arenas_ld.util.RunSplits}): its part joins the parent's wave. */
@@ -526,36 +601,10 @@ public final class ArenaRunLifecycle {
             EntityEquipmentHelper.setsMaxHealth(mobData.attributes) ? scaleFactor : 1.0,
             EntityEquipmentHelper.setsAttackDamage(mobData.attributes) ? scaleFactor : 1.0);
         BlockPos origin = run.spawnerPos();
-        int radius = spawner.getBattleRadius();
-        int spawnDistance = Math.min(spawner.getSpawnDistance(), Math.max(0, radius - 3));
-        boolean placed = false;
-        for (int attempt = 0; attempt < 10 && !placed; attempt++) {
-            double x, z;
-            if (isBoss) {
-                x = origin.getX() + 0.5;
-                z = origin.getZ() + 0.5;
-            } else {
-                double min = spawnDistance;
-                double max = Math.max(spawnDistance + 1, radius - 2);
-                double r = min + world.random.nextDouble() * (max - min);
-                double angle = world.random.nextDouble() * 2 * Math.PI;
-                x = origin.getX() + 0.5 + r * Math.cos(angle);
-                z = origin.getZ() + 0.5 + r * Math.sin(angle);
-            }
-            for (int yOff = 0; yOff <= 5; yOff++) {
-                BlockPos pos = BlockPos.containing(x, origin.getY() + yOff, z);
-                if (world.getBlockState(pos).getCollisionShape(world, pos).isEmpty()
-                    && !world.getBlockState(pos.below()).getCollisionShape(world, pos.below()).isEmpty()) {
-                    living.moveTo(x, origin.getY() + yOff, z, world.random.nextFloat() * 360.0F, 0.0F);
-                    if (world.noCollision(living) && !world.containsAnyLiquid(living.getBoundingBox())) {
-                        if (!world.addFreshEntity(living)) return null;
-                        placed = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if (!placed) {
+        boolean placed = placeInArena(world, spawner, origin, living, isBoss);
+        if (placed) {
+            if (!world.addFreshEntity(living)) return null;
+        } else {
             // No clear spot found: the arena center, as before (a cramped or wet center still gets its wave; only
             // a mob the world refuses outright is dropped).
             living.moveTo(origin.getX() + 0.5, origin.getY() + 1, origin.getZ() + 0.5, world.random.nextFloat() * 360.0F, 0.0F);
@@ -1009,6 +1058,11 @@ public final class ArenaRunLifecycle {
             @Override public net.ledok.arenas_ld.util.RunLeftovers.RunKey leftoversKey() {
                 return net.ledok.arenas_ld.util.RunLeftovers.RunKey.of(run);
             }
+            // 4.61.0 (audit M10): out of the run for good: out of its lobby too, so they can join or make another one
+            // now (the raid's rule).
+            @Override public void leftForGood(UUID player) {
+                if (controller != null) controller.dropFromRunningLobby(run, player);
+            }
             @Override public void finishRun() {
                 if (controller != null) finalizeRun(world, controller, run);
             }
@@ -1040,7 +1094,10 @@ public final class ArenaRunLifecycle {
             net.ledok.arenas_ld.util.EndRewardPerks perks = net.ledok.arenas_ld.util.EndRewardPerks.resolve(
                 run.perkSnapshots(), uuid, player != null, net.ledok.arenas_ld.util.EndRewardPerks.Mode.ARENA);
             net.ledok.arenas_ld.rewards.RewardPayout payout = net.ledok.arenas_ld.rewards.RewardPayout.compute(0, currency, xp,
-                net.ledok.arenas_ld.rewards.RewardPayout.join(perks.modifiers(), runModifiers), true, world.random)
+                // 4.61.0 (audit M15): no conversions for a winner who can't be paid XP (offline, no Puffish Skills).
+                net.ledok.arenas_ld.rewards.RewardPayout.conversionsIfXpPaid(
+                    net.ledok.arenas_ld.rewards.RewardPayout.join(perks.modifiers(), runModifiers), player != null && skillsLoaded),
+                true, world.random)
                 // 4.53.3: arenas have no run level, so only currency_cap_unleveled applies (0 = none).
                 .withCurrencyCap(net.ledok.arenas_ld.rewards.CurrencyCap.forLevel(-1));
             long playerCurrency = payout.currency();
@@ -1117,12 +1174,14 @@ public final class ArenaRunLifecycle {
             waveTimerBefore - run.waveTicksRemaining(), -1, false));
     }
 
-    public static void handlePlayerHardcoreDeath(ServerLevel world, ArenaRun run, ServerPlayer player) {
+    public static void handlePlayerHardcoreDeath(ServerLevel world, @Nullable ArenaControllerBlockEntity controller,
+                                                 ArenaRun run, ServerPlayer player) {
         if (player == null || run == null) return;
         RunParticipant participant = run.participants().get(player.getUUID());
         if (participant == null || participant.status() == ParticipantStatus.REMOVED) return;
         // Not a forfeit; the shared sequence also hides their timer HUD, which this path used to leave up.
-        net.ledok.arenas_ld.util.RunExit.knockOut(world.getServer(), player, exitAdapter(world, null, run),
+        // 4.61.0 (audit M10): with the controller, so the knocked-out player also leaves the running lobby.
+        net.ledok.arenas_ld.util.RunExit.knockOut(world.getServer(), player, exitAdapter(world, controller, run),
             Component.translatable("message.arenas_ld.arena.hardcore_death").withStyle(net.minecraft.ChatFormatting.RED));
     }
 
@@ -1133,7 +1192,7 @@ public final class ArenaRunLifecycle {
         // The disconnect every player gets when the server stops is no rage-quit: not a hardcore death.
         if (run.hardcoreEnabled() && world.getServer().isRunning()) {
             run.clearDisconnected(player.getUUID());
-            handlePlayerHardcoreDeath(world, run, player);
+            handlePlayerHardcoreDeath(world, controller, run, player);
             return;
         }
         run.markDisconnected(player.getUUID(), world.getGameTime());
@@ -1158,6 +1217,9 @@ public final class ArenaRunLifecycle {
             run.removeReturnPoint(player.getUUID());
             return;
         }
+        // 4.60.4 (audit H3): BusyLib keeps busy marks in memory only; after a restart they're gone. Still in the run:
+        // busy again, before any early return below. Dungeons always did this.
+        net.ledok.arenas_ld.util.BusyStateCompat.setBusy(player.getUUID(), BUSY_REASON);
         boolean downed = run.downedPlayers().containsKey(player.getUUID());
         if (!wasAway && !downed) {
             return; // never left the run (it started as they joined): nothing to restore
@@ -1208,6 +1270,7 @@ public final class ArenaRunLifecycle {
                 run.updateParticipant(participant.withStatus(ParticipantStatus.DOWNED, now));
                 run.setDowned(new DownedPlayer(uuid, resolveRespawnTicks(controller)));
             }
+            controller.setChanged();
         }
     }
 
@@ -1308,10 +1371,16 @@ public final class ArenaRunLifecycle {
 
     // ── Misc helpers ────────────────────────────────────────────────────────────
 
-    private static List<ServerPlayer> onlineParticipants(ServerLevel world, ArenaRun run) {
+    /**
+     * The run's players who are online and still in it. Players who left for good (/exit, a hardcore knock-out, an
+     * expired disconnect grace) stay in {@code participants()} as REMOVED: 4.60.4 (audit H1) leaves them out, so they
+     * no longer get the wave loot, heal and gear repair (or the run's chat lines) from wherever they went.
+     */
+    public static List<ServerPlayer> onlineParticipants(ServerLevel world, ArenaRun run) {
         List<ServerPlayer> players = new ArrayList<>();
-        for (UUID uuid : run.participants().keySet()) {
-            ServerPlayer p = world.getServer().getPlayerList().getPlayer(uuid);
+        for (Map.Entry<UUID, RunParticipant> entry : run.participants().entrySet()) {
+            if (entry.getValue().status() == ParticipantStatus.REMOVED) continue;
+            ServerPlayer p = world.getServer().getPlayerList().getPlayer(entry.getKey());
             if (p != null) players.add(p);
         }
         return players;

@@ -88,7 +88,8 @@ final class NeoForgeArenasWiring {
 
     /** Fires after every mod constructor, so all of ArenasLdMod.initRuntime's declarations are in. */
     private static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar(ArenasLdMod.MOD_ID).versioned("1");
+        // 4.61.0 (audit M14): the shared protocol number (still "1"); bump ArenasNetwork.PROTOCOL on codec changes.
+        PayloadRegistrar registrar = event.registrar(ArenasLdMod.MOD_ID).versioned(String.valueOf(ArenasNetwork.PROTOCOL));
         for (ArenasNetwork.PayloadDecl<?> decl : ArenasNetwork.c2sPayloads()) {
             playToServer(registrar, decl);
         }

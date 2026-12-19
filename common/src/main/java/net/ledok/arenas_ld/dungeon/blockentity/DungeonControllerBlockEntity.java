@@ -78,6 +78,8 @@ public class DungeonControllerBlockEntity extends BlockEntity
     private static final int MAX_LEADERBOARD_ENTRIES = 10;
     /** 0 = per-player HP scaling disabled; otherwise mob HP is multiplied by {@code players * scale}. */
     private static final double DEFAULT_HP_SCALE_PER_PLAYER = 0.0;
+    /** 4.61.0 (audit M2): most pending invites one lobby may hold at once. */
+    static final int MAX_PENDING_INVITES_PER_LOBBY = 16;
 
     private final List<BlockPos> instances = new ArrayList<>();
     /** Dimension each instance's DBS lives in. May differ from this controller's own dimension. */
@@ -845,6 +847,9 @@ public class DungeonControllerBlockEntity extends BlockEntity
         Lobby lobby = lobbyOpt.get();
         if (!lobby.isOwner(inviter.getUUID())) return false;
         if (lobby.status() == LobbyStatus.IN_RUN) return false;
+        // 4.61.0 (audit M2): only an online player can be invited, as raids and arenas check; before, any UUID
+        // got a saved invite.
+        if (inviter.server.getPlayerList().getPlayer(inviteeUuid) == null) return false;
         if (BusyStateCompat.isBusy(inviteeUuid)) return false;
         if (lobby.isMember(inviteeUuid)) return false;
         if (lobby.isFull(maxPartySize)) return false;
@@ -853,9 +858,16 @@ public class DungeonControllerBlockEntity extends BlockEntity
 
         long now = inviter.serverLevel().getGameTime();
         pendingInvites.removeIf(invite -> invite.expiresAtTick() <= now);
+        // 4.61.0 (audit M2): a pending invite for this lobby and player is not sent again (each repeat used to
+        // replace it and send the invitee two chat lines), and one lobby holds at most MAX_PENDING_INVITES_PER_LOBBY.
+        int lobbyInvites = 0;
+        for (PendingInvite existing : pendingInvites) {
+            if (!existing.lobbyId().equals(lobby.lobbyId())) continue;
+            if (existing.invitedUuid().equals(inviteeUuid)) return false;
+            lobbyInvites++;
+        }
+        if (lobbyInvites >= MAX_PENDING_INVITES_PER_LOBBY) return false;
         PendingInvite invite = new PendingInvite(lobby.lobbyId(), inviteeUuid, inviter.getUUID(), now + inviteExpiryTicks, lobby.selectedTier(), lobby.ownerName());
-        pendingInvites.removeIf(existing ->
-            existing.lobbyId().equals(invite.lobbyId()) && existing.invitedUuid().equals(invite.invitedUuid()));
         addInvite(invite);
         return true;
     }
@@ -1679,19 +1691,24 @@ public class DungeonControllerBlockEntity extends BlockEntity
             // The run's DBS may live in a different dimension than this controller; tick it there.
             ServerLevel runLevel = serverLevel.getServer().getLevel(run.dbsDimension());
             ServerLevel tickLevel = runLevel != null ? runLevel : serverLevel;
-            // The run's picked modifiers: mobs spawned this tick get them, its players keep them.
-            net.ledok.arenas_ld.util.RunEffects.refresh(serverLevel.getServer(), run.runModifiers(), run.participants());
-            // Its live stats: its players carry them, mobs spawned this tick count for it.
-            if (run.practice()) {
-                DungeonRunLifecycle.tick(tickLevel, be, run);
-                continue;
-            }
-            net.ledok.arenas_ld.stats.RunStats stats = be.runStats(run);
-            net.ledok.arenas_ld.util.RunRentals.tickRun(serverLevel.getServer(), stats);
-            if (be.activeRuns.get(run.dbsPos()) != run) continue;
-            stats.tick(serverLevel.getServer());
-            net.ledok.arenas_ld.util.RunEffects.during(run.runModifiers(),
-                () -> net.ledok.arenas_ld.stats.RunStats.during(stats, () -> DungeonRunLifecycle.tick(tickLevel, be, run)));
+            // 4.60.4 (audit H2): a failing tick is logged and, if it keeps failing, the run is ended, instead of
+            // crashing the server (and again after every restart).
+            net.ledok.arenas_ld.util.RunTickGuard.tick("dungeon", run, run.dbsPos().toShortString() + " in "
+                + run.dbsDimension().location(), () -> {
+                // The run's picked modifiers: mobs spawned this tick get them, its players keep them.
+                net.ledok.arenas_ld.util.RunEffects.refresh(serverLevel.getServer(), run.runModifiers(), run.participants());
+                // Its live stats: its players carry them, mobs spawned this tick count for it.
+                if (run.practice()) {
+                    DungeonRunLifecycle.tick(tickLevel, be, run);
+                    return;
+                }
+                net.ledok.arenas_ld.stats.RunStats stats = be.runStats(run);
+                net.ledok.arenas_ld.util.RunRentals.tickRun(serverLevel.getServer(), stats);
+                if (be.activeRuns.get(run.dbsPos()) != run) return;
+                stats.tick(serverLevel.getServer());
+                net.ledok.arenas_ld.util.RunEffects.during(run.runModifiers(),
+                    () -> net.ledok.arenas_ld.stats.RunStats.during(stats, () -> DungeonRunLifecycle.tick(tickLevel, be, run)));
+            }, () -> DungeonRunLifecycle.forceEnd(serverLevel.getServer(), be, run));
         }
         // Run state (timers, phases, participants, return points) changes every tick, yet nothing
         // else marks this chunk unsaved; without this, a restart can bring back stale run state

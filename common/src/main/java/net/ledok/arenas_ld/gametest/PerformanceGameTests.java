@@ -153,6 +153,17 @@ public final class PerformanceGameTests {
         // Far from every other test, and never generated: its entities can't be loaded this tick.
         var farChunk = new RunChunkTickets.HeldChunk(level.dimension(),
             new ChunkPos((near.getX() + 30000) >> 4, (near.getZ() - 30000) >> 4));
+        // 4.61.0 (audit M5): the answer also waits for the ring the tickets load around a held chunk; the test area is
+        // force-loaded, so its ring loads too: start once it has.
+        ChunkPos center = nearChunk.chunk();
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                if (!level.areEntitiesLoaded(ChunkPos.asLong(center.x + dx, center.z + dz))) {
+                    helper.runAfterDelay(1, () -> chunkTicketsSettled(helper));
+                    return;
+                }
+            }
+        }
         try {
             helper.assertTrue(level.areEntitiesLoaded(nearChunk.chunk().toLong()), "the test area's entities are loaded");
             helper.assertTrue(RunChunkTickets.entitiesLoaded(level, owner), "no tickets: settled");

@@ -106,7 +106,7 @@ public final class EconomyCompat {
             return;
         }
         try {
-            GIVE.invoke(instance, playerUuid, username, amount);
+            watch("give", playerUuid, GIVE.invoke(instance, playerUuid, username, amount)); // 4.61.0 (audit M16)
         } catch (Throwable t) {
             logFailure("give", playerUuid, t);
         }
@@ -183,7 +183,9 @@ public final class EconomyCompat {
             return;
         }
         try {
-            DELIVER_CURRENCY.invoke(instance, playerUuid, amount, reason == null ? "ARENA_REWARD" : reason);
+            // 4.61.0 (audit M16): the returned future is watched too.
+            watch("deliverCurrency", playerUuid,
+                DELIVER_CURRENCY.invoke(instance, playerUuid, amount, reason == null ? "ARENA_REWARD" : reason));
         } catch (Throwable t) {
             logFailure("deliverCurrency", playerUuid, t);
         }
@@ -199,21 +201,47 @@ public final class EconomyCompat {
         }
     }
 
-    public static void deliverItem(UUID playerUuid, ItemStack stack, int quantity, String reason) {
+    /**
+     * 4.61.0 (audit M16): whether items can go to the Economy_LD inbox: {@link #isAvailable()} checks only the
+     * currency API, and a build without {@code deliverItem} (or without an instance yet) would lose them.
+     */
+    public static boolean isItemInboxAvailable() {
+        return MANAGER_CLASS != null && DELIVER_ITEM != null && managerInstance() != null;
+    }
+
+    /**
+     * Mails {@code quantity} of {@code stack} to the player's Economy_LD inbox. 4.61.0 (audit M16): returns whether
+     * Economy_LD took the item (method and instance present, the call did not throw, and its future did not already
+     * fail); on false the caller still holds the item and must put it somewhere (drop it at the player's feet). A
+     * future that fails later (database thread) is logged with the item, so an admin can give it back.
+     */
+    public static boolean deliverItem(UUID playerUuid, ItemStack stack, int quantity, String reason) {
         if (DELIVER_ITEM == null || playerUuid == null) {
-            return;
+            return false;
         }
         if (stack == null || stack.isEmpty() || quantity <= 0) {
-            return;
+            return true; // nothing to deliver, nothing lost
         }
         Object instance = managerInstance();
         if (instance == null) {
-            return;
+            return false;
         }
+        String what = quantity + "x " + net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
         try {
-            DELIVER_ITEM.invoke(instance, playerUuid, stack, quantity, reason == null ? "ARENA_REWARD" : reason);
+            Object result = DELIVER_ITEM.invoke(instance, playerUuid, stack, quantity,
+                reason == null ? "ARENA_REWARD" : reason);
+            if (result instanceof java.util.concurrent.CompletableFuture<?> future && future.isCompletedExceptionally()) {
+                future.exceptionally(error -> {
+                    logFailure("deliverItem (" + what + ")", playerUuid, error);
+                    return null;
+                });
+                return false;
+            }
+            watch("deliverItem (" + what + ", " + reason + "; the item is lost unless given back)", playerUuid, result);
+            return true;
         } catch (Throwable t) {
-            logFailure("deliverItem", playerUuid, t);
+            logFailure("deliverItem (" + what + ")", playerUuid, t);
+            return false;
         }
     }
 

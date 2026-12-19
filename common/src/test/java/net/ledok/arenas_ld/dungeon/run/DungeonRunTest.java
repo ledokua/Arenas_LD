@@ -185,4 +185,64 @@ class DungeonRunTest {
         assertEquals(77L, decoded.disconnectedAt().get(UUID_A));
         assertEquals(java.util.List.of("hardcore_run"), decoded.runModifiers());
     }
+
+    /** 4.61.0 (audit M4): file runs save their rooms by key and move them to the keys' new positions. */
+    @Test
+    void fileRoomKeysAreSavedAndFollowTheFile() {
+        BlockPos hall = new BlockPos(1, 64, 1);
+        BlockPos crypt = new BlockPos(20, 64, 1);
+        BlockPos boss = new BlockPos(40, 64, 1);
+        Object instance = new Object();
+        DungeonRun run = freshRun();
+        run.setPhase(DungeonPhase.RUNNING);
+        assertTrue(run.followRoomKeys(instance, java.util.Map.of(hall, "hall", crypt, "crypt", boss, "boss")));
+        assertFalse(run.followRoomKeys(instance, java.util.Map.of()), "the same instance: nothing to do");
+        run.addClearedRoom(hall);
+        run.addClearedRoom(new BlockPos(99, 64, 99)); // a lost room: no key
+        run.setCurrentRoomPos(crypt);
+        run.setCurrentRoomDoors(java.util.List.of(new BlockPos(10, 64, 1)));
+        run.setEntranceDetectionCache(java.util.Map.of());
+
+        Tag encoded = DungeonRun.CODEC.encodeStart(NbtOps.INSTANCE, run).getOrThrow();
+        DungeonRun decoded = DungeonRun.CODEC.parse(NbtOps.INSTANCE, encoded).getOrThrow();
+        assertEquals(crypt, decoded.currentRoomPos());
+        assertEquals(java.util.List.of(new BlockPos(10, 64, 1)), decoded.currentRoomDoors());
+        // Saved again before its first tick: the keys read from the save are written back.
+        DungeonRun again = DungeonRun.CODEC.parse(NbtOps.INSTANCE,
+            DungeonRun.CODEC.encodeStart(NbtOps.INSTANCE, decoded).getOrThrow()).getOrThrow();
+
+        // The file changed across the restart: "crypt" and "hall" moved, "boss" is gone.
+        BlockPos hallNow = new BlockPos(1, 70, 1);
+        BlockPos cryptNow = new BlockPos(20, 70, 1);
+        assertTrue(again.followRoomKeys(new Object(), java.util.Map.of(hallNow, "hall", cryptNow, "crypt")));
+        assertEquals(cryptNow, again.currentRoomPos());
+        assertEquals(java.util.List.of(new BlockPos(10, 64, 1)), again.currentRoomDoors(), "the same room keeps its doors");
+        assertEquals(Set.of(hallNow, new BlockPos(99, 64, 99)), again.clearedRooms());
+
+        // A rebuild mid-run moves them from the instance the run had.
+        BlockPos cryptLater = new BlockPos(20, 80, 1);
+        assertTrue(again.followRoomKeys(new Object(), java.util.Map.of(hallNow, "hall", cryptLater, "crypt")));
+        assertEquals(cryptLater, again.currentRoomPos());
+
+        // The live run: a new instance drops the entrance detection cache.
+        assertTrue(run.followRoomKeys(new Object(), java.util.Map.of(hall, "hall", crypt, "crypt")));
+        assertEquals(null, run.entranceDetectionCache());
+    }
+
+    /** 4.61.0 (audit M4): saves from before room keys load as before (positions only). */
+    @Test
+    void roomProgressWithoutKeysStillLoads() {
+        DungeonRun run = freshRun();
+        BlockPos room = new BlockPos(5, 64, 5);
+        run.setCurrentRoomPos(room);
+        run.addClearedRoom(new BlockPos(6, 64, 6));
+        net.minecraft.nbt.CompoundTag encoded = (net.minecraft.nbt.CompoundTag) DungeonRun.CODEC.encodeStart(NbtOps.INSTANCE, run).getOrThrow();
+        net.minecraft.nbt.CompoundTag progress = encoded.getCompound("roomProgress");
+        assertFalse(progress.contains("currentRoomKey"));
+        assertFalse(progress.contains("clearedRoomKeys"));
+        DungeonRun decoded = DungeonRun.CODEC.parse(NbtOps.INSTANCE, encoded).getOrThrow();
+        assertTrue(decoded.followRoomKeys(new Object(), java.util.Map.of(new BlockPos(0, 0, 0), "hall")));
+        assertEquals(room, decoded.currentRoomPos(), "no key saved: the position stays");
+        assertEquals(Set.of(new BlockPos(6, 64, 6)), decoded.clearedRooms());
+    }
 }

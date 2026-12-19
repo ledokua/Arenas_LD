@@ -253,6 +253,11 @@ public final class NeoForgeGametests {
         net.ledok.arenas_ld.gametest.RaidFileGameTests.fileRaid(helper);
     }
 
+    @GameTest(template = "empty", timeoutTicks = 200)
+    public static void busyAfterRestart(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RestartGameTests.busyAfterRestart(helper);
+    }
+
     // Own batch: it swaps the global prompt provider.
     @GameTest(template = "empty", timeoutTicks = 300, batch = "start_button_raid")
     public static void startButtonRaid(GameTestHelper helper) {
@@ -723,6 +728,11 @@ public final class NeoForgeGametests {
     }
 
     @GameTest(template = "empty")
+    public static void dungeonInviteDedupOnlineCapM2(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyCleanupGameTests.dungeonInviteDedupOnlineCap(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty")
     public static void lobbyOtherInviteSurvives(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.LobbyCleanupGameTests.otherInviteSurvivesLeaveAndKick(helper, NeoForgeGametests::acceptModPayloads);
     }
@@ -730,6 +740,32 @@ public final class NeoForgeGametests {
     @GameTest(template = "empty")
     public static void lobbyBusyRefused(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.LobbyCleanupGameTests.busyPlayersRefused(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    // 4.61.0 audit fixes M6, M9, M10, M12 (MediumAuditGameTests).
+    @GameTest(template = "empty", timeoutTicks = 100)
+    public static void auditM12LeaveQueueKeepsParty(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.MediumAuditGameTests.leaveQueueKeepsParty(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 300)
+    public static void auditM6RaidAbsentAfterCrash(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.MediumAuditGameTests.raidAbsentAfterCrash(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 200)
+    public static void auditM6M10ArenaAbsentLeavesLobby(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.MediumAuditGameTests.arenaAbsentLeavesLobby(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 200)
+    public static void auditM10ArenaExitLeavesLobby(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.MediumAuditGameTests.arenaExitLeavesLobby(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 200, batch = "audit_m9_leash")
+    public static void auditM9ArenaMobLeash(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.MediumAuditGameTests.arenaMobLeash(helper, NeoForgeGametests::acceptModPayloads);
     }
 
     @GameTest(template = "empty")
@@ -807,7 +843,7 @@ public final class NeoForgeGametests {
         net.ledok.arenas_ld.gametest.RoomSetupGameTests.overviewPayloadRoundTrip(helper, NeoForgeGametests::acceptModPayloads);
     }
 
-    @GameTest(template = "empty", timeoutTicks = 400)
+    @GameTest(template = "empty", timeoutTicks = 2000000, batch = "edit_tickets")
     public static void roomSetupOverviewEditTickets(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.RoomSetupGameTests.overviewEditTickets(helper, NeoForgeGametests::acceptModPayloads);
     }

@@ -57,12 +57,15 @@ public final class RunPlayerSafety {
             return;
         }
         int count = 0;
+        // 4.61.0 (audit M16): the item inbox must exist and take the stack; otherwise it drops at the player's feet
+        // (catchDrop already emptied the original, so a silent failure here lost the item).
+        boolean inbox = EconomyCompat.isItemInboxAvailable();
         for (ItemStack stack : overflow) {
-            if (EconomyCompat.isAvailable()) {
-                EconomyCompat.deliverItem(player.getUUID(), stack.copyWithCount(1), stack.getCount(), "RUN_INVENTORY_FULL");
+            if (inbox && EconomyCompat.deliverItem(player.getUUID(), stack.copyWithCount(1), stack.getCount(),
+                    "RUN_INVENTORY_FULL")) {
                 count += stack.getCount();
             } else {
-                player.drop(stack, false); // nowhere else to put it (no Economy_LD)
+                player.drop(stack, false); // nowhere else to put it (no Economy_LD item inbox, or it failed)
             }
         }
         if (count > 0) {

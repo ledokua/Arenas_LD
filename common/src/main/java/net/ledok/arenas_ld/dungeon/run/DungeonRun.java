@@ -10,6 +10,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -77,6 +78,25 @@ public final class DungeonRun {
     private transient int entryWaitingCount = 0;
     private transient int entryWaitingRequired = 1;
     private transient int entryEvalHeartbeatTicks = 0;
+    /**
+     * 4.61.0 (audit M4): the current room's doors, remembered when the run first ticks it and saved, so a room that
+     * loses its controller (or its file room) can still be opened instead of caging the party.
+     */
+    private List<BlockPos> currentRoomDoors = List.of();
+    /** 4.61.0 (audit M4): file runs: the file dungeon instance the room positions belong to. Not saved. */
+    @Nullable private transient Object roomKeysOwner = null;
+    /** 4.61.0 (audit M4): file runs: that instance's room keys by position, so the save can name rooms by key. */
+    private transient Map<BlockPos, String> roomKeys = Map.of();
+    /** 4.61.0 (audit M4): room keys read from the save, until the run first sees its file dungeon (null = none). */
+    @Nullable private transient RoomKeys savedRoomKeys = null;
+    /** 4.61.0 (audit M3): restored from a save: the lifecycle re-applies the door states once. Not saved. */
+    private transient boolean doorsToRestore = false;
+    /** 4.61.0 (audit M5): ticks the end of the close timer has waited for the run's entities to load. Not saved. */
+    private transient int finalizeWaitTicks = 0;
+
+    /** 4.61.0 (audit M4): the current room by key, and the cleared rooms' keys in {@link #clearedRooms} order ("" = no key). */
+    record RoomKeys(java.util.Optional<String> current, List<String> cleared) {
+    }
 
     // ---- Constructors ----
 
@@ -196,7 +216,83 @@ public final class DungeonRun {
     void setPhase(DungeonPhase phase) { this.phase = phase; }
     void setOutcome(DungeonOutcome outcome) { this.outcome = outcome; }
     void setCurrentRoomIndex(int index) { this.currentRoomIndex = index; }
-    void setCurrentRoomPos(@Nullable BlockPos pos) { this.currentRoomPos = pos; }
+    void setCurrentRoomPos(@Nullable BlockPos pos) {
+        if (!java.util.Objects.equals(pos, currentRoomPos)) {
+            this.currentRoomDoors = List.of(); // another room: its doors are remembered when it first ticks
+        }
+        this.currentRoomPos = pos;
+    }
+    /** 4.61.0 (audit M4): the current room's doors as last remembered (empty when unknown). */
+    List<BlockPos> currentRoomDoors() { return currentRoomDoors; }
+    void setCurrentRoomDoors(List<BlockPos> doors) { this.currentRoomDoors = List.copyOf(doors); }
+    /** 4.61.0 (audit M3): marks the run as restored from a save. */
+    void markDoorsToRestore() { this.doorsToRestore = true; }
+    /** 4.61.0 (audit M3): whether the door states should be re-applied now (true once after a restore). */
+    boolean takeDoorsToRestore() {
+        boolean take = doorsToRestore;
+        doorsToRestore = false;
+        return take;
+    }
+    /** 4.61.0 (audit M5): counts one more tick of waiting before the finalize; false once {@code max} ticks have passed. */
+    boolean waitBeforeFinalize(int max) { return finalizeWaitTicks++ < max; }
+    /** 4.61.0 (audit M4): whether the room positions already belong to file dungeon instance {@code owner}. */
+    boolean usesRoomKeysOf(Object owner) { return roomKeysOwner == owner; }
+
+    /**
+     * 4.61.0 (audit M4): the run now takes its rooms from file dungeon instance {@code owner}, whose rooms are
+     * {@code keysByPos}. A file room's position is computed from the file, so it can move when the file changes: the
+     * current and cleared rooms are carried over by key, from the save (after a restart) or from the instance the run
+     * used before. A cleared room whose key is gone from the file is dropped; a current room whose key is gone keeps its
+     * position (it is then lost, and auto-cleared with its doors opened). The entrance detection cache goes.
+     *
+     * @return whether the instance changed
+     */
+    boolean followRoomKeys(Object owner, Map<BlockPos, String> keysByPos) {
+        if (owner == roomKeysOwner) {
+            return false;
+        }
+        RoomKeys keys = savedRoomKeys != null ? savedRoomKeys : roomKeysOwner != null ? currentKeys() : null;
+        if (keys != null) {
+            Map<String, BlockPos> posByKey = new HashMap<>();
+            keysByPos.forEach((pos, key) -> posByKey.put(key, pos));
+            if (currentRoomPos != null && keys.current().isPresent()) {
+                BlockPos moved = posByKey.get(keys.current().get());
+                if (moved != null) {
+                    this.currentRoomPos = moved; // the same room: its remembered doors stay
+                }
+            }
+            if (keys.cleared().size() == clearedRooms.size()) {
+                List<BlockPos> old = List.copyOf(clearedRooms);
+                clearedRooms.clear();
+                for (int i = 0; i < old.size(); i++) {
+                    String key = keys.cleared().get(i);
+                    if (key.isEmpty()) {
+                        clearedRooms.add(old.get(i));
+                    } else if (posByKey.get(key) != null) {
+                        clearedRooms.add(posByKey.get(key));
+                    }
+                }
+            }
+        }
+        this.roomKeysOwner = owner;
+        this.roomKeys = Map.copyOf(keysByPos);
+        this.savedRoomKeys = null;
+        this.entranceDetectionCache = null;
+        return true;
+    }
+
+    /** The current and cleared rooms by key as the run knows them now (from the save until they were applied). */
+    RoomKeys currentKeys() {
+        if (savedRoomKeys != null) {
+            return savedRoomKeys;
+        }
+        if (roomKeys.isEmpty()) {
+            return new RoomKeys(java.util.Optional.empty(), List.of());
+        }
+        return new RoomKeys(
+            currentRoomPos == null ? java.util.Optional.empty() : java.util.Optional.ofNullable(roomKeys.get(currentRoomPos)),
+            clearedRooms.stream().map(pos -> roomKeys.getOrDefault(pos, "")).toList());
+    }
     void addClearedRoom(BlockPos pos) { this.clearedRooms.add(pos); }
     void setPendingGraceTicks(int ticks) { this.pendingGraceTicks = ticks; }
     void setEntranceDetectionCache(@Nullable Map<BlockPos, BlockPos> cache) { this.entranceDetectionCache = cache; }
@@ -293,20 +389,31 @@ public final class DungeonRun {
     // ---- Serialization ----
 
     /** Branching-mode progression snapshot; EMPTY for legacy runs and pre-upgrade saves. */
+    /**
+     * 4.61.0 (audit M4): file runs also save their rooms by key ({@code currentRoomKey}, and {@code clearedRoomKeys} in
+     * {@code clearedRooms} order, "" for a room without one) and the current room's doors; older saves have none.
+     */
     public record RoomProgress(java.util.Optional<BlockPos> currentRoomPos, java.util.List<BlockPos> clearedRooms, int pendingGraceTicks,
-                               int startButton) {
-        public static final RoomProgress EMPTY = new RoomProgress(java.util.Optional.empty(), java.util.List.of(), -1, 0);
+                               int startButton, java.util.Optional<String> currentRoomKey, java.util.List<String> clearedRoomKeys,
+                               java.util.List<BlockPos> currentRoomDoors) {
+        public static final RoomProgress EMPTY = new RoomProgress(java.util.Optional.empty(), java.util.List.of(), -1, 0,
+            java.util.Optional.empty(), java.util.List.of(), java.util.List.of());
         public static final Codec<RoomProgress> CODEC = RecordCodecBuilder.create(i -> i.group(
             BlockPos.CODEC.optionalFieldOf("currentRoomPos").forGetter(RoomProgress::currentRoomPos),
             BlockPos.CODEC.listOf().optionalFieldOf("clearedRooms", java.util.List.of()).forGetter(RoomProgress::clearedRooms),
             Codec.INT.optionalFieldOf("pendingGraceTicks", -1).forGetter(RoomProgress::pendingGraceTicks),
-            Codec.INT.optionalFieldOf("startButton", 0).forGetter(RoomProgress::startButton)
+            Codec.INT.optionalFieldOf("startButton", 0).forGetter(RoomProgress::startButton),
+            Codec.STRING.optionalFieldOf("currentRoomKey").forGetter(RoomProgress::currentRoomKey),
+            Codec.STRING.listOf().optionalFieldOf("clearedRoomKeys", java.util.List.of()).forGetter(RoomProgress::clearedRoomKeys),
+            BlockPos.CODEC.listOf().optionalFieldOf("currentRoomDoors", java.util.List.of()).forGetter(RoomProgress::currentRoomDoors)
         ).apply(i, RoomProgress::new));
     }
 
     private RoomProgress snapshotRoomProgress() {
+        RoomKeys keys = currentKeys();
         return new RoomProgress(java.util.Optional.ofNullable(currentRoomPos),
-            java.util.List.copyOf(clearedRooms), pendingGraceTicks, startButton);
+            java.util.List.copyOf(clearedRooms), pendingGraceTicks, startButton,
+            keys.current(), keys.cleared(), currentRoomDoors);
     }
 
     private void applyRoomProgress(RoomProgress progress) {
@@ -315,6 +422,9 @@ public final class DungeonRun {
         this.clearedRooms.addAll(progress.clearedRooms());
         this.pendingGraceTicks = progress.pendingGraceTicks();
         this.startButton = progress.startButton();
+        this.currentRoomDoors = List.copyOf(progress.currentRoomDoors());
+        this.savedRoomKeys = progress.currentRoomKey().isPresent() || !progress.clearedRoomKeys().isEmpty()
+            ? new RoomKeys(progress.currentRoomKey(), List.copyOf(progress.clearedRoomKeys())) : null;
     }
 
     /** The original fields, the shared per-player ones flattened in from {@link RunCore#MAP_CODEC} under their old keys

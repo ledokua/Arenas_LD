@@ -20,7 +20,9 @@ import java.util.Set;
  *
  * <p>A run knows rooms by position. A file room's position is a stand-in inside the room: the middle of its box, else
  * its first respawn point, first spawn or first door, else the anchor (moved up a block while two rooms would share
- * one). It only names the room; editing the file mid-run can move it.
+ * one). It only names the room; editing the file can move it. 4.61.0 (audit M4): the boss spawner keeps this instance
+ * for the whole run, and a run also saves its rooms by key and moves to their new positions when it gets another
+ * instance (after a restart).
  */
 public final class FileDungeon {
     private final ResourceLocation id;

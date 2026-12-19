@@ -114,9 +114,18 @@ public final class RunTimerHud {
         RunTimerAlerts.clear();
     }
 
-    /** True while the run timer bar is on screen — vanilla boss bars are suppressed then. */
+    /** True while the run timer bar is on screen (4.61.0: vanilla boss bars move under it; see {@link #showsBossHp()}). */
     public static boolean isActive() {
         return handle != null || ClassicRunTimerHud.isActive();
+    }
+
+    /**
+     * 4.61.0 (audit M13): true while the run HUD (either look) shows a boss HP row (raids, dungeon boss rooms). Only
+     * then are vanilla boss bars hidden: arenas send {@link RunHudPayload#NO_BOSS_HP}, so arena bosses' bars and the
+     * party's "Downed:" bar stay visible.
+     */
+    public static boolean showsBossHp() {
+        return (handle != null && data != null && data.bossHpPercent() >= 0) || ClassicRunTimerHud.showsBossHp();
     }
 
     /** How far down the timer reaches (GUI px from the top), for what sits under it (the loot reveal). */

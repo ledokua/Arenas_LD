@@ -204,6 +204,53 @@ public final class LobbyCleanupGameTests {
         });
     }
 
+    /**
+     * 4.61.0 (audit M2): a dungeon invite goes only to an online player, a repeat while one is pending is refused
+     * (no second pair of chat lines), and one lobby holds at most 16 pending invites, as raids and arenas refuse.
+     */
+    public static void dungeonInviteDedupOnlineCap(GameTestHelper helper, Consumer<ServerPlayer> moddedClient) {
+        BlockPos dungeonRel = new BlockPos(1, 1, 1);
+        helper.setBlock(dungeonRel, BlockRegistry.DUNGEON_CONTROLLER_BLOCK);
+        helper.runAfterDelay(3, () -> {
+            DungeonControllerBlockEntity dungeon = helper.getBlockEntity(dungeonRel);
+            ResourceLocation id = ResourceLocation.fromNamespaceAndPath("arenas_ld",
+                "gt_invite_m2_" + UUID.randomUUID().toString().substring(0, 8));
+            helper.assertTrue(ActivityRegistry.changeId(dungeon, id.toString()) == null, "test id set");
+            List<ServerPlayer> made = new java.util.ArrayList<>();
+            try {
+                ServerPlayer owner = helper.makeMockServerPlayerInLevel();
+                made.add(owner);
+                moddedClient.accept(owner);
+                helper.assertTrue(dungeon.createLobbyFor(owner), "the owner makes a lobby");
+                helper.assertFalse(dungeon.invitePlayer(owner, UUID.randomUUID()), "an offline UUID gets no invite");
+                helper.assertTrue(dungeon.getPendingInvites().isEmpty(), "nothing was saved for it");
+
+                for (int i = 0; i < 17; i++) {
+                    ServerPlayer guest = helper.makeMockServerPlayerInLevel();
+                    made.add(guest);
+                    moddedClient.accept(guest);
+                }
+                ServerPlayer first = made.get(1);
+                helper.assertTrue(dungeon.invitePlayer(owner, first.getUUID()), "the first invite goes");
+                helper.assertFalse(dungeon.invitePlayer(owner, first.getUUID()), "a repeat while pending is refused");
+                helper.assertTrue(invitesFor(dungeon, first.getUUID()) == 1, "still one invite");
+                for (int i = 2; i < 17; i++) {
+                    helper.assertTrue(dungeon.invitePlayer(owner, made.get(i).getUUID()), "invite " + i + " goes");
+                }
+                helper.assertTrue(dungeon.getPendingInvites().size() == 16, "16 pending, got " + dungeon.getPendingInvites().size());
+                helper.assertFalse(dungeon.invitePlayer(owner, made.get(17).getUUID()), "the 17th is over the cap");
+            } finally {
+                for (ServerPlayer player : made) {
+                    dungeon.leaveLobby(player.getUUID());
+                }
+                for (ServerPlayer player : made) {
+                    player.server.getPlayerList().remove(player);
+                }
+            }
+            helper.succeed();
+        });
+    }
+
     private static Lobby lobbyOf(ActivityHost host, UUID member) {
         for (Lobby lobby : host.getLobbies()) {
             if (lobby.isMember(member)) {

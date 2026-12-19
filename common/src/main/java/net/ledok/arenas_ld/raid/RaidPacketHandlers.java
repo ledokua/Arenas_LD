@@ -83,6 +83,18 @@ public final class RaidPacketHandlers {
             })
         );
 
+        // ── Leave Queue (4.61.0, audit M12): out of the queue, still a party ──
+        ArenasNetwork.registerServerReceiver(net.ledok.arenas_ld.raid.packet.RaidLeaveQueuePayload.TYPE, (payload, context) ->
+            context.execute(() -> {
+                ServerPlayer player = context.player();
+                RaidControllerBlockEntity controller = findController(player, payload.blockPos());
+                if (controller == null) return;
+                if (controller.leaveQueue(player)) {
+                    broadcastRaidControllerSnapshot(player, controller);
+                }
+            })
+        );
+
         // ── Start Raid ────────────────────────────────────────────────────────
         ArenasNetwork.registerServerReceiver(RaidStartRunPayload.TYPE, (payload, context) ->
             context.execute(() -> {

@@ -194,6 +194,7 @@ public final class RaidRunLifecycle {
         if (run.phase() != RaidPhase.DONE && !RunChunkTickets.isHeld(chunkOwner(run))) {
             // A run restored after a restart: tickets aren't saved, so take them again.
             holdChunks(world, run);
+            RunChunkTickets.markRestored(world.getServer(), chunkOwner(run));
         }
         switch (run.phase()) {
             case STARTING -> run.setPhase(RaidPhase.RUNNING);
@@ -451,6 +452,7 @@ public final class RaidRunLifecycle {
                 return;
             }
             run.setStartButton(RaidRun.START_NONE);
+            run.setBossSpawnTick(world.getGameTime()); // 4.61.0 (audit M7): the board's time starts here
             int raidTimeTicks = Math.max(0, run.resolvedTierConfig().raidTimeSeconds() * 20);
             if (raidTimeTicks > 0) {
                 RunHudSync.send(world, hudTargets(run), raidHudPayload(run, 100));
@@ -653,6 +655,7 @@ public final class RaidRunLifecycle {
         if (!undecided(run)) return;
         ArenasLdMod.LOGGER.info("Raid battle won at spawner {}", run.spawnerPos());
         run.setOutcome(RaidOutcome.WIN);
+        run.setWinTick(world.getGameTime()); // 4.61.0 (audit M7): the board's time stops here, not at finalize
         net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(),
             Component.translatable("title.arenas_ld.victory").withStyle(ChatFormatting.GREEN), null,
             net.minecraft.sounds.SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
@@ -1041,13 +1044,18 @@ public final class RaidRunLifecycle {
 
     /** Tell the controller the run ended so it records the leaderboard and releases the instance. */
     private static void notifyController(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run, boolean wasWin) {
-        List<String> names = run.participants().values().stream().map(RunParticipant::playerName).toList();
-        int elapsed = Math.max(0, (int) ((world.getGameTime() - run.startTick()) / 20L));
+        // 4.61.0 (audit M8): only players who were still in the run when it was won, as arenas and dungeons do
+        // (forfeited, timed-out or removed players get no rewards, so no board entry or place line either).
+        List<String> names = run.participants().values().stream()
+            .filter(p -> onBoard(run, p)).map(RunParticipant::playerName).toList();
+        // 4.61.0 (audit M7): from the boss's arrival to the win, not to the end of the close timer.
+        int elapsed = (int) Math.min(Integer.MAX_VALUE, run.fightTicks(world.getGameTime()) / 20L);
         RaidDifficulty diff = RaidDifficulty.from(run.tier());
         java.util.Map<String, net.ledok.arenas_ld.dungeon.run.LeaderboardPlacement> placements =
             controller.onRaidEnded(run.instanceKey(), wasWin, diff, new ArrayList<>(names), elapsed);
         // The raid has no win chat line of its own: each winner on the board gets their place as one line (4.47.0).
         for (Map.Entry<UUID, RunParticipant> entry : run.participants().entrySet()) {
+            if (!onBoard(run, entry.getValue())) continue;
             net.ledok.arenas_ld.dungeon.run.LeaderboardPlacement placement = placements.get(entry.getValue().playerName());
             ServerPlayer player = world.getServer().getPlayerList().getPlayer(entry.getKey());
             Component line = placement == null ? null : placement.describe(run.tier());
@@ -1055,6 +1063,15 @@ public final class RaidRunLifecycle {
                 player.sendSystemMessage(line);
             }
         }
+    }
+
+    /**
+     * 4.61.0 (audit M8): whether a participant goes on the leaderboard: still in the run, or out of it only after the
+     * win (an Exit during the close timer marks them REMOVED, but they won and were paid).
+     */
+    private static boolean onBoard(RaidRun run, RunParticipant participant) {
+        return participant.isEligibleForLoot()
+            || run.winTick() >= 0 && participant.lastSeenTick() >= run.winTick();
     }
 
     // ── Per-player handlers (called from mixins/manager via spawner shims) ──────
@@ -1127,6 +1144,9 @@ public final class RaidRunLifecycle {
             restoreToReturnPoint(world, run, player.getUUID());
             return;
         }
+        // 4.60.4 (audit H3): BusyLib keeps busy marks in memory only; after a restart they're gone. Still in the run:
+        // busy again, so other activities (Duels, lobbies) can't pull them out mid-fight. Dungeons always did this.
+        BusyStateCompat.setBusy(player.getUUID(), BUSY_REASON);
 
         DownedPlayer downed = run.downedPlayers().get(player.getUUID());
         if (downed == null) {
@@ -1196,6 +1216,7 @@ public final class RaidRunLifecycle {
      * and its busy-state is released so the player isn't stuck busy after rage-quitting a raid.
      */
     private static void tickDisconnectedPlayers(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run) {
+        recordUnrecordedDisconnects(world, controller, run);
         if (run.disconnectedAt().isEmpty()) return;
 
         long now = world.getGameTime();
@@ -1203,6 +1224,31 @@ public final class RaidRunLifecycle {
         for (Map.Entry<UUID, Long> entry : new HashMap<>(run.disconnectedAt()).entrySet()) {
             if (now - entry.getValue() <= grace) continue;
             net.ledok.arenas_ld.util.RunExit.expire(world.getServer(), entry.getKey(), exitAdapter(world, controller, run));
+        }
+    }
+
+    /**
+     * 4.61.0 (audit M6): participants still in the run but offline with no disconnect on record (a crash fires no
+     * disconnect event): handled as if they had just disconnected (downed, no time penalty), so the normal grace
+     * removes them and an absent player can't keep the raid alive for ever. Mirrors DungeonRunLifecycle's
+     * anyParticipantPresent.
+     */
+    private static void recordUnrecordedDisconnects(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run) {
+        long now = world.getGameTime();
+        for (RunParticipant participant : new ArrayList<>(run.participants().values())) {
+            UUID uuid = participant.playerUuid();
+            if (participant.status() == ParticipantStatus.REMOVED || run.disconnectedAt().containsKey(uuid)
+                    || world.getServer().getPlayerList().getPlayer(uuid) != null) {
+                continue;
+            }
+            ArenasLdMod.LOGGER.info("Raid at {}: {} is offline with no disconnect on record; grace starts now",
+                run.spawnerPos(), participant.playerName());
+            run.markDisconnected(uuid, now);
+            if (!run.downedPlayers().containsKey(uuid)) {
+                run.updateParticipant(participant.withStatus(ParticipantStatus.DOWNED, now));
+                run.setDowned(new DownedPlayer(uuid, ownRespawnWait(controller, participant.deaths())));
+            }
+            controller.setChanged();
         }
     }
 

@@ -49,7 +49,14 @@ public final class RunRecords {
     public static final int KEEP_DAYS = 30;
     // Special floats are written rather than thrown on: a bad total must not crash the end of a run.
     private static final Gson GSON = new GsonBuilder().serializeSpecialFloatingPointValues().create();
-    private static final int RECENT_MAX = 64;
+    /**
+     * 4.61.0 (audit M17): at most this many finished records stay in memory (was 64: each carries every player's event
+     * log, up to RunEvents.CAP per player, about 40 MB in all). Older ones are read back from their file by
+     * {@link #open}.
+     */
+    static final int RECENT_MAX = 8;
+    /** 4.61.0 (audit M17): and at most this many events across the cached records; the newest record always stays. */
+    static final long RECENT_MAX_EVENTS = 100_000;
 
     /** One line of the index: what the history list shows. Newest last. */
     public static final class Entry {
@@ -76,12 +83,8 @@ public final class RunRecords {
     }
 
     private static final List<Entry> INDEX = new ArrayList<>();
-    private static final Map<String, RunRecord> RECENT = new LinkedHashMap<>(16, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, RunRecord> eldest) {
-            return size() > RECENT_MAX;
-        }
-    };
+    /** Access order: a record opened again counts as recent. Trimmed by {@link #remember}. */
+    private static final LinkedHashMap<String, RunRecord> RECENT = new LinkedHashMap<>(16, 0.75f, true);
     private static final Map<UUID, String> LAST = new HashMap<>();
 
     private RunRecords() {
@@ -205,6 +208,41 @@ public final class RunRecords {
         return false;
     }
 
+    /** 4.61.0 (audit M17): caches {@code record} and trims the cache to {@link #RECENT_MAX} / {@link #RECENT_MAX_EVENTS}. */
+    private static void remember(String runId, RunRecord record) {
+        RECENT.put(runId, record);
+        trimRecent(RECENT, runId, RECENT_MAX, RECENT_MAX_EVENTS);
+    }
+
+    /**
+     * Drops the least recently used records (never {@code keep}) until at most {@code maxRecords} are left holding at
+     * most {@code maxEvents} events. A dropped record is only forgotten here: its file stays, and a viewer that has it
+     * open keeps its own reference.
+     */
+    static void trimRecent(LinkedHashMap<String, RunRecord> cache, String keep, int maxRecords, long maxEvents) {
+        long events = 0;
+        for (RunRecord record : cache.values()) {
+            events += eventCount(record);
+        }
+        java.util.Iterator<Map.Entry<String, RunRecord>> it = cache.entrySet().iterator();
+        while (it.hasNext() && (cache.size() > maxRecords || events > maxEvents)) {
+            Map.Entry<String, RunRecord> eldest = it.next();
+            if (eldest.getKey().equals(keep)) {
+                continue;
+            }
+            events -= eventCount(eldest.getValue());
+            it.remove();
+        }
+    }
+
+    static long eventCount(RunRecord record) {
+        long count = 0;
+        for (RunRecord.Player p : record.players) {
+            count += p.events == null ? 0 : p.events.size();
+        }
+        return count;
+    }
+
     // ── a run ends ───────────────────────────────────────────────────────────
 
     /** {@link RunStats#end}: keeps the record, writes its file, and shows it to its players. */
@@ -248,7 +286,7 @@ public final class RunRecords {
             }
         }
         INDEX.add(entry);
-        RECENT.put(record.runId, record);
+        remember(record.runId, record);
 
         Path dir = dir(server);
         CompletableFuture.runAsync(() -> {
@@ -344,7 +382,7 @@ public final class RunRecords {
                     .withStyle(ChatFormatting.RED));
                 return;
             }
-            RECENT.put(runId, record);
+            remember(runId, record);
             RunDetails.viewingRecord(player, record);
             ArenasNetwork.sendToPlayer(player, RunDetails.fromRecord(record, staff, false, player.server.registryAccess(), player.getUUID()).opening(true));
         }));

@@ -259,6 +259,19 @@ public final class DungeonFileCommands {
                 "A dungeon file %s is already loaded (/arenasld dungeon list).", id.toString()));
             return 0;
         }
+        // 4.61.0 (audit M1): a clear error for ids that may not name a file, and never overwrite a copy on disk
+        // (one that did not load, e.g. a broken JSON is still listed, but a file in a wrong folder is not).
+        if (!ActivityFiles.safeFileId(id)) {
+            source.sendFailure(Component.translatableWithFallback("message.arenas_ld.activity_file.bad_id",
+                "The file id %s is not allowed: use only a-z, 0-9, _ and - (and / between folders), no dots.",
+                id.toString()));
+            return 0;
+        }
+        if (DungeonFiles.FILES.configCopyExists(id)) {
+            source.sendFailure(Component.translatableWithFallback("message.arenas_ld.activity_file.new.file_exists",
+                "%s already exists. Edit that file, or delete it first.", DungeonFiles.FILES.configWhere(id)));
+            return 0;
+        }
         java.util.Optional<ResourceLocation> activity = java.util.Optional.empty();
         if (pos != null) {
             if (!(source.getLevel().getBlockEntity(pos) instanceof net.ledok.arenas_ld.dungeon.blockentity.DungeonBossSpawnerBlockEntity)) {

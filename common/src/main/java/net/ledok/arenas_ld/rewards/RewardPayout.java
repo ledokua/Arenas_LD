@@ -181,6 +181,18 @@ public record RewardPayout(double baseRolls, double expectedRolls, int rolls, lo
         return "";
     }
 
+    /**
+     * 4.61.0 (audit M15): {@code modifiers} without conversions ("items to XP", "currency to XP") when no XP can be paid
+     * to this winner (offline, or Puffish Skills missing): a conversion would take the loot or currency and give
+     * nothing back. Unchanged when XP can be paid.
+     */
+    public static List<RewardModifier> conversionsIfXpPaid(List<RewardModifier> modifiers, boolean xpPaid) {
+        if (xpPaid || modifiers.stream().noneMatch(m -> m.kind() == RewardModifier.Kind.CONVERT)) {
+            return modifiers;
+        }
+        return modifiers.stream().filter(m -> m.kind() != RewardModifier.Kind.CONVERT).toList();
+    }
+
     /** Both lists together: the player's own (LuckPerms) and the run's. */
     public static List<RewardModifier> join(List<RewardModifier> player, List<RewardModifier> run) {
         List<RewardModifier> all = new ArrayList<>(player.size() + run.size());

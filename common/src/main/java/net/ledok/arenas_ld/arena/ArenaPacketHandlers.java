@@ -54,6 +54,8 @@ public final class ArenaPacketHandlers {
                         c.createLobby(player);
                     }
                     case "leave" -> c.leaveLobby(player);
+                    // 4.61.0 (audit M12): out of the queue, still a party (an older server ignores the action).
+                    case "dequeue" -> c.leaveQueue(player);
                     case "ready" -> c.toggleReady(player);
                     case "start" -> c.startRun(player);
                     default -> {}

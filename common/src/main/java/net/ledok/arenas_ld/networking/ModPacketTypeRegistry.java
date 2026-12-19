@@ -148,6 +148,8 @@ final class ModPacketTypeRegistry {
         // New raid packets
         ArenasNetwork.playC2S(RaidCreateLobbyPayload.TYPE, RaidCreateLobbyPayload.STREAM_CODEC);
         ArenasNetwork.playC2S(RaidLeaveLobbyPayload.TYPE, RaidLeaveLobbyPayload.STREAM_CODEC);
+        // 4.61.0 (audit M12): the queue banner's Leave Queue (the client sends it only to a server that takes it).
+        ArenasNetwork.playC2S(net.ledok.arenas_ld.raid.packet.RaidLeaveQueuePayload.TYPE, net.ledok.arenas_ld.raid.packet.RaidLeaveQueuePayload.STREAM_CODEC);
         ArenasNetwork.playC2S(RaidStartRunPayload.TYPE, RaidStartRunPayload.STREAM_CODEC);
         ArenasNetwork.playC2S(RaidInvitePlayerPayload.TYPE, RaidInvitePlayerPayload.STREAM_CODEC);
         ArenasNetwork.playC2S(RaidAcceptInvitePayload.TYPE, RaidAcceptInvitePayload.STREAM_CODEC);

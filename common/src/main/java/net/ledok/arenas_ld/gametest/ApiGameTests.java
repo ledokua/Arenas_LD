@@ -208,6 +208,7 @@ public final class ApiGameTests {
         theirVex.moveTo(at.getX() + 0.5, at.getY() + 1, at.getZ() + 2.5);
         theirVex.setOwner(stranger);
         theirVex.setNoAi(true);
+        theirVex.setPersistenceRequired(); // no despawn when no player is near (other tests come and go)
         net.ledok.arenas_ld.util.RunMinions.actingAs(boss, () -> level.addFreshEntity(theirVex));
         helper.assertTrue(!net.ledok.arenas_ld.util.RunMinions.isMinion(theirVex), "someone else's mob is left alone");
 
@@ -258,6 +259,7 @@ public final class ApiGameTests {
         var plainAdd = net.minecraft.world.entity.EntityType.SILVERFISH.create(level);
         plainAdd.moveTo(at.getX() + 2.5, at.getY(), at.getZ() + 3.5);
         plainAdd.setNoAi(true);
+        plainAdd.setPersistenceRequired();
         net.ledok.arenas_ld.api.ArenasApi.spawnAsMinions(plain, () -> level.addFreshEntity(plainAdd));
         helper.assertTrue(!net.ledok.arenas_ld.util.RunMinions.isMinion(plainAdd) && !plainAdd.isRemoved()
                 && !plainAdd.getTags().contains(net.ledok.arenas_ld.util.EntityEquipmentHelper.RUN_MOB_TAG),

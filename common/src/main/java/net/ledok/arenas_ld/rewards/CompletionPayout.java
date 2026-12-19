@@ -190,6 +190,8 @@ public final class CompletionPayout {
             int classLevel = player != null && puffishLoaded ? RaidExperiencePacing.classLevel(player) : -1;
             // 4.49.2: a winner who gets no XP (10+ levels above) keeps their loot and currency: no conversions.
             modifiers = XpLevelWindow.conversionsFor(modifiers, windowMode, classLevel, rewards.runLevel());
+            // 4.61.0 (audit M15): an offline winner (or no Puffish Skills) gets no XP, so keep their loot and currency.
+            modifiers = RewardPayout.conversionsIfXpPaid(modifiers, player != null && puffishLoaded);
             RewardPayout payout = RewardPayout.compute(win.baseRolls(), rewards.currency(), rewards.skillXp(),
                 modifiers, true, world.random);
             // 4.53.3: the currency cap, after every modifier (hardcore, rank, run modifiers, party size).

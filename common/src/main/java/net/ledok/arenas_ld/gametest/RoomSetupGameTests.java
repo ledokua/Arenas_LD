@@ -233,6 +233,17 @@ public final class RoomSetupGameTests {
         return level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
     }
 
+    /** {@link #waitFor} by wall-clock time: until {@code deadlineNanos} ({@link System#nanoTime}). */
+    static void waitForMillis(GameTestHelper helper, long deadlineNanos, BooleanSupplier condition, String what, Runnable then) {
+        if (condition.getAsBoolean()) {
+            then.run();
+        } else if (System.nanoTime() > deadlineNanos) {
+            helper.fail("timed out waiting: " + what);
+        } else {
+            helper.runAfterDelay(1, () -> waitForMillis(helper, deadlineNanos, condition, what, then));
+        }
+    }
+
     static void waitFor(GameTestHelper helper, int ticks, BooleanSupplier condition, String what, Runnable then) {
         if (condition.getAsBoolean()) {
             then.run();
@@ -1087,7 +1098,9 @@ public final class RoomSetupGameTests {
         net.ledok.arenas_ld.util.EditChunkTickets.hold(server, owner, java.util.Set.of(held));
         helper.assertTrue(net.ledok.arenas_ld.util.EditChunkTickets.isHeld(owner), "the owner holds the chunk");
         List<String> seen = new ArrayList<>();
-        waitFor(helper, 200, () -> {
+        // Generating a far chunk takes real time, while the game test server ticks as fast as it can (thousands of ticks
+        // a second when little is loaded), so this waits by the clock: up to 30 s (own batch since 4.61.0).
+        waitForMillis(helper, System.nanoTime() + 30_000_000_000L, () -> {
             boolean ready = level.getChunkSource().getChunkNow(chunk.x, chunk.z) != null;
             // isLoaded may say true while the chunk is still loading; the overview's reads must not.
             // isLoaded says true for several ticks while the chunk still loads; the reads must wait for it.

@@ -1,12 +1,15 @@
 package net.ledok.arenas_ld.platform;
 
+import net.ledok.arenas_ld.ArenasLdMod;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +24,49 @@ import java.util.function.Consumer;
  */
 public final class ArenasNetwork {
     private ArenasNetwork() {}
+
+    /**
+     * 4.61.0 (audit M14): the Arenas network protocol. <b>Bump it whenever any payload's codec, or the codec of an
+     * Arenas data component synced to clients, changes</b> (fields added, removed, reordered or retyped; payloads
+     * added or removed). Clients with a different number are refused at login with an "update your modpack" message
+     * instead of failing mid-run with "Network Protocol Error". NeoForge uses it as the payload registrar's version;
+     * Fabric registers the configuration channel {@link #protocolChannel()} and compares it at login (clients that
+     * predate 4.61.0 have no such channel and are let in). See README "Network protocol".
+     */
+    public static final int PROTOCOL = 1;
+
+    /** The path prefix of the Fabric protocol channel: {@code arenas_ld:protocol_<number>}. */
+    public static final String PROTOCOL_CHANNEL_PREFIX = "protocol_";
+
+    /** 4.61.0 (audit M14): {@code arenas_ld:protocol_<PROTOCOL>}, the channel a client registers to show its protocol. */
+    public static ResourceLocation protocolChannel() {
+        return ResourceLocation.fromNamespaceAndPath(ArenasLdMod.MOD_ID, PROTOCOL_CHANNEL_PREFIX + PROTOCOL);
+    }
+
+    /**
+     * 4.61.0 (audit M14): the Arenas protocol a client announced through its registered channels: {@link #PROTOCOL}
+     * when it has ours, else the number of another {@code arenas_ld:protocol_<n>} channel, else -1 (a client from
+     * before the check, or without Arenas_LD).
+     */
+    public static int clientProtocol(Collection<ResourceLocation> channels) {
+        int found = -1;
+        for (ResourceLocation channel : channels) {
+            if (!channel.getNamespace().equals(ArenasLdMod.MOD_ID)
+                || !channel.getPath().startsWith(PROTOCOL_CHANNEL_PREFIX)) {
+                continue;
+            }
+            try {
+                int number = Integer.parseInt(channel.getPath().substring(PROTOCOL_CHANNEL_PREFIX.length()));
+                if (number == PROTOCOL) {
+                    return PROTOCOL;
+                }
+                found = Math.max(found, number);
+            } catch (NumberFormatException ignored) {
+                // not a protocol number; ignore
+            }
+        }
+        return found;
+    }
 
     public record PayloadDecl<T extends CustomPacketPayload>(
             CustomPacketPayload.Type<T> type, StreamCodec<? super RegistryFriendlyByteBuf, T> codec) {}
@@ -82,6 +128,11 @@ public final class ArenasNetwork {
 
     public static void sendToServer(CustomPacketPayload payload) {
         ArenasPlatform.INSTANCE.sendToServer(payload);
+    }
+
+    /** 4.61.0: whether the connected server takes this payload type (see {@link ArenasPlatform#canSendToServer}). */
+    public static boolean canSendToServer(CustomPacketPayload.Type<?> type) {
+        return ArenasPlatform.INSTANCE.canSendToServer(type);
     }
 
     // ── For the loader glue ────────────────────────────────────────────────

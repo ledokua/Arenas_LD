@@ -153,6 +153,13 @@ public interface LobbyHost {
 
     void leave();
 
+    /**
+     * 4.61.0 (audit M12): the owner takes the queued lobby out of the queue, keeping the party (raid and arena; the
+     * queue banner's Leave Queue). Nothing for a controller without a queue.
+     */
+    default void leaveQueue() {
+    }
+
     void start();
 
     void setTier(DifficultyTier tier);

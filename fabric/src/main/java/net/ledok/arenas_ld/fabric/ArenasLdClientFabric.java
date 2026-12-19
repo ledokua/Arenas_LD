@@ -24,6 +24,10 @@ public final class ArenasLdClientFabric implements ClientModInitializer {
         for (ArenasNetwork.PayloadDecl<?> decl : ArenasNetwork.s2cPayloads()) {
             registerReceiver(decl.type());
         }
+        // 4.61.0 (audit M14): announces this client's Arenas protocol during login (see FabricProtocolCheck).
+        net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking.registerGlobalReceiver(
+            FabricProtocolCheck.Marker.TYPE, (payload, context) -> {
+            });
         WorldRenderEvents.AFTER_TRANSLUCENT.register(context -> ArenasClientEvents.fireAfterTranslucent(
             new ArenasClientEvents.WorldRenderContext(context.matrixStack(), context.camera())));
     }

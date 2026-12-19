@@ -162,12 +162,55 @@ public final class ActivityFiles<T> {
      * a {@code /reload}. Returns the path written.
      */
     public Path writeConfigCopy(ResourceLocation id, T file, String json) throws IOException {
-        Path target = configDir().resolve(id.getNamespace()).resolve(id.getPath() + ".json");
+        // 4.61.0 (audit M1): ids may hold "." and "/" (e.g. "../../ops"); only checked ids inside configDir() are written.
+        Path target = configPath(id);
         Files.createDirectories(target.getParent());
         Files.writeString(target, json);
         Map<ResourceLocation, Entry<T>> next = new TreeMap<>(loaded);
         next.put(id, new Entry<>(id, Source.CONFIG, configWhere(id), file, null));
         loaded = Map.copyOf(next);
+        return target;
+    }
+
+    /**
+     * 4.61.0 (audit M1): the config copy of {@code id}, checked: the id must be a {@linkplain #safeFileId safe file id}
+     * and the normalized path must stay inside {@link #configDir()}.
+     *
+     * @throws IOException with a message for the command user when the id is not allowed
+     */
+    public Path configPath(ResourceLocation id) throws IOException {
+        return resolveInside(configDir(), id);
+    }
+
+    /** 4.61.0 (audit M1): whether the config copy of {@code id} exists; false for ids that may not be written. */
+    public boolean configCopyExists(ResourceLocation id) {
+        try {
+            return Files.exists(configPath(id));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * 4.61.0 (audit M1): whether {@code id} may name a config copy: namespace {@code [a-z0-9_-]+}, path made of
+     * {@code [a-z0-9_-]+} parts joined by single {@code /}. No {@code .} at all, so no {@code .}/{@code ..} parts and
+     * no extension tricks.
+     */
+    public static boolean safeFileId(ResourceLocation id) {
+        return id.getNamespace().matches("[a-z0-9_-]+") && id.getPath().matches("[a-z0-9_-]+(/[a-z0-9_-]+)*");
+    }
+
+    /** 4.61.0 (audit M1): {@code <root>/<namespace>/<path>.json}, refused unless safe and inside {@code root}. */
+    static Path resolveInside(Path root, ResourceLocation id) throws IOException {
+        if (!safeFileId(id)) {
+            throw new IOException("the file id " + id + " is not allowed: use only a-z, 0-9, _ and - in the namespace "
+                + "and path, with / between folders (no . or .. parts)");
+        }
+        Path base = root.toAbsolutePath().normalize();
+        Path target = base.resolve(id.getNamespace()).resolve(id.getPath() + ".json").normalize();
+        if (!target.startsWith(base) || target.equals(base)) {
+            throw new IOException("the file id " + id + " points outside " + base);
+        }
         return target;
     }
 

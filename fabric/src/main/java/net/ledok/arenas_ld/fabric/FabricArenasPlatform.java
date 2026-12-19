@@ -48,6 +48,11 @@ public final class FabricArenasPlatform implements ArenasPlatform {
     }
 
     @Override
+    public boolean canSendToServer(CustomPacketPayload.Type<?> type) {
+        return FabricLoader.getInstance().getEnvironmentType() == EnvType.CLIENT && ClientPlayNetworking.canSend(type);
+    }
+
+    @Override
     public <T extends AbstractContainerMenu, D> MenuType<T> extendedMenuType(
             ExtendedMenuFactory<T, D> factory, StreamCodec<? super RegistryFriendlyByteBuf, D> codec) {
         return new ExtendedScreenHandlerType<>(factory::create, codec);

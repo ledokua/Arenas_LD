@@ -306,6 +306,45 @@ public final class RestartGameTests {
         });
     }
 
+    /**
+     * 4.60.4 (audit H3): BusyLib's busy marks live in memory only, so a restart drops them. A raid or arena player who
+     * reconnects into a restored run is busy again (dungeons always were).
+     */
+    public static void busyAfterRestart(GameTestHelper helper) {
+        RaidSetup setup = raidSetup(helper);
+        BlockPos arenaControllerRel = new BlockPos(9, 1, 1);
+        BlockPos arenaSpawnerRel = new BlockPos(9, 1, 5);
+        helper.setBlock(arenaControllerRel, BlockRegistry.ARENA_CONTROLLER_BLOCK);
+        helper.setBlock(arenaSpawnerRel, BlockRegistry.ARENA_SPAWNER_BLOCK);
+        helper.runAfterDelay(3, () -> {
+            ServerLevel level = helper.getLevel();
+            MinecraftServer server = level.getServer();
+            RaidControllerBlockEntity controller = setup.controller(helper);
+            ServerPlayer raider = startRaid(helper, setup, controller);
+            ArenaStart arena = startArena(helper, arenaControllerRel, arenaSpawnerRel,
+                helper.absolutePos(new BlockPos(11, 1, 6)), "gt_abusy_");
+            try {
+                RaidRun raid = controller.getActiveRuns().get(setup.key());
+                // What a restart leaves: the runs are restored, the busy marks are not.
+                net.ledok.arenas_ld.util.BusyStateCompat.clearBusy(raider.getUUID(),
+                    net.ledok.arenas_ld.raid.run.RaidRunLifecycle.BUSY_REASON);
+                net.ledok.arenas_ld.util.BusyStateCompat.clearBusy(arena.player().getUUID(),
+                    net.ledok.arenas_ld.arena.run.ArenaRunLifecycle.BUSY_REASON);
+                net.ledok.arenas_ld.raid.run.RaidRunLifecycle.handlePlayerReconnect(level, controller, raid, raider);
+                net.ledok.arenas_ld.arena.run.ArenaRunLifecycle.handlePlayerReconnect(level, arena.controller(), arena.run(),
+                    arena.player());
+                helper.assertTrue(net.ledok.arenas_ld.util.BusyStateCompat.reasons(raider.getUUID())
+                    .contains(net.ledok.arenas_ld.raid.run.RaidRunLifecycle.BUSY_REASON), "the raider is busy again");
+                helper.assertTrue(net.ledok.arenas_ld.util.BusyStateCompat.reasons(arena.player().getUUID())
+                    .contains(net.ledok.arenas_ld.arena.run.ArenaRunLifecycle.BUSY_REASON), "the arena player is busy again");
+            } finally {
+                server.getPlayerList().remove(raider);
+                server.getPlayerList().remove(arena.player());
+            }
+            helper.succeed();
+        });
+    }
+
     // ── arena ────────────────────────────────────────────────────────────────
 
     /**
@@ -372,6 +411,9 @@ public final class RestartGameTests {
                 helper.assertTrue(net.ledok.arenas_ld.arena.run.ArenaRunLifecycle.exitEarly(server, player), "they leave");
                 helper.assertTrue(player.blockPosition().equals(home), "sent home: " + player.blockPosition());
                 helper.assertTrue(run.participants().get(uuid).status() == ParticipantStatus.REMOVED, "out of the run");
+                // 4.60.4 (audit H1): online but out of the run, so no wave loot, heal or repair reaches them.
+                helper.assertTrue(net.ledok.arenas_ld.arena.run.ArenaRunLifecycle.onlineParticipants(helper.getLevel(), run)
+                    .isEmpty(), "a player who left gets no wave rewards");
                 helper.assertTrue(!run.returnPoints().containsKey(uuid), "the way home is used up");
                 helper.assertTrue(!net.ledok.arenas_ld.util.BusyStateCompat.reasons(uuid)
                     .contains(net.ledok.arenas_ld.arena.run.ArenaRunLifecycle.BUSY_REASON), "no longer busy in the arena");

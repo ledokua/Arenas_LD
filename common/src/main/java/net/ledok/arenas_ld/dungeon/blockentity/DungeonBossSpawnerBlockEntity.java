@@ -75,6 +75,13 @@ public class DungeonBossSpawnerBlockEntity extends BlockEntity implements Attrib
     @Nullable private net.minecraft.resources.ResourceLocation dungeonFileId = null;
     /** The file placed here, built on first use and kept while a run is in it (see {@link #fileDungeon()}). */
     @Nullable private net.ledok.arenas_ld.dungeon.file.FileDungeon fileDungeon = null;
+    /**
+     * 4.61.0 (audit M4): the run on this instance, set by the run lifecycle on each of its ticks: while it isn't
+     * finished, {@link #fileDungeon()} keeps the instance it has (not only while a room is busy), so a {@code /reload}
+     * or a Dungeon Tool save mid-run can't move the rooms under the party. Not saved: after a restart the first run
+     * tick sets it again, and the file is built once from what is loaded then.
+     */
+    @Nullable private transient net.ledok.arenas_ld.dungeon.run.DungeonRun fileDungeonRun = null;
     /** File room states loaded from the save, applied when the file dungeon is built. */
     private final java.util.Map<String, net.ledok.arenas_ld.dungeon.room.RoomState.Saved> savedFileRooms = new java.util.HashMap<>();
 
@@ -115,14 +122,15 @@ public class DungeonBossSpawnerBlockEntity extends BlockEntity implements Attrib
     /**
      * The linked file placed at this spawner, or null when no file is linked or it isn't loaded (or doesn't parse).
      * Built from the loaded file on first use; rebuilt from a newer file (after {@code /reload}) only while no room
-     * is running or cleared, so a run keeps the rooms it started with.
+     * is running or cleared and no run is on this instance (4.61.0, audit M4), so a run keeps the rooms it started
+     * with. While a run is on it, the built file is kept even if the file is no longer loaded.
      */
     @Nullable
     public net.ledok.arenas_ld.dungeon.file.FileDungeon fileDungeon() {
         if (dungeonFileId == null) {
             return null;
         }
-        if (fileDungeon != null && !fileDungeon.idle()) {
+        if (fileDungeon != null && (fileDungeonPinned() || !fileDungeon.idle())) {
             return fileDungeon;
         }
         var entry = net.ledok.arenas_ld.dungeon.file.DungeonFiles.get(dungeonFileId);
@@ -137,6 +145,18 @@ public class DungeonBossSpawnerBlockEntity extends BlockEntity implements Attrib
             savedFileRooms.clear();
         }
         return fileDungeon;
+    }
+
+    /**
+     * 4.61.0 (audit M4): keeps the file dungeon for {@code run} while it isn't finished (null lets go: a new run
+     * starting here, which may take a newer file). See {@link #fileDungeonRun}.
+     */
+    public void pinFileDungeon(@Nullable net.ledok.arenas_ld.dungeon.run.DungeonRun run) {
+        this.fileDungeonRun = run;
+    }
+
+    private boolean fileDungeonPinned() {
+        return fileDungeonRun != null && !fileDungeonRun.isFinished();
     }
 
     public void setEntityDefinition(EntityDefinition def) {

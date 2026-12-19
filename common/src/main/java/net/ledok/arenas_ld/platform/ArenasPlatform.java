@@ -31,6 +31,12 @@ public interface ArenasPlatform {
     /** Client to server; a no-op on a dedicated server. */
     void sendToServer(CustomPacketPayload payload);
 
+    /**
+     * 4.61.0: whether the connected server takes {@code type} (an older server may not know a newer payload; NeoForge
+     * throws on sending one, Fabric servers drop it). False on a dedicated server or when not connected.
+     */
+    boolean canSendToServer(CustomPacketPayload.Type<?> type);
+
     /** A menu type whose client-side menu is built from opening data sent with the open packet. */
     <T extends AbstractContainerMenu, D> MenuType<T> extendedMenuType(
             ExtendedMenuFactory<T, D> factory, StreamCodec<? super RegistryFriendlyByteBuf, D> codec);

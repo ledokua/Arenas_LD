@@ -263,9 +263,18 @@ public class ArenaControllerBlockEntity extends BlockEntity
         for (ArenaRun run : new ArrayList<>(activeRuns.values())) {
             ServerLevel spawnerLevel = server.getLevel(run.spawnerDimension());
             if (spawnerLevel == null) continue;
-            // The run's picked modifiers: mobs spawned this tick get them, its players keep them.
-            net.ledok.arenas_ld.util.RunEffects.refresh(spawnerLevel.getServer(), run.runModifiers(), run.participants());
-            net.ledok.arenas_ld.util.RunEffects.during(run.runModifiers(), () -> ArenaRunLifecycle.tick(spawnerLevel, this, run));
+            // 4.60.4 (audit H2): a failing tick is logged and, if it keeps failing, the run is ended, instead of
+            // crashing the server (and again after every restart).
+            net.ledok.arenas_ld.util.RunTickGuard.tick("arena", run, run.spawnerPos().toShortString() + " in "
+                + run.spawnerDimension().location(), () -> {
+                // The run's picked modifiers: mobs spawned this tick get them, its players keep them.
+                net.ledok.arenas_ld.util.RunEffects.refresh(spawnerLevel.getServer(), run.runModifiers(), run.participants());
+                net.ledok.arenas_ld.util.RunEffects.during(run.runModifiers(), () -> ArenaRunLifecycle.tick(spawnerLevel, this, run));
+            }, () -> {
+                if (activeRuns.get(run.instanceKey()) == run) {
+                    ArenaRunLifecycle.forceEnd(controllerLevel, this, run);
+                }
+            });
         }
         // Run state (timers, phases, participants, return points) changes every tick, yet nothing
         // else marks this chunk unsaved; without this, a restart can bring back stale run state
@@ -640,6 +649,21 @@ public class ArenaControllerBlockEntity extends BlockEntity
 
     public boolean leaveLobby(ServerPlayer player) {
         return leaveLobby(player.getUUID(), true);
+    }
+
+    /**
+     * 4.61.0 (audit M12): the owner takes their queued lobby out of the queue; the party stays together. False when
+     * the player owns no lobby here or it isn't queued. The queue banner's "Leave Queue" used to leave the party.
+     */
+    public boolean leaveQueue(ServerPlayer player) {
+        Lobby lobby = getLobbyByMember(player.getUUID());
+        if (lobby == null || !lobby.isOwner(player.getUUID()) || !queuedLobbyIds.remove(lobby.lobbyId())) {
+            return false;
+        }
+        notifyLobbyMembers(lobby, Component.translatable("message.arenas_ld.lobby.left_queue"),
+            net.ledok.arenas_ld.packet.LobbyNoticePayload.Severity.INFO);
+        markDirtyAndSync();
+        return true;
     }
 
     public boolean leaveLobby(UUID uuid) {
@@ -1222,9 +1246,38 @@ public class ArenaControllerBlockEntity extends BlockEntity
 
         net.ledok.arenas_ld.util.RunEffects.during(run.runModifiers(), () -> ArenaRunLifecycle.beginRun(spawnerLevel, this, run, players));
         for (ServerPlayer p : players) BusyStateCompat.setBusy(p.getUUID(), BUSY_REASON);
-        replaceLobby(lobby.withStatus(LobbyStatus.IN_RUN));
+        Lobby running = lobby.withStatus(LobbyStatus.IN_RUN);
+        replaceLobby(running);
+        // 4.61.0 (audit M10): a member offline at launch is not in the run: they leave the lobby instead of being
+        // held in it until the arena ends (as raids do).
+        for (UUID member : List.copyOf(running.members())) {
+            if (!run.participants().containsKey(member)) {
+                dropFromRunningLobby(run, member);
+            }
+        }
         markDirtyAndSync();
         return true;
+    }
+
+    /**
+     * 4.61.0 (audit M10): a player who is out of this controller's running arena for good (a forfeit with /exit,
+     * a hardcore knock-out, offline past the disconnect grace, offline at launch) leaves its IN_RUN lobby, as in
+     * raids. Otherwise the lobby keeps them until the arena ends, and every lobby (dungeon, raid, arena) refuses them
+     * as "already in a party" all that time. Ownership goes to a member still in the run. The last member is kept:
+     * the lobby must not be empty while the run is going, and a run nobody is left in ends at once, which frees them.
+     */
+    public void dropFromRunningLobby(ArenaRun run, UUID member) {
+        Lobby lobby = getLobbyById(run.lobbyId());
+        if (lobby == null || !lobby.isMember(member) || lobby.members().size() <= 1) return;
+        Lobby updated = lobby.withMemberRemoved(member);
+        if (lobby.isOwner(member)) {
+            Set<UUID> inRun = run.activeParticipantUuids();
+            UUID newOwner = updated.members().stream().filter(inRun::contains).findFirst().orElse(updated.ownerUuid());
+            updated = updated.withOwner(newOwner);
+        }
+        replaceLobby(updated);
+        offlineSinceTick.remove(member);
+        markDirtyAndSync();
     }
 
     private void freeReservedInstance(net.ledok.arenas_ld.activity.InstanceKey key) {

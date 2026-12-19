@@ -134,6 +134,15 @@ public class RaidControllerScreen extends LobbyScreen<RaidControllerScreenHandle
     @Override public void kick(UUID member) { ArenasNetwork.sendToServer(new RaidKickFromLobbyPayload(pos(), member)); }
     @Override public void toggleReady() { ArenasNetwork.sendToServer(new RaidToggleReadyPayload(pos())); }
     @Override public void leave() { ArenasNetwork.sendToServer(new RaidLeaveLobbyPayload(pos())); }
+    /** 4.61.0 (audit M12): a server older than 4.61.0 has no such action: the player is told, nothing is sent. */
+    @Override public void leaveQueue() {
+        if (ArenasNetwork.canSendToServer(net.ledok.arenas_ld.raid.packet.RaidLeaveQueuePayload.TYPE)) {
+            ArenasNetwork.sendToServer(new net.ledok.arenas_ld.raid.packet.RaidLeaveQueuePayload(pos()));
+        } else if (net.minecraft.client.Minecraft.getInstance().player != null) {
+            net.minecraft.client.Minecraft.getInstance().player.displayClientMessage(
+                net.minecraft.network.chat.Component.translatable("message.arenas_ld.lobby.leave_queue_unsupported"), false);
+        }
+    }
     @Override public void start() { ArenasNetwork.sendToServer(new RaidStartRunPayload(pos())); }
     @Override public void setTier(DifficultyTier tier) { ArenasNetwork.sendToServer(new RaidSetLobbyTierPayload(pos(), tier)); }
     @Override public void setVisibility(LobbyVisibility visibility) { ArenasNetwork.sendToServer(new RaidSetLobbyVisibilityPayload(pos(), visibility)); }

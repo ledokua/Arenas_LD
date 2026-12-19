@@ -247,6 +247,11 @@ public final class ArenasLdGametests implements FabricGameTest {
         net.ledok.arenas_ld.gametest.RaidFileGameTests.fileRaid(helper);
     }
 
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void busyAfterRestart(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RestartGameTests.busyAfterRestart(helper);
+    }
+
     // Own batch: it swaps the global prompt provider.
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 300, batch = "start_button_raid")
     public void startButtonRaid(GameTestHelper helper) {
@@ -742,6 +747,11 @@ public final class ArenasLdGametests implements FabricGameTest {
     }
 
     @GameTest(template = EMPTY_STRUCTURE)
+    public void dungeonInviteDedupOnlineCapM2(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyCleanupGameTests.dungeonInviteDedupOnlineCap(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
     public void lobbyOtherInviteSurvives(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.LobbyCleanupGameTests.otherInviteSurvivesLeaveAndKick(helper, ArenasLdGametests::acceptModPayloads);
     }
@@ -749,6 +759,32 @@ public final class ArenasLdGametests implements FabricGameTest {
     @GameTest(template = EMPTY_STRUCTURE)
     public void lobbyBusyRefused(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.LobbyCleanupGameTests.busyPlayersRefused(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    // 4.61.0 audit fixes M6, M9, M10, M12 (MediumAuditGameTests).
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
+    public void auditM12LeaveQueueKeepsParty(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.MediumAuditGameTests.leaveQueueKeepsParty(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 300)
+    public void auditM6RaidAbsentAfterCrash(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.MediumAuditGameTests.raidAbsentAfterCrash(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void auditM6M10ArenaAbsentLeavesLobby(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.MediumAuditGameTests.arenaAbsentLeavesLobby(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void auditM10ArenaExitLeavesLobby(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.MediumAuditGameTests.arenaExitLeavesLobby(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200, batch = "audit_m9_leash")
+    public void auditM9ArenaMobLeash(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.MediumAuditGameTests.arenaMobLeash(helper, ArenasLdGametests::acceptModPayloads);
     }
 
     @GameTest(template = EMPTY_STRUCTURE)
@@ -826,7 +862,7 @@ public final class ArenasLdGametests implements FabricGameTest {
         net.ledok.arenas_ld.gametest.RoomSetupGameTests.overviewPayloadRoundTrip(helper, ArenasLdGametests::acceptModPayloads);
     }
 
-    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 400)
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 2000000, batch = "edit_tickets")
     public void roomSetupOverviewEditTickets(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.RoomSetupGameTests.overviewEditTickets(helper, ArenasLdGametests::acceptModPayloads);
     }

@@ -56,9 +56,15 @@ public final class DungeonRunLifecycle {
 
     public static void tick(ServerLevel world, DungeonControllerBlockEntity controller, DungeonRun run) {
         if (run.phase() != DungeonPhase.DONE && world.dimension().equals(run.dbsDimension())
+                && world.getBlockEntity(run.dbsPos()) instanceof DungeonBossSpawnerBlockEntity pinned) {
+            // 4.61.0 (audit M4): the run keeps its file dungeon (after a restart: the one built now) to the end.
+            pinned.pinFileDungeon(run);
+        }
+        if (run.phase() != DungeonPhase.DONE && world.dimension().equals(run.dbsDimension())
                 && !RunChunkTickets.isHeld(RunChunkTickets.owner(run.dbsDimension(), run.dbsPos()))) {
             // A run restored after a restart: tickets aren't saved, so take them again.
             holdChunksForRun(world, run.dbsPos());
+            RunChunkTickets.markRestored(world.getServer(), RunChunkTickets.owner(run.dbsDimension(), run.dbsPos()));
         }
         switch (run.phase()) {
             case STARTING -> tickStarting(world, controller, run);
@@ -125,6 +131,9 @@ public final class DungeonRunLifecycle {
             return null;
         }
         DungeonBossSpawnerBlockEntity dbs = (DungeonBossSpawnerBlockEntity) world.getBlockEntity(dbsPos);
+        // 4.61.0 (audit M4): no run is on this instance (checked above), so a pin left by an earlier one goes and the
+        // new run may take a newer file; it pins its own below.
+        dbs.pinFileDungeon(null);
 
         // A dungeon with no rooms would count as cleared on its first tick and pay out in full.
         // Branching dungeons also need explicit Start/Final markers before a run may begin.
@@ -170,6 +179,7 @@ public final class DungeonRunLifecycle {
         run.rewardTable().take(controller.activityId());
         run.setPractice(practiceRoom != null);
         run.registerRestoredIndex();
+        dbs.pinFileDungeon(run);
         if (lobby != null) {
             var stats = controller.runStats(run);
             var players = partyUuids.stream().map(world.getServer().getPlayerList()::getPlayer)
@@ -286,6 +296,7 @@ public final class DungeonRunLifecycle {
 
     private static void tickRunning(ServerLevel world, DungeonControllerBlockEntity controller, DungeonRun run) {
         if (run.registerRestoredIndex()) {
+            run.markDoorsToRestore();
             for (var entry : run.participants().entrySet()) {
                 if (entry.getValue().status() != ParticipantStatus.REMOVED) {
                     ArenasLdMod.DUNGEON_MANAGER.registerParticipant(entry.getKey(), run);
@@ -409,8 +420,12 @@ public final class DungeonRunLifecycle {
      */
     private static void tickBranching(ServerLevel world, DungeonControllerBlockEntity controller,
                                       DungeonRun run, DungeonBossSpawnerBlockEntity dbs) {
-        BlockPos current = run.currentRoomPos();
         RoomSource source = RoomSource.of(world, dbs);
+        followFileDungeon(world, run, source);
+        if (run.takeDoorsToRestore() && !run.practice()) {
+            restoreDoorStates(world, run, source);
+        }
+        BlockPos current = run.currentRoomPos();
 
         // ---- EXPLORING ----
         if (current == null && run.startButton() == DungeonRun.START_WAITING) {
@@ -475,6 +490,13 @@ public final class DungeonRunLifecycle {
             finishRoom(world, controller, run, dbs, current, null);
             return;
         }
+        if (run.currentRoomDoors().isEmpty()) {
+            // 4.61.0 (audit M4): remembered (and saved), so the room can be opened even if it loses its controller.
+            List<BlockPos> doors = room.getDoorPositions();
+            if (!doors.isEmpty()) {
+                run.setCurrentRoomDoors(doors);
+            }
+        }
 
         // ---- PENDING (grace countdown) ----
         if (run.pendingGraceTicks() > 0) {
@@ -511,6 +533,22 @@ public final class DungeonRunLifecycle {
         }
 
         // ---- ACTIVE (wave machine, mirrors the legacy activated branch) ----
+        if (!room.isActivated() && !room.isCleared()) {
+            // 4.61.0 (audit M3): the room went idle under the party (the Room Controller's Reset button mid-run, or
+            // chunks saved at different moments before a crash): start it again as the grace end does, instead of
+            // leaving the party behind closed doors until the dungeon timer runs out.
+            ArenasLdMod.LOGGER.warn("Dungeon run at {}: current room {} is idle mid-run; activating it again",
+                run.dbsPos(), current);
+            room.activateOrAutoClear(world, run.resolvedTierConfig(), run.partyHealthMultiplier());
+            addProtectTargetToPartyTeam(world, run, room);
+            if (room.isCleared()) {
+                finishRoom(world, controller, run, dbs, current, room);
+                return;
+            }
+            for (UUID uuid : room.getAliveMobs()) {
+                ArenasLdMod.DUNGEON_MANAGER.registerMob(uuid, run);
+            }
+        }
         room.refreshAliveMobs(world, () -> RunChunkTickets.entitiesLoaded(world, RunChunkTickets.owner(run.dbsDimension(), run.dbsPos())));
         if (room.pollProtectTargetDied()) {
             handleLoss(world, controller, run, DungeonOutcome.LOSS_OBJECTIVE);
@@ -684,6 +722,8 @@ public final class DungeonRunLifecycle {
         if (room != null) {
             grantRoomReward(world, controller, run, room);
             openClearedRoomDoors(world, dbs, roomPos, room);
+        } else {
+            openLostRoomDoors(world, run, dbs, roomPos);
         }
         run.addClearedRoom(roomPos);
         run.setCurrentRoomPos(null);
@@ -760,6 +800,99 @@ public final class DungeonRunLifecycle {
                 && !partner.isCleared();
             room.setDoorGroupState(world, door.anchor(), false, partnerPending);
         }
+    }
+
+    /**
+     * 4.61.0 (audit M4): the doors of a room that lost its controller (or its file room) open as a cleared room's do:
+     * armed toward a room still to clear, else fully open. The room isn't in the door graph any more, so its doors
+     * are the ones the run remembered for it (saved with the run).
+     */
+    private static void openLostRoomDoors(ServerLevel world, DungeonRun run, DungeonBossSpawnerBlockEntity dbs,
+                                          BlockPos roomPos) {
+        List<BlockPos> doors = roomPos.equals(run.currentRoomPos()) ? run.currentRoomDoors() : List.of();
+        if (doors.isEmpty()) {
+            ArenasLdMod.LOGGER.warn("Dungeon run at {}: no doors known for lost room {}; none opened",
+                run.dbsPos(), roomPos);
+            return;
+        }
+        RoomSource source = RoomSource.of(world, dbs);
+        Map<BlockPos, RoomGraph.Door> byAnchor = new HashMap<>();
+        for (RoomGraph.Door door : RoomGraph.build(world, source).doors()) {
+            byAnchor.put(door.anchor(), door);
+        }
+        for (BlockPos doorPos : doors) {
+            RoomGraph.Door door = byAnchor.get(RoomGraph.canonicalAnchor(RoomGraph.expandDoorGroup(world, doorPos)));
+            boolean partnerPending = false;
+            if (door != null) {
+                for (BlockPos other : door.rooms()) {
+                    if (!other.equals(roomPos) && source.room(other) instanceof RunRoom partner && !partner.isCleared()) {
+                        partnerPending = true;
+                    }
+                }
+            }
+            RunRoom.applyDoor(world, roomPos, doorPos, false, partnerPending);
+        }
+    }
+
+    /**
+     * 4.61.0 (audit M4): a file run follows the file dungeon instance its boss spawner gives it. When that changes
+     * (the first tick, after a restart, or a rebuild), the run's room positions move to where their room keys are
+     * now, and the entrance detection cache and door registrations go (they hold positions of the old instance).
+     */
+    private static void followFileDungeon(ServerLevel world, DungeonRun run, RoomSource source) {
+        if (!(source instanceof RoomSource.File file) || run.usesRoomKeysOf(file.dungeon())) {
+            return;
+        }
+        Map<BlockPos, String> keys = new HashMap<>();
+        for (BlockPos pos : file.dungeon().roomPositions()) {
+            net.ledok.arenas_ld.dungeon.file.FileRoom room = file.dungeon().room(pos);
+            if (room != null) {
+                keys.put(pos, room.key());
+            }
+        }
+        BlockPos before = run.currentRoomPos();
+        if (run.followRoomKeys(file.dungeon(), keys)) {
+            clearEntryRegistrations(world, run);
+            if (!java.util.Objects.equals(before, run.currentRoomPos())) {
+                DebugLog.log("file dungeon at {}: current room moved {} -> {}", run.dbsPos(), before, run.currentRoomPos());
+            }
+        }
+    }
+
+    /**
+     * 4.61.0 (audit M3): after a restore, the doors as the run state says, since the door blocks and the run may have
+     * been saved at different moments: every cleared room's doors open (as when it cleared), then the room the party
+     * is locked into closes. A room with auto start may have started without a lock-in (open behind the party), and
+     * the start room under START is never locked, so their doors are left alone.
+     */
+    private static void restoreDoorStates(ServerLevel world, DungeonRun run, RoomSource source) {
+        if (!source.branching()) {
+            return;
+        }
+        RoomGraph graph = null;
+        for (BlockPos clearedPos : run.clearedRooms()) {
+            if (!(source.room(clearedPos) instanceof RunRoom cleared)) {
+                continue;
+            }
+            if (graph == null) {
+                graph = RoomGraph.build(world, source);
+            }
+            for (RoomGraph.Door door : graph.doorsOf(clearedPos)) {
+                BlockPos partnerPos = door.partnerOf(clearedPos);
+                boolean partnerPending = partnerPos != null
+                    && source.room(partnerPos) instanceof RunRoom partner
+                    && !partner.isCleared();
+                cleared.setDoorGroupState(world, door.anchor(), false, partnerPending);
+            }
+        }
+        BlockPos current = run.currentRoomPos();
+        if (current != null && run.startButton() == DungeonRun.START_NONE
+                && source.room(current) instanceof RunRoom room && !room.isCleared()
+                && !room.getObjective().autoStart()) {
+            room.closeAllDoors(world);
+        }
+        DebugLog.log("restore: door states re-applied for dbs {} ({} cleared rooms, current {})",
+            run.dbsPos(), run.clearedRooms().size(), current);
     }
 
     /**
@@ -912,10 +1045,22 @@ public final class DungeonRunLifecycle {
         }
     }
 
+    /** 4.61.0 (audit M5): the longest the end of the close timer waits for the run's entities to load, in ticks. */
+    private static final int FINALIZE_ENTITY_WAIT_TICKS = 200;
+
     private static void tickClosing(ServerLevel world, DungeonControllerBlockEntity controller, DungeonRun run) {
-        run.setCloseTimerTicks(run.closeTimerTicks() - 1);
-        updateCloseTimerBossBar(world, run);
+        if (run.closeTimerTicks() > 0) {
+            run.setCloseTimerTicks(run.closeTimerTicks() - 1);
+            updateCloseTimerBossBar(world, run);
+        }
         if (run.closeTimerTicks() <= 0) {
+            // 4.61.0 (audit M5): the finalize despawns the rooms' mobs by UUID; one still on disk (a run restored on
+            // its exit timer, right after a restart) would be missed and stay in the world, so wait for the entities
+            // to load, at most FINALIZE_ENTITY_WAIT_TICKS.
+            if (!RunChunkTickets.entitiesLoaded(world, RunChunkTickets.owner(run.dbsDimension(), run.dbsPos()))
+                    && run.waitBeforeFinalize(FINALIZE_ENTITY_WAIT_TICKS)) {
+                return;
+            }
             finalize(world, controller, run);
         }
     }
@@ -1556,8 +1701,10 @@ public final class DungeonRunLifecycle {
             net.ledok.arenas_ld.util.EndRewardPerks perks = net.ledok.arenas_ld.util.EndRewardPerks.resolve(
                 run.perkSnapshots(), uuid, player != null, net.ledok.arenas_ld.util.EndRewardPerks.Mode.DUNGEON);
             net.ledok.arenas_ld.rewards.RewardPayout payout = net.ledok.arenas_ld.rewards.RewardPayout.compute(1,
-                reward.currency(), reward.skillXp(), net.ledok.arenas_ld.rewards.RewardPayout.join(net.ledok.arenas_ld.rewards.RewardPayout.join(
+                reward.currency(), reward.skillXp(), net.ledok.arenas_ld.rewards.RewardPayout.conversionsIfXpPaid(
+                    net.ledok.arenas_ld.rewards.RewardPayout.join(net.ledok.arenas_ld.rewards.RewardPayout.join(
                     perks.modifiers(), net.ledok.arenas_ld.util.RunRentals.rewardModifiers(run.runStatsOrNull(), uuid)), runModifiers),
+                    player != null && puffishLoaded), // 4.61.0 (audit M15)
                 false, world.random).withCurrencyCap(net.ledok.arenas_ld.rewards.CurrencyCap.forLevel(runLevel));
             long currency = payout.currency();
             int skillXp = payout.xp();

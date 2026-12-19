@@ -2059,6 +2059,9 @@
   "message.arenas_ld.dungeon_file.edit.no_room": "У файлі немає кімнати %s",
   "message.arenas_ld.dungeon_file.edit.no_spawn": "У кімнаті %s немає спавну №%s (їх %s)",
   "message.arenas_ld.dungeon_file.edit.done": "Збережено config/arenas_ld/dungeons/%s/%s.json (кімнат: %s).",
+  "message.arenas_ld.activity_file.bad_id": "Ідентифікатор файлу %s не дозволено: лише a-z, 0-9, _ і - (та / між теками), без крапок.",
+  "message.arenas_ld.activity_file.new.file_exists": "%s уже існує. Відредагуйте цей файл або спершу видаліть його.",
+  "message.arenas_ld.protocol_mismatch": "Версії Arenas_LD відрізняються (протокол сервера %s, клієнта %s): оновіть збірку.",
   "message.arenas_ld.dungeon_file.new.exists": "Файл данжу %s уже завантажено (/arenasld dungeon list).",
   "message.arenas_ld.dungeon_file.new.done": "Створено config/arenas_ld/dungeons/%s/%s.json (кімнат ще немає).",
   "message.arenas_ld.dungeon_file.new.linked": "Спавнер боса на %s прив’язано до нього. Візьміть Інструмент підземель, режим «Файл данжу», клацніть спавнер боса, далі ПКМ у повітря — додавайте кімнати.",
@@ -2133,5 +2136,7 @@
   "message.arenas_ld.dungeon.start_pressed": "%s натискає СТАРТ.",
   "prompt.arenas_ld.raid_start.subtitle": "Почати може будь-хто із загону · бос з'явиться за 3 с",
   "message.arenas_ld.raid.start_chat": "Бос чекає на вас: %s",
-  "message.arenas_ld.reward.cap": "ліміт %s"
+  "message.arenas_ld.reward.cap": "ліміт %s",
+  "message.arenas_ld.lobby.left_queue": "Ваше лобі вийшло з черги. Загін залишається разом.",
+  "message.arenas_ld.lobby.leave_queue_unsupported": "Цей сервер ще не вміє виводити лобі з черги."
 }

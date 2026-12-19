@@ -176,4 +176,28 @@ class RaidRunTest {
         assertNull(legacy.bossLastPos());
         assertEquals(BOSS_UUID, legacy.bossUuid());
     }
+
+    /** 4.61.0 (audit M7): the leaderboard time runs from the boss's arrival to the win; old saves have neither. */
+    @Test
+    void fightTicksUseWinAndBossSpawnTicksAndOldSavesFallBack() {
+        RaidRun run = freshRun(); // started at 12345
+        assertEquals(655L, run.fightTicks(13000L)); // nothing saved: start to now, as before
+        run.setWinTick(12945L);
+        assertEquals(600L, run.fightTicks(99999L)); // the close timer after the win doesn't count
+        run.setBossSpawnTick(12545L);
+        assertEquals(400L, run.fightTicks(99999L)); // nor does the wait for START
+
+        Tag encoded = RaidRun.CODEC.encodeStart(NbtOps.INSTANCE, run).getOrThrow();
+        RaidRun decoded = RaidRun.CODEC.parse(NbtOps.INSTANCE, encoded).getOrThrow();
+        assertEquals(12945L, decoded.winTick());
+        assertEquals(12545L, decoded.bossSpawnTick());
+
+        net.minecraft.nbt.CompoundTag old = (net.minecraft.nbt.CompoundTag) encoded.copy();
+        old.remove("winTick");
+        old.remove("bossSpawnTick");
+        RaidRun legacy = RaidRun.CODEC.parse(NbtOps.INSTANCE, old).getOrThrow();
+        assertEquals(-1L, legacy.winTick());
+        assertEquals(-1L, legacy.bossSpawnTick());
+        assertEquals(655L, legacy.fightTicks(13000L));
+    }
 }

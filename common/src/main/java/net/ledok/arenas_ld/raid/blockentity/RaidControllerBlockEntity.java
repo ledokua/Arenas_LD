@@ -366,15 +366,20 @@ public class RaidControllerBlockEntity extends BlockEntity
         for (RaidRun run : new ArrayList<>(activeRuns.values())) {
             ServerLevel spawnerLevel = server.getLevel(run.spawnerDimension());
             if (spawnerLevel == null) continue;
-            // The run's picked modifiers: mobs spawned this tick get them, its players keep them.
-            net.ledok.arenas_ld.util.RunEffects.refresh(server, run.runModifiers(), run.participants());
-            // Its live stats: its players carry them, mobs spawned this tick count for it.
-            net.ledok.arenas_ld.stats.RunStats stats = runStats(run);
-            net.ledok.arenas_ld.util.RunRentals.tickRun(server, stats);
-            if (!activeRuns.containsKey(run.instanceKey())) continue;
-            stats.tick(server);
-            net.ledok.arenas_ld.util.RunEffects.during(run.runModifiers(),
-                () -> net.ledok.arenas_ld.stats.RunStats.during(stats, () -> RaidRunLifecycle.tick(spawnerLevel, this, run)));
+            // 4.60.4 (audit H2): a failing tick is logged and, if it keeps failing, the run is ended, instead of
+            // crashing the server (and again after every restart).
+            net.ledok.arenas_ld.util.RunTickGuard.tick("raid", run, run.spawnerPos().toShortString() + " in "
+                + run.spawnerDimension().location(), () -> {
+                // The run's picked modifiers: mobs spawned this tick get them, its players keep them.
+                net.ledok.arenas_ld.util.RunEffects.refresh(server, run.runModifiers(), run.participants());
+                // Its live stats: its players carry them, mobs spawned this tick count for it.
+                net.ledok.arenas_ld.stats.RunStats stats = runStats(run);
+                net.ledok.arenas_ld.util.RunRentals.tickRun(server, stats);
+                if (!activeRuns.containsKey(run.instanceKey())) return;
+                stats.tick(server);
+                net.ledok.arenas_ld.util.RunEffects.during(run.runModifiers(),
+                    () -> net.ledok.arenas_ld.stats.RunStats.during(stats, () -> RaidRunLifecycle.tick(spawnerLevel, this, run)));
+            }, () -> RaidRunLifecycle.forceEnd(server, this, run));
         }
         // Run state (timers, phases, participants, return points) changes every tick, yet nothing
         // else marks this chunk unsaved; without this, a restart can bring back stale run state
@@ -1013,6 +1018,25 @@ public class RaidControllerBlockEntity extends BlockEntity
             level != null ? level.getGameTime() : 0L
         );
         lobbies.add(lobby);
+        markDirtyAndSync();
+        return true;
+    }
+
+    /**
+     * 4.61.0 (audit M12): the owner takes their queued lobby out of the queue; the party stays together. False when
+     * the player owns no lobby here or it isn't queued. The queue banner's "Leave Queue" used to leave the party.
+     */
+    public boolean leaveQueue(ServerPlayer player) {
+        Lobby lobby = getLobbyByMember(player.getUUID());
+        if (lobby == null || !lobby.isOwner(player.getUUID()) || !queuedLobbyIds.remove(lobby.lobbyId())) {
+            return false;
+        }
+        if (lobby.lobbyId().equals(priorityFrontLobby)) {
+            priorityFrontLobby = null;
+            priorityFrontSinceTick = -1L;
+        }
+        notifyLobbyMembers(lobby, Component.translatable("message.arenas_ld.lobby.left_queue"),
+            net.ledok.arenas_ld.packet.LobbyNoticePayload.Severity.INFO);
         markDirtyAndSync();
         return true;
     }

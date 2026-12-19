@@ -43,6 +43,15 @@ public final class NeoForgeArenasPlatform implements ArenasPlatform {
     }
 
     @Override
+    public boolean canSendToServer(CustomPacketPayload.Type<?> type) {
+        if (!FMLEnvironment.dist.isClient()) {
+            return false;
+        }
+        var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
+        return connection != null && connection.hasChannel(type);
+    }
+
+    @Override
     public <T extends AbstractContainerMenu, D> MenuType<T> extendedMenuType(
             ExtendedMenuFactory<T, D> factory, StreamCodec<? super RegistryFriendlyByteBuf, D> codec) {
         return IMenuTypeExtension.create((syncId, inventory, buf) -> factory.create(syncId, inventory, codec.decode(buf)));

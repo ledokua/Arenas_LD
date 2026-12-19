@@ -695,7 +695,8 @@ public final class LobbyView {
             banner.item(RunWidgets.button(tr("gui.arenas_ld.raid_controller.button.start"), this::start));
         }
         if (owner && host.kind() != LobbyHost.Kind.DUNGEON) {
-            banner.item(RunWidgets.button(tr("gui.arenas_ld.raid_controller.button.leave_queue"), this::leave));
+            // 4.61.0 (audit M12): out of the queue only; it used to leave the party (this::leave).
+            banner.item(RunWidgets.button(tr("gui.arenas_ld.raid_controller.button.leave_queue"), this::leaveQueue));
         }
         return banner;
     }
@@ -711,6 +712,13 @@ public final class LobbyView {
         if (hosted) {
             host.close();
         }
+    }
+
+    /** 4.61.0 (audit M12): the queue banner's Leave Queue: the lobby leaves the queue, the party stays. */
+    private void leaveQueue() {
+        footerError = null;
+        footerSeverity = null;
+        host.leaveQueue();
     }
 
     private Flex partyContent(Lobby lobby, boolean owner) {

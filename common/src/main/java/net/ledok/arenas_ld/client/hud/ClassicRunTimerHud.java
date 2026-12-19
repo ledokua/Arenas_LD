@@ -75,9 +75,14 @@ final class ClassicRunTimerHud {
         hide();
     }
 
-    /** True while the run timer bar is on screen — vanilla boss bars are suppressed then. */
+    /** True while the run timer bar is on screen. */
     static boolean isActive() {
         return handle != null;
+    }
+
+    /** 4.61.0 (audit M13): true while this look shows a boss HP row. */
+    static boolean showsBossHp() {
+        return handle != null && data != null && data.bossHpPercent() >= 0;
     }
 
     /** Per-frame driver, called from the shared HUD render hook. */

@@ -127,7 +127,8 @@ public final class RewardDelivery {
                                                            ServerPlayer player, List<ItemStack> stacks, String reason) {
         net.ledok.arenas_ld.stats.RunStats.onLoot(stats, player.getUUID(), stacks);
         List<LootRewardPayload.Entry> delivered = new ArrayList<>(stacks.size());
-        boolean inboxAvailable = EconomyCompat.isAvailable();
+        // 4.61.0 (audit M16): the item inbox, not just the currency API; and a failed delivery drops the stack.
+        boolean inboxAvailable = EconomyCompat.isItemInboxAvailable();
         for (ItemStack stack : stacks) {
             if (stack.isEmpty()) {
                 continue;
@@ -136,8 +137,8 @@ public final class RewardDelivery {
             // Inventory.add consumes what fits and leaves the remainder in the stack.
             LootRewardPayload.Destination destination = LootRewardPayload.Destination.INVENTORY;
             if (!player.getInventory().add(stack) && !stack.isEmpty()) {
-                if (inboxAvailable) {
-                    EconomyCompat.deliverItem(player.getUUID(), stack.copyWithCount(1), stack.getCount(), reason);
+                if (inboxAvailable
+                    && EconomyCompat.deliverItem(player.getUUID(), stack.copyWithCount(1), stack.getCount(), reason)) {
                     destination = LootRewardPayload.Destination.INBOX;
                 } else {
                     player.drop(stack.copy(), false);
@@ -150,8 +151,8 @@ public final class RewardDelivery {
     }
 
     /**
-     * Delivers stacks to an offline player's economy inbox. Without Economy_LD there is
-     * nowhere durable to put them, so the loss is logged and the stacks are discarded.
+     * Delivers stacks to an offline player's economy inbox. Without Economy_LD's item inbox (or when a delivery
+     * fails) there is nowhere durable to put them, so the loss is logged and the stacks are discarded.
      */
     public static void giveStacksOffline(@Nullable net.ledok.arenas_ld.stats.RunStats stats,
                                           UUID playerUuid, List<ItemStack> stacks, String reason) {
@@ -160,10 +161,11 @@ public final class RewardDelivery {
             if (stack.isEmpty()) {
                 continue;
             }
-            if (EconomyCompat.isAvailable()) {
-                EconomyCompat.deliverItem(playerUuid, stack.copyWithCount(1), stack.getCount(), reason);
-            } else {
-                ArenasLdMod.LOGGER.warn("Dropping reward {}x {} for offline player {} (no economy inbox installed)",
+            // 4.61.0 (audit M16): a failed delivery is logged as lost too (deliverItem logged why); nothing claims it
+            // reached the inbox.
+            if (!EconomyCompat.isItemInboxAvailable()
+                || !EconomyCompat.deliverItem(playerUuid, stack.copyWithCount(1), stack.getCount(), reason)) {
+                ArenasLdMod.LOGGER.warn("Dropping reward {}x {} for offline player {} (no economy inbox to deliver it)",
                     stack.getCount(), stack.getItem(), playerUuid);
             }
         }

@@ -156,6 +156,8 @@ public class ArenaControllerScreen extends LobbyScreen<ArenaControllerScreenHand
     @Override public void kick(UUID member) { send(new ArenaLobbyTargetPayload(pos(), "kick", member)); }
     @Override public void toggleReady() { send(new ArenaLobbyActionPayload(pos(), "ready")); }
     @Override public void leave() { send(new ArenaLobbyActionPayload(pos(), "leave")); }
+    /** 4.61.0 (audit M12): an action string a server older than 4.61.0 ignores. */
+    @Override public void leaveQueue() { send(new ArenaLobbyActionPayload(pos(), "dequeue")); }
     @Override public void start() { send(new ArenaLobbyActionPayload(pos(), "start")); }
     @Override public void setTier(DifficultyTier tier) { }
     @Override public void setVisibility(LobbyVisibility visibility) { send(new ArenaSetVisibilityPayload(pos(), visibility.name())); }
