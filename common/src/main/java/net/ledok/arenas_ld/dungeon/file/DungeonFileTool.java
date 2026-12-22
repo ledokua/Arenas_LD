@@ -183,6 +183,12 @@ public final class DungeonFileTool {
                         "Room %s: box corner %s at %s.", room, action == Action.BOX_A ? "A" : "B", clicked.toShortString());
                 }
                 case DOOR -> {
+                    if (file.isProximity()) {
+                        // 4.63.0: a proximity file has no doors (its encounters start by presence in their triggers).
+                        tell(player, "door_proximity", "This file uses proximity progression: it has no doors. "
+                            + "Encounters start from their triggers (edit the JSON).");
+                        return;
+                    }
                     if (!(world.getBlockState(clicked).getBlock() instanceof PhaseBlock)) {
                         tell(player, "not_phase_block", "A doorway is phase blocks: click one.");
                         return;

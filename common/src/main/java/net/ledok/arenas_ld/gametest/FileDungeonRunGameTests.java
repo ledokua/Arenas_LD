@@ -117,6 +117,8 @@ public final class FileDungeonRunGameTests {
             }
             DungeonRun run = controller.getActiveRuns().get(dbs.getBlockPos());
             check(helper, cleanup, run != null, "the file dungeon run starts");
+            // 4.63.0: a doors file runs as before (no proximity progress, pays as usual).
+            check(helper, cleanup, run.proximity() == null && !run.testNoPayout(), "a doors run");
             BlockState way = level.getBlockState(helper.absolutePos(ENTRANCE_DOOR));
             check(helper, cleanup, !way.getValue(PhaseBlock.SOLID) && way.getValue(PhaseBlock.ARMED),
                 "the hall's way in opens armed: " + way);

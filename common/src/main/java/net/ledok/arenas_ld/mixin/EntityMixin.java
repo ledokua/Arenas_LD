@@ -44,6 +44,10 @@ public abstract class EntityMixin {
     @Inject(method = "remove", at = @At("HEAD"))
     private void arenas_ld$minionsLeaveWithSummoner(Entity.RemovalReason reason, CallbackInfo ci) {
         net.ledok.arenas_ld.util.RunMinions.onRemoved((Entity) (Object) this, reason);
+        if (reason == Entity.RemovalReason.KILLED) {
+            // 4.63.0: removed as killed without dying first (some mods): a proximity encounter's mob died.
+            net.ledok.arenas_ld.dungeon.proximity.ProximityDeaths.onDeath((Entity) (Object) this);
+        }
         net.ledok.arenas_ld.util.RunLeftovers.onRemoved((Entity) (Object) this, reason);
     }
 }

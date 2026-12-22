@@ -1726,7 +1726,8 @@ public class DungeonControllerBlockEntity extends BlockEntity
         for (DungeonRun run : activeRuns.values()) {
             signature.run(run.phase(), run.outcome(), run.outcome() != net.ledok.arenas_ld.dungeon.run.DungeonOutcome.IN_PROGRESS,
                 run.participants(), run.downedPlayers(), run.disconnectedAt(),
-                run.currentRoomIndex(), run.currentRoomPos(), run.startButton());
+                run.currentRoomIndex(), run.currentRoomPos(), run.startButton(),
+                run.proximity() == null ? 0 : run.proximity().saveHash());
         }
         return signature;
     }

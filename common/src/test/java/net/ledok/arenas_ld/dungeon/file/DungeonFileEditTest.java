@@ -14,6 +14,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 4.55.0 file edits (Dungeon Tool file mode, {@code /arenasld dungeon edit}). */
 class DungeonFileEditTest {
+    static {
+        // DungeonFile's codecs reach ItemStack: the registries must be loaded first, whichever test class runs first.
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+    }
+
     private static final DungeonFile EMPTY = new DungeonFile(Optional.empty(), "", "", Map.of());
 
     @Test

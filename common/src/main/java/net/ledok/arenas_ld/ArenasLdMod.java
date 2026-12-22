@@ -87,6 +87,7 @@ public class ArenasLdMod {
         ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.util.RunSplits.clear());
         ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.util.RunPreparation.clear());
         ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.util.RunMinions.clear());
+        ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.dungeon.proximity.ProximityDeaths.clear());
         // Audit L22: controllers mark their runs unsaved only on changes and once a minute; the stop saves the last tick.
         ArenasEvents.SERVER_STOPPING.add(net.ledok.arenas_ld.util.RunSaveCadence::onStopping);
         ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.util.RunSaveCadence.clear());

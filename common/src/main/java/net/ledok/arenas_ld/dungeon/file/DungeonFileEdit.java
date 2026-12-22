@@ -67,30 +67,31 @@ public final class DungeonFileEdit {
         // The first room of a new file is its start and final room until others say otherwise.
         String start = file.startRoom().isEmpty() || !file.rooms().containsKey(file.startRoom()) ? used : file.startRoom();
         String fin = file.finalRoom().isEmpty() || !file.rooms().containsKey(file.finalRoom()) ? used : file.finalRoom();
-        return Map.entry(new DungeonFile(file.activity(), start, fin, rooms, file.startButton()), used);
+        return Map.entry(file.withRooms(rooms).withStartAndFinal(start, fin), used);
     }
 
     public static DungeonFile removeRoom(DungeonFile file, String key) {
         room(file, key);
         Map<String, DungeonFile.Room> rooms = new LinkedHashMap<>(file.rooms());
         rooms.remove(key);
-        return new DungeonFile(file.activity(), key.equals(file.startRoom()) ? "" : file.startRoom(),
-            key.equals(file.finalRoom()) ? "" : file.finalRoom(), rooms, file.startButton());
+        // 4.63.0: a removed room is no encounter any more either (the rest of the order stays).
+        List<String> encounters = file.encounters().stream().filter(encounter -> !encounter.equals(key)).toList();
+        return file.withRooms(rooms).withEncounters(encounters).withStartAndFinal(
+            key.equals(file.startRoom()) ? "" : file.startRoom(), key.equals(file.finalRoom()) ? "" : file.finalRoom());
     }
 
     public static DungeonFile setStart(DungeonFile file, String key) {
         room(file, key);
-        return new DungeonFile(file.activity(), key, file.finalRoom(), file.rooms(), file.startButton());
+        return file.withStartAndFinal(key, file.finalRoom());
     }
 
     public static DungeonFile setFinal(DungeonFile file, String key) {
         room(file, key);
-        return new DungeonFile(file.activity(), file.startRoom(), key, file.rooms(), file.startButton());
+        return file.withStartAndFinal(file.startRoom(), key);
     }
 
     public static DungeonFile rename(DungeonFile file, String key, String name) {
-        return withRoom(file, key, r -> new DungeonFile.Room(name, r.box(), r.boxGuessed(), r.doors(), r.respawns(),
-            r.objective(), r.reward(), r.spawns()));
+        return withRoom(file, key, r -> r.withName(name));
     }
 
     /** Sets one corner of the room's box (the other stays; a room without a box gets a one-block box). */
@@ -98,8 +99,7 @@ public final class DungeonFileEdit {
         return withRoom(file, key, r -> {
             DungeonFile.Box old = r.box().orElse(new DungeonFile.Box(pos, pos));
             DungeonFile.Box box = cornerB ? new DungeonFile.Box(old.a(), pos) : new DungeonFile.Box(pos, old.b());
-            return new DungeonFile.Room(r.name(), Optional.of(box), false, r.doors(), r.respawns(), r.objective(),
-                r.reward(), r.spawns());
+            return r.withBox(Optional.of(box), false);
         });
     }
 
@@ -112,8 +112,7 @@ public final class DungeonFileEdit {
             if (did[0] == Toggle.ADDED) {
                 doors.add(doorway);
             }
-            return new DungeonFile.Room(r.name(), r.box(), r.boxGuessed(), List.copyOf(doors), r.respawns(),
-                r.objective(), r.reward(), r.spawns());
+            return r.withDoors(List.copyOf(doors));
         });
         return Map.entry(out, did[0]);
     }
@@ -126,8 +125,7 @@ public final class DungeonFileEdit {
             if (did[0] == Toggle.ADDED) {
                 respawns.add(pos);
             }
-            return new DungeonFile.Room(r.name(), r.box(), r.boxGuessed(), r.doors(), List.copyOf(respawns),
-                r.objective(), r.reward(), r.spawns());
+            return r.withRespawns(List.copyOf(respawns));
         });
         return Map.entry(out, did[0]);
     }
@@ -183,22 +181,22 @@ public final class DungeonFileEdit {
 
     public static DungeonFile.Spawn withMob(DungeonFile.Spawn s, String mobId) {
         return new DungeonFile.Spawn(s.at(), mobId, s.spawnCount(), s.spawnOffsets(), s.wave(), s.attributes(),
-            s.equipment(), s.nbt(), s.splitStrength(), s.name(), s.scaleMinions(), s.boss());
+            s.equipment(), s.nbt(), s.splitStrength(), s.name(), s.scaleMinions(), s.boss(), s.alternatives());
     }
 
     public static DungeonFile.Spawn withCount(DungeonFile.Spawn s, int count) {
         return new DungeonFile.Spawn(s.at(), s.mobId(), count, s.spawnOffsets(), s.wave(), s.attributes(),
-            s.equipment(), s.nbt(), s.splitStrength(), s.name(), s.scaleMinions(), s.boss());
+            s.equipment(), s.nbt(), s.splitStrength(), s.name(), s.scaleMinions(), s.boss(), s.alternatives());
     }
 
     public static DungeonFile.Spawn withWave(DungeonFile.Spawn s, int wave) {
         return new DungeonFile.Spawn(s.at(), s.mobId(), s.spawnCount(), s.spawnOffsets(), wave, s.attributes(),
-            s.equipment(), s.nbt(), s.splitStrength(), s.name(), s.scaleMinions(), s.boss());
+            s.equipment(), s.nbt(), s.splitStrength(), s.name(), s.scaleMinions(), s.boss(), s.alternatives());
     }
 
     public static DungeonFile.Spawn withBoss(DungeonFile.Spawn s, boolean boss) {
         return new DungeonFile.Spawn(s.at(), s.mobId(), s.spawnCount(), s.spawnOffsets(), s.wave(), s.attributes(),
-            s.equipment(), s.nbt(), s.splitStrength(), s.name(), s.scaleMinions(), boss);
+            s.equipment(), s.nbt(), s.splitStrength(), s.name(), s.scaleMinions(), boss, s.alternatives());
     }
 
     /** 4.59.0: whether the run starts with the START button. */
@@ -207,8 +205,45 @@ public final class DungeonFileEdit {
     }
 
     public static DungeonFile setAutoStart(DungeonFile file, String key, boolean on) {
-        return withRoom(file, key, r -> new DungeonFile.Room(r.name(), r.box(), r.boxGuessed(), r.doors(), r.respawns(),
-            r.objective().withAutoStart(on), r.reward(), r.spawns()));
+        return withRoom(file, key, r -> r.withObjective(r.objective().withAutoStart(on)));
+    }
+
+    /**
+     * 4.63.0: the progression mode. Proximity refuses a file whose rooms still list doors (remove them first: a
+     * proximity file has none); the encounters and triggers stay in the file either way.
+     */
+    public static DungeonFile setProgression(DungeonFile file, DungeonFile.Progression mode) {
+        if (mode == DungeonFile.Progression.PROXIMITY) {
+            for (Map.Entry<String, DungeonFile.Room> entry : file.rooms().entrySet()) {
+                if (!entry.getValue().doors().isEmpty()) {
+                    throw new EditException("proximity_has_doors",
+                        "Room %s lists doors; a proximity file has none (remove them first)", entry.getKey());
+                }
+            }
+        }
+        return file.withProgression(mode);
+    }
+
+    /** 4.63.0: the encounter order (room keys, each once; the last should be the final room). */
+    public static DungeonFile setEncounters(DungeonFile file, List<String> keys) {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (String key : keys) {
+            room(file, key);
+            if (!seen.add(key)) {
+                throw new EditException("encounter_twice", "Room %s is listed twice", key);
+            }
+        }
+        return file.withEncounters(keys);
+    }
+
+    /** 4.63.0: whether test runs of the file pay nothing. */
+    public static DungeonFile setTestNoPayout(DungeonFile file, boolean on) {
+        return file.withTestNoPayout(on);
+    }
+
+    /** 4.63.0: removes every trigger box of the room. */
+    public static DungeonFile clearTriggers(DungeonFile file, String key) {
+        return withRoom(file, key, r -> r.withTriggers(List.of()));
     }
 
     // ---- helpers ----
@@ -228,11 +263,10 @@ public final class DungeonFileEdit {
     private static DungeonFile put(DungeonFile file, String key, DungeonFile.Room room) {
         Map<String, DungeonFile.Room> rooms = new LinkedHashMap<>(file.rooms());
         rooms.put(key, room);
-        return new DungeonFile(file.activity(), file.startRoom(), file.finalRoom(), rooms, file.startButton());
+        return file.withRooms(rooms);
     }
 
     private static DungeonFile.Room withSpawns(DungeonFile.Room r, List<DungeonFile.Spawn> spawns) {
-        return new DungeonFile.Room(r.name(), r.box(), r.boxGuessed(), r.doors(), r.respawns(), r.objective(),
-            r.reward(), List.copyOf(spawns));
+        return r.withSpawns(List.copyOf(spawns));
     }
 }

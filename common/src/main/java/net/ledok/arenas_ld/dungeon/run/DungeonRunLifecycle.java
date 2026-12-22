@@ -139,6 +139,9 @@ public final class DungeonRunLifecycle {
         // Branching dungeons also need explicit Start/Final markers before a run may begin.
         RoomSource source = RoomSource.of(world, dbs);
         boolean branching = source.branching();
+        // 4.63.0: a proximity file (not a practice room) walks its encounters by presence: no doors to check.
+        net.ledok.arenas_ld.dungeon.file.FileDungeon proximityFile =
+            practiceRoom == null ? ProximityProgression.proximityFile(source) : null;
         if (practiceRoom == null && (source.rooms().isEmpty() || branching)) {
             BlockPos startRoom = source.startRoom();
             BlockPos finalRoom = source.finalRoom();
@@ -151,6 +154,8 @@ public final class DungeonRunLifecycle {
                 error = Component.translatable("message.arenas_ld.dungeon.no_start_final_marker");
             } else if (source.room(startRoom) == null) {
                 error = Component.translatable("message.arenas_ld.dungeon.start_room_no_entrance");
+            } else if (proximityFile != null) {
+                error = ProximityProgression.startError(world.getServer(), proximityFile);
             } else {
                 // The way in: the start room needs at least one boundary door (a door no other
                 // room shares) — that's the one opened armed at run start.
@@ -180,6 +185,11 @@ public final class DungeonRunLifecycle {
         run.setPractice(practiceRoom != null);
         // Audit L6: the mode is fixed now; a marker set or cleared mid-run doesn't switch it.
         run.setBranching(branching);
+        // 4.63.0: the file's testNoPayout and proximity progression are fixed now, like the mode.
+        run.setTestNoPayout(source instanceof RoomSource.File fileSource && fileSource.dungeon().file().testNoPayout());
+        if (proximityFile != null) {
+            run.setProximity(ProximityProgression.begin(run, proximityFile));
+        }
         run.registerRestoredIndex();
         dbs.pinFileDungeon(run);
         if (lobby != null) {
@@ -224,7 +234,7 @@ public final class DungeonRunLifecycle {
                 net.ledok.arenas_ld.util.RunLeftovers.enter(controller, net.ledok.arenas_ld.util.RunLeftovers.RunKey.of(run), uuid);
                 BusyStateCompat.setBusy(uuid, BUSY_REASON);
                 addToPartyTeam(world, run, player);
-                if (!run.practice()) PlayerStatsStore.get(world.getServer()).recordRunStart(uuid, PlayerStatsStore.Mode.DUNGEON);
+                if (!run.paysNothing()) PlayerStatsStore.get(world.getServer()).recordRunStart(uuid, PlayerStatsStore.Mode.DUNGEON);
             }
 
             // Freeze the per-player HP multiplier at run start — players leaving mid-run don't weaken it.
@@ -242,7 +252,7 @@ public final class DungeonRunLifecycle {
             if (!run.practice() && branching && source.startButton() && source.startRoom() != null) {
                 // 4.59.0 START button: the way in stays closed until a party member presses START (tickStartButton).
                 run.setStartButton(DungeonRun.START_WAITING);
-            } else if (!run.practice() && branching && source.startRoom() != null
+            } else if (!run.practice() && branching && run.proximity() == null && source.startRoom() != null
                     && source.room(source.startRoom()) instanceof RunRoom startRoom) {
                 BlockPos startRoomPos = source.startRoom();
                 for (RoomGraph.Door door : RoomGraph.build(world, source).doorsOf(startRoomPos)) {
@@ -403,6 +413,23 @@ public final class DungeonRunLifecycle {
             sweepStrayMobs(world, run.dbsDimension(), run.dbsPos(), run.startTick(), chunks);
         }
 
+        if (run.proximity() != null) {
+            // 4.63.0: encounters by presence (ProximityProgression), no doors.
+            ProximityProgression.tick(world, controller, run, dbs);
+            tickDownedPlayers(world, controller, run);
+            tickDisconnectedPlayers(world, controller, run);
+            return;
+        }
+        if (!run.practice() && ProximityProgression.proximityFile(RoomSource.of(world, dbs)) != null) {
+            // 4.63.0: a door run whose file became a proximity file (a restart picked up a new file): it has no doors
+            // to walk, so it ends instead of waiting for its timer.
+            ArenasLdMod.LOGGER.warn("[proximity] run={} started with doors but its file is proximity now; ended",
+                ProximityProgression.runId(run));
+            handleLoss(world, controller, run, DungeonOutcome.LOSS_FORCED,
+                Component.translatableWithFallback("message.arenas_ld.dungeon.proximity.file_changed",
+                    "This dungeon's file no longer uses proximity progression; the run ends without a win."));
+            return;
+        }
         if (run.practice() || run.branching(() -> isBranching(world, dbs))) {
             tickBranching(world, controller, run, dbs);
             tickDownedPlayers(world, controller, run);
@@ -694,7 +721,7 @@ public final class DungeonRunLifecycle {
      * While the run waits for START: once a second every active party member here sees the button (a client without
      * Eden's click layer gets one clickable chat line, {@code /arenasld start}), and the HUD says to press it.
      */
-    private static void tickStartButton(ServerLevel world, DungeonRun run) {
+    static void tickStartButton(ServerLevel world, DungeonRun run) {
         if (!startHandlerRegistered) {
             startHandlerRegistered = true;
             net.ledok.arenas_ld.util.RunPrompts.handle(START_PREFIX, (player, id) -> pressStart(player));
@@ -746,6 +773,25 @@ public final class DungeonRunLifecycle {
         ServerLevel world = player.server.getLevel(run.dbsDimension());
         if (world == null || !(world.getBlockEntity(run.dbsPos()) instanceof DungeonBossSpawnerBlockEntity dbs)) {
             return false;
+        }
+        if (run.proximity() != null) {
+            // 4.63.0: no way in to open and nothing spawns now: the encounters start by presence from here on.
+            var promptId = startPromptId(run);
+            for (UUID uuid : run.participants().keySet()) {
+                START_CHAT_SENT.remove(uuid);
+                ServerPlayer member = world.getServer().getPlayerList().getPlayer(uuid);
+                if (member != null) {
+                    net.ledok.arenas_ld.util.RunPrompts.hide(member, promptId);
+                    member.sendSystemMessage(net.ledok.arenas_ld.util.ServerTexts.withFallbacks(Component.translatable(
+                        "message.arenas_ld.dungeon.start_pressed", player.getDisplayName()).withStyle(ChatFormatting.GOLD)));
+                }
+            }
+            run.setStartButton(DungeonRun.START_NONE);
+            ProximityProgression.log(run, run.dbsPos(), world.getGameTime(), run.proximity().current(), "start_waiting",
+                ProximityProgression.state(run.proximity()), "start_pressed", 0, "-", 0, 0);
+            net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(), null, null,
+                net.minecraft.sounds.SoundEvents.NOTE_BLOCK_BELL.value(), 0.8f, 0.9f);
+            return true;
         }
         RoomSource source = RoomSource.of(world, dbs);
         BlockPos start = source.startRoom();
@@ -1127,6 +1173,9 @@ public final class DungeonRunLifecycle {
     @Nullable
     private static RunRoom activeRoomController(ServerLevel world, DungeonBossSpawnerBlockEntity dbs, DungeonRun run) {
         RoomSource source = RoomSource.of(world, dbs);
+        if (run.proximity() != null) {
+            return ProximityProgression.currentRoom(source, run.proximity()); // 4.63.0: the current encounter
+        }
         BlockPos roomPos = run.currentRoomPos();
         if (roomPos == null) {
             List<BlockPos> rooms = source.rooms();
@@ -1157,7 +1206,7 @@ public final class DungeonRunLifecycle {
     }
 
     /** Sends the spawn-telegraph highlight to every non-removed online participant. */
-    private static void sendTelegraph(ServerLevel world, DungeonRun run, List<BlockPos> positions, int ticks) {
+    static void sendTelegraph(ServerLevel world, DungeonRun run, List<BlockPos> positions, int ticks) {
         if (positions.isEmpty()) {
             return;
         }
@@ -1247,7 +1296,7 @@ public final class DungeonRunLifecycle {
     /** Reports the finished run to {@code ArenasApi} run listeners. */
     private static void fireRunResult(ServerLevel world, DungeonControllerBlockEntity controller, DungeonRun run,
                                       net.ledok.arenas_ld.api.ArenasApi.Outcome outcome) {
-        if (run.practice()) return;
+        if (run.paysNothing()) return; // 4.63.0: a testNoPayout run reports to no hook either
         net.ledok.arenas_ld.activity.RunEvents.fire(controller, run.tier(), outcome,
             run.startTick(), world.getGameTime(), 0,
             run.participants());
@@ -1262,7 +1311,7 @@ public final class DungeonRunLifecycle {
             net.ledok.arenas_ld.rewards.CompletionPayout.Mode.DUNGEON, controller.activityId(), run.tier(),
             run.hardcoreEnabled(), run.runModifiers(), net.ledok.arenas_ld.util.RunSettings.of(controller).lootRolls(),
             run.resolvedTierConfig().rewards(), run.perkSnapshots(), run.runStatsOrNull(), Vec3.atCenterOf(run.dbsPos()),
-            run.practice(), run.rewardTable().get(controller.activityId()), run.startPartySize(),
+            run.paysNothing(), run.rewardTable().get(controller.activityId()), run.startPartySize(),
             run.finishPartySize());
     }
 
@@ -1270,7 +1319,7 @@ public final class DungeonRunLifecycle {
      * Whether the run is still being played. Winning and losing both move it on to CLOSING (or
      * DONE), so a second win or loss on the same run is refused.
      */
-    private static boolean stillPlaying(DungeonRun run) {
+    static boolean stillPlaying(DungeonRun run) {
         return run.phase() == DungeonPhase.STARTING || run.phase() == DungeonPhase.RUNNING;
     }
 
@@ -1323,6 +1372,9 @@ public final class DungeonRunLifecycle {
     }
 
     private static Component runningStatusPhase(@Nullable ServerLevel world, DungeonRun run) {
+        if (run.proximity() != null) {
+            return ProximityProgression.status(run, run.proximity()); // 4.63.0
+        }
         DungeonBossSpawnerBlockEntity dbs = world != null && world.isLoaded(run.dbsPos())
             && world.getBlockEntity(run.dbsPos()) instanceof DungeonBossSpawnerBlockEntity loaded ? loaded : null;
         int cleared = run.clearedRooms().size();
@@ -1352,6 +1404,12 @@ public final class DungeonRunLifecycle {
     }
 
     static void handleLoss(ServerLevel world, DungeonControllerBlockEntity controller, DungeonRun run, DungeonOutcome reason) {
+        handleLoss(world, controller, run, reason, null);
+    }
+
+    /** {@link #handleLoss}; {@code message} (when not null) is sent to the party instead of the outcome's own line. */
+    static void handleLoss(ServerLevel world, DungeonControllerBlockEntity controller, DungeonRun run, DungeonOutcome reason,
+                           @Nullable Component message) {
         if (!stillPlaying(run)) {
             return; // already won or lost: never report twice or overwrite the result
         }
@@ -1395,10 +1453,13 @@ public final class DungeonRunLifecycle {
             case ENDED_BY_STAFF -> "message.arenas_ld.dungeon.loss_forced";
             default -> "message.arenas_ld.dungeon.loss_timeout";
         };
+        Component lossLine = message != null
+            ? net.ledok.arenas_ld.util.ServerTexts.withFallbacks(message).copy().withStyle(ChatFormatting.RED)
+            : Component.translatable(messageKey);
         for (UUID uuid : run.participants().keySet()) {
             ServerPlayer participant = world.getServer().getPlayerList().getPlayer(uuid);
             if (participant != null) {
-                participant.sendSystemMessage(Component.translatable(messageKey));
+                participant.sendSystemMessage(lossLine);
             }
         }
         net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(),
@@ -1474,7 +1535,9 @@ public final class DungeonRunLifecycle {
         run.setPhase(DungeonPhase.DONE);
         controller.removeRun(run.dbsPos());
         if (!run.practice()) controller.startInstanceCooldown(run.dbsPos());
-        else if (run.runStatsOrNull() != null) run.runStatsOrNull().discard(world.getServer());
+        // A practice or testNoPayout run (4.63.0) leaves no run record (stats, details, boards).
+        if (run.paysNothing() && run.runStatsOrNull() != null) run.runStatsOrNull().discard(world.getServer());
+        ProximityProgression.forget(run);
 
         if (controller.getPendingInstanceRemovals().contains(run.dbsPos())) {
             controller.executePendingRemoval(run.dbsPos());
@@ -1713,7 +1776,7 @@ public final class DungeonRunLifecycle {
      * Combined health of the room's live boss mobs as a whole percent (ceil'd so it never
      * reads 0% while a boss lives), or NO_BOSS_HP when the current wave has no boss.
      */
-    private static int roomBossHpPercent(ServerLevel world, RunRoom room) {
+    static int roomBossHpPercent(ServerLevel world, RunRoom room) {
         List<Entity> bosses = new ArrayList<>();
         for (UUID uuid : room.getBossMobs()) {
             Entity entity = world.getEntity(uuid);
@@ -1758,7 +1821,7 @@ public final class DungeonRunLifecycle {
     }
 
     /** Once-a-second RUN-kind HUD update carrying the dungeon timer plus the given context line. */
-    private static void sendRunHud(ServerLevel world, DungeonRun run, Component label, int bossHp) {
+    static void sendRunHud(ServerLevel world, DungeonRun run, Component label, int bossHp) {
         sendRunHud(world, run, label, bossHp, null);
     }
 
@@ -1818,10 +1881,10 @@ public final class DungeonRunLifecycle {
      * room has no reward configured (the default). Loot and currency reach offline players via
      * the economy inbox when available; effects and skill XP require the player to be online.
      */
-    private static void grantRoomReward(ServerLevel world, DungeonControllerBlockEntity controller,
+    static void grantRoomReward(ServerLevel world, DungeonControllerBlockEntity controller,
                                         DungeonRun run, RunRoom room) {
         RoomRewardConfig reward = room.getRoomReward();
-        if (reward.isEmpty()) {
+        if (reward.isEmpty() || run.testNoPayout()) { // 4.63.0: a testNoPayout run pays no room reward either
             return;
         }
         boolean puffishLoaded = net.ledok.arenas_ld.platform.ArenasPlatform.INSTANCE.isModLoaded("puffish_skills");
@@ -2009,6 +2072,10 @@ public final class DungeonRunLifecycle {
         // most recently cleared room that has a respawn point, so respawns track the party's
         // progress instead of dumping players back at the dungeon entrance.
         RoomSource source = RoomSource.of(world, dbs);
+        if (run.proximity() != null) {
+            // 4.63.0: the last cleared encounter's respawns, else the start room's (never the fight in progress).
+            return ProximityProgression.respawn(source, run.proximity(), near);
+        }
         BlockPos branchingRoom = run.currentRoomPos();
         if (branchingRoom != null) {
             return source.room(branchingRoom) instanceof RunRoom room
@@ -2064,7 +2131,7 @@ public final class DungeonRunLifecycle {
     }
 
     /** Sends a message to every online, non-removed participant except {@code except} (nullable). */
-    private static void broadcastToParty(ServerLevel world, DungeonRun run, Component message, @Nullable UUID except) {
+    static void broadcastToParty(ServerLevel world, DungeonRun run, Component message, @Nullable UUID except) {
         net.ledok.arenas_ld.util.ReturnPoints.broadcast(world.getServer(), run.participants(), message, except);
     }
 

@@ -13,6 +13,7 @@ A dungeon described by one JSON file instead of placed Room Controller and Mob S
 | 4.57.0 | The Dungeon Tool edits raid files in the world. |
 | 4.59.0 | `startButton`: the run starts with a START button instead of the walk-in lock-in. |
 | 4.60.0 | Raid files' `startButton`: the boss spawns when a party member presses START. |
+| 4.63.0 | `"progression": "proximity"`: no doors; encounters spawn when the party walks into their triggers ([Proximity progression](#proximity-progression-4630)); `testNoPayout`. |
 
 ## Where files live
 
@@ -159,8 +160,9 @@ In a linked instance:
 
 - Runs take every room from the file; Room Controller and Mob Spawner blocks linked to the boss spawner are ignored
   (they can stay until you're sure).
-- File dungeons always use the door graph: the start room's way in opens armed, crossing a door locks the party
-  in, a cleared room opens its doors, the final room's clear wins. `autoStart` works as on the Room Controller.
+- File dungeons use the door graph unless the file says `"progression": "proximity"` (below): the start room's way
+  in opens armed, crossing a door locks the party in, a cleared room opens its doors, the final room's clear wins.
+  `autoStart` works as on the Room Controller.
 - A spawn spawns like a Mob Spawner block standing at `at`. `boss: true` mobs count as bosses (KILL_BOSS, the HUD's
   boss bar, run stats) and ignore `maxAliveMobs`.
 - After `/reload`, a changed file is used from the next run; a run in progress keeps the rooms it started with.
@@ -196,6 +198,109 @@ The last line is JSON for agents:
 
 `code` is stable, and `args` are its values in order. The codes are in `DungeonFileCheck.java`. The check also
 warns (`instance_not_linked`) about instances that don't run the file yet.
+
+## Proximity progression (4.63.0)
+
+For a building without doorways (an open map, a ruin, caves): no doors, no lock-in, no room-entry teleport. The
+rooms the party fights in are **encounters**, fought in the file's order; the next one spawns when a party member
+walks into one of its **trigger** boxes. Every other room is a transit area: it never spawns, clears or pays.
+
+```json
+{
+  "activity": "falleneden:old_fort",
+  "progression": "proximity",
+  "startRoom": "entrance",
+  "finalRoom": "boss",
+  "encounters": ["yard", "hall", "boss"],
+  "proximity": { "warningTicks": 60, "checkInterval": 5, "minPlayers": 1 },
+  "rooms": {
+    "entrance": { "name": "Entrance", "respawns": [[0, 1, -40]] },
+    "yard": {
+      "name": "Yard",
+      "box": [[-20, 0, -30], [0, 10, -10]],
+      "triggers": [ [[-18, 1, -28], [-2, 4, -12]], [[-25, 1, -20], [-21, 3, -18]] ],
+      "respawns": [[-10, 1, -12]],
+      "spawns": [
+        { "at": [-12, 0, -20], "mobId": "minecraft:zombie", "spawnCount": 2,
+          "spawnOffsets": [[0, 1, 0], [2, 1, 0]], "alternatives": [[0, 1, 4], [3, 1, 4]] }
+      ]
+    },
+    "hall": { "name": "Hall", "triggers": [ [[5, 1, -8], [15, 4, 2]] ], "respawns": [[6, 1, -6]],
+              "spawns": [{ "at": [10, 0, -2], "mobId": "minecraft:skeleton", "spawnCount": 3 }] },
+    "boss": {
+      "name": "Boss",
+      "triggers": [ [[20, 1, -5], [34, 8, 9]] ],
+      "respawns": [[21, 1, 2]],
+      "objective": { "type": "kill_boss" },
+      "spawns": [{ "at": [28, 0, 2], "mobId": "minecraft:ravager", "boss": true }]
+    }
+  }
+}
+```
+
+| Field | Where | What |
+|---|---|---|
+| `progression` | top | `"doors"` (the default, left out of the file) or `"proximity"`. |
+| `encounters` | top | The encounter rooms in the order they are fought; the last is `finalRoom`. The start room is the entrance, not an encounter, and needs no spawns. Required for proximity. |
+| `proximity` | top | The activation policy, every field optional: `warningTicks` (60: the warning before the spawn), `checkInterval` (5: ticks between presence checks), `minPlayers` (1: eligible players inside needed), `retryTicks` (40: the wait after a blocked spawn), `maxRetries` (5: blocked spawns in a row before the run ends). |
+| `triggers` | room | Boxes, two corner blocks each (inclusive, either order, relative to the anchor), tested against a player's **feet** block. Required for every encounter, at most 128 blocks a side, and two encounters' triggers may not overlap. |
+| `alternatives` | spawn | Backup mob spots, relative to `at`: used when a mob's own spot is blocked. Each alternative takes one mob. |
+| `testNoPayout` | top | `true`: a test run that pays nothing (see below). Works for doors files too. |
+
+How a run plays:
+
+- **Start**: the party arrives at the instance entrance as usual (`startButton` works: the press only lets the
+  encounters start). Nothing spawns at the start or when chunks load.
+- **Presence**: every `checkInterval` ticks the current encounter's triggers are tested against the run's eligible
+  players (active participants: online, alive, not spectators, not downed or gone, in the dungeon's world). Only the
+  current encounter is tested: a scout standing in a later encounter's trigger starts nothing.
+- **Warning**: `minPlayers` inside start the warning: the spawn markers for `warningTicks`, "Get ready" for the players
+  inside, and the HUD line. Nobody eligible left inside cancels it (a later entry gets a fresh warning). Presence is
+  checked again on the spawn tick.
+- **Spawn**: the whole pack at once. Each mob needs a free spot first: its own spot (as a Mob Spawner places it) or an
+  alternative, with its chunk and entities loaded, a floor under it (unless it flies or has no gravity), room for its
+  body and no player in it. If any mob has no free spot, nothing spawns, the party is told which spot is blocked, and
+  a fresh warning may start after `retryTicks`; after `maxRetries` blocked spawns in a row the run ends without a win.
+  The mobs are the run's like any room's (persistent, scaled, the boss's summons adopted). One encounter is active at
+  a time.
+- **Retreat**: the pack stays and is never refilled, healed or moved; nothing more is paid for it.
+- **Clear**: the encounter's room reward is paid, and the next encounter is current. Downed players come back at the
+  last cleared encounter's respawn point, else at the start room's.
+- **Win**: only the recorded death of the final encounter's boss (the one `"boss": true` spawn there). A boss that
+  disappears without dying (discarded, unloaded, moved away) ends the run without a win; a cleared encounter is never
+  played again and no second boss spawns.
+- **Restart**: the run saves its encounter by room key, its state and the pack's UUIDs. A warning becomes dormant
+  again (a fresh warning is needed); an active pack is matched with its saved mobs once their entities load.
+- **HUD**: every participant sees "Find: …", "Warning: … in N s", "Blocked: …" or "Fight: … • Enemies left: N" (and the
+  boss bar in the final encounter) without being pulled anywhere.
+- **Log**: one `[proximity]` line per change (run id, anchor, tick, encounter, transition, reason, eligible players
+  inside, spawn outcome, live mobs, summons).
+
+The file check (and the run start, which refuses a file with errors) adds these codes: errors
+`proximity_no_encounters`, `encounter_unknown_room`, `encounter_duplicate`, `encounter_is_start`, `final_not_last`,
+`encounter_no_triggers`, `encounter_no_spawns`, `trigger_too_big`, `triggers_overlap`, `final_boss_count`,
+`boss_outside_final`, `doors_in_proximity`, `proximity_waves` (an encounter is one wave), `proximity_objective`
+(`kill_all` or `kill_boss` only); warnings `transit_spawns`, `transit_reward`, `triggers_unused`, `autostart_ignored`,
+`alternative_in_block` (world check), and for doors files `encounters_ignored`, `triggers_ignored`,
+`alternatives_ignored`. A proximity file skips the door checks (`no_doors`, `start_no_entrance`, `not_connected`,
+`door_not_phase_block`, `unreachable`).
+
+Commands:
+
+| Command | What it does |
+|---|---|
+| `/arenasld dungeon edit <id> progression doors\|proximity` | Switches the mode (proximity is refused while a room lists doors). |
+| `/arenasld dungeon edit <id> encounters <room> <room> …` | Sets the encounter order. |
+| `/arenasld dungeon edit <id> testnopayout true\|false` | Test runs pay nothing, or pay again. |
+| `/arenasld dungeon proximity <x y z>` | Staff: the proximity run at that boss spawner: its encounter and state, who stands in its triggers, its live mobs with positions, HP and summons; then one JSON line. |
+
+Triggers and alternatives are edited in the JSON (then `/reload`); the Dungeon Tool's box, respawn and spawn actions
+work as for any file, and its door action is refused for a proximity file.
+
+**`testNoPayout`**: the run pays nothing: no completion payout (currency, XP, loot, commands), no room rewards, no
+leaderboard entry, no run hooks (`ArenasApi` run listeners), no run record or player run stats; the encounters' mobs
+drop no loot or experience. The instance cooldown still applies. The win logs one line,
+`[proximity] WIN (testNoPayout, nothing paid) …`, and tells the party.
 
 ## Raid files
 

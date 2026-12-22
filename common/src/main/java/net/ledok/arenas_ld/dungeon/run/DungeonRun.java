@@ -352,6 +352,22 @@ public final class DungeonRun {
     public boolean practice() { return practice; }
     void setPractice(boolean practice) { this.practice = practice; }
 
+    /** 4.63.0: a proximity run's progress (null for every other run). */
+    @Nullable private ProximityRun proximity;
+    /** 4.63.0: the dungeon file says {@code testNoPayout}: the run pays nothing and logs its win. */
+    private boolean testNoPayout;
+
+    /** 4.63.0: the proximity progress, or null when the run walks doors (or is a block dungeon). */
+    public @Nullable ProximityRun proximity() { return proximity; }
+    void setProximity(@Nullable ProximityRun progress) { this.proximity = progress; }
+
+    /** 4.63.0: the run pays nothing (its file's {@code testNoPayout}, fixed at start). */
+    public boolean testNoPayout() { return testNoPayout; }
+    void setTestNoPayout(boolean on) { this.testNoPayout = on; }
+
+    /** No completion payout, leaderboard, run hooks or stats record: a staff practice or a {@code testNoPayout} run. */
+    public boolean paysNothing() { return practice || testNoPayout; }
+
     boolean registerRestoredIndex() {
         if (restoredIndexRegistered) return false;
         restoredIndexRegistered = true;
@@ -486,9 +502,15 @@ public final class DungeonRun {
             // Audit L8: the run's owner (the admin screen's running-instance list). Older saves have none ("").
             Codec.STRING.optionalFieldOf("ownerName", "").forGetter(DungeonRun::ownerName),
             // Audit L6: the mode fixed at run start; older saves have none (read once on the first tick).
-            Codec.BOOL.optionalFieldOf("branching").forGetter(run -> java.util.Optional.ofNullable(run.branching))
-        ).apply(instance, (run, partyHealthMultiplier, roomProgress, chunkTickets, runStats, practice, ownerName, branching) -> {
+            Codec.BOOL.optionalFieldOf("branching").forGetter(run -> java.util.Optional.ofNullable(run.branching)),
+            // 4.63.0: proximity progress (absent for other runs) and the no-payout flag (written only when set).
+            ProximityRun.CODEC.optionalFieldOf("proximity").forGetter(run -> java.util.Optional.ofNullable(run.proximity)),
+            Codec.BOOL.optionalFieldOf("testNoPayout", false).forGetter(DungeonRun::testNoPayout)
+        ).apply(instance, (run, partyHealthMultiplier, roomProgress, chunkTickets, runStats, practice, ownerName, branching,
+                           proximity, testNoPayout) -> {
             run.practice = practice;
+            run.proximity = proximity.orElse(null);
+            run.testNoPayout = testNoPayout;
             run.ownerName = ownerName;
             run.branching = branching.orElse(null);
             run.savedRunStats = runStats;

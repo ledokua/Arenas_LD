@@ -1,5 +1,34 @@
 # Changelog
 
+## 4.63.0
+
+Proximity progression for file dungeons (opt-in, `"progression": "proximity"`). **Server and client**, either order:
+no wire format changed (protocol stays 1); the client part is the new lang keys only (the server sends every new text
+with its English fallback). Includes 4.62.0. Doors files, block dungeons and raids are unchanged.
+
+- **Format** (docs/DUNGEON-FILES.md "Proximity progression", schema updated): `progression` (`doors` default, not
+  written), `encounters` (ordered room keys, the last = `finalRoom`), `proximity` {`warningTicks` 60, `checkInterval`
+  5, `minPlayers` 1, `retryTicks` 40, `maxRetries` 5}, room `triggers` (boxes vs a player's feet block), spawn
+  `alternatives` (backup spots relative to `at`), `testNoPayout`. Old files decode and re-encode unchanged.
+- **Runs**: no door arming, lock-in, room-entry teleport, vote or door glow. Every `checkInterval` ticks only the
+  current encounter's triggers are tested against eligible players (online, alive, not spectator, not downed, same
+  world); `minPlayers` inside → warning (markers + "Get ready"), nobody → cancelled, re-checked on the spawn tick.
+  The pack spawns all at once after a free-spot check (loaded, floor, room for the body, no player), using
+  alternatives; a blocked spawn tells the party and retries after `retryTicks`, `maxRetries` blocked spawns in a row
+  end the run (LOSS_FORCED). One encounter at a time; a retreat leaves the pack (no refill, heal or teleport). The
+  win needs the recorded death of the final encounter's tracked boss; a boss gone without dying ends the run without
+  a win. Restart: progress saved by room key, a warning becomes dormant, an active pack is matched by UUID.
+- HUD "Find / Warning / Blocked / Fight" + the encounter name; one `[proximity]` log line per transition;
+  `/arenasld dungeon proximity <x y z>` (staff debug: state, players in triggers, live mobs with HP and summons,
+  JSON line); `/arenasld dungeon edit <id> progression|encounters|testnopayout`. The Dungeon Tool refuses doors on a
+  proximity file; triggers and alternatives are edited in the JSON.
+- **Checks**: 22 new codes (e.g. `encounter_no_triggers`, `triggers_overlap`, `final_boss_count`,
+  `doors_in_proximity`, `alternative_in_block`); a proximity file with errors doesn't start.
+- **`testNoPayout`** (any file dungeon): no completion payout, room rewards, leaderboard entry, run hooks or run
+  record/stats; proximity mobs drop no loot or XP; the cooldown still applies; one `[proximity] WIN (testNoPayout,
+  nothing paid)` line.
+- Tests: unit tests 246/246 (24 new: machine, codec, checks, run save); game tests 191/191 (4 new proximity tests).
+
 ## 4.62.0
 
 The Low findings of AUDIT.md (LeDok 2026-12-20). **Server and client**, either order: no wire format changed (protocol

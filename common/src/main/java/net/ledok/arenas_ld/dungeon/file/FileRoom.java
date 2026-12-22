@@ -61,6 +61,11 @@ public final class FileRoom implements RunRoom {
         return state;
     }
 
+    /** 4.63.0: adopts a proximity encounter's pack as the room's one wave ({@link RoomState#adoptPack}). */
+    public void adoptPack(java.util.Collection<UUID> mobs, java.util.Collection<UUID> bosses) {
+        state.adoptPack(mobs, bosses);
+    }
+
     private List<BlockPos> absolute(List<BlockPos> offsets) {
         return offsets.stream().map(anchor::offset).toList();
     }

@@ -270,6 +270,31 @@ public final class RoomState {
         host.changed();
     }
 
+    /**
+     * 4.63.0 (proximity encounters): takes a pack spawned outside the wave machine as this room's one and only wave,
+     * activated. The wave machine then tracks it as any wave: refresh, the boss-dies-adds-go rule, the clear. Mobs
+     * already tracked stay; nothing is spawned here.
+     *
+     * @param mobs   every mob of the pack (bosses included)
+     * @param bosses the pack's bosses
+     */
+    public void adoptPack(java.util.Collection<UUID> mobs, java.util.Collection<UUID> bosses) {
+        aliveMobs.addAll(mobs);
+        aliveMobs.addAll(bosses);
+        bossMobs.addAll(bosses);
+        waveNumbers.clear();
+        waveNumbers.add(1);
+        currentWaveIndex = 0;
+        nextWaveDelayTicks = -1;
+        currentWaveSize = aliveMobs.size();
+        bossInCurrentWave = !bossMobs.isEmpty();
+        surviveTicksRemaining = -1;
+        lastActivationEmpty = false;
+        cleared = false;
+        activated = true;
+        host.changed();
+    }
+
     // ---- Activation ----
 
     /**

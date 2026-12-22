@@ -118,8 +118,18 @@ public final class DungeonFileCheck {
         if (file.activity().isEmpty()) {
             report.warn("no_activity", "The file names no activity, so no instances are checked in the world");
         }
+        boolean proximity = file.isProximity();
+        Set<String> encounters = new HashSet<>(file.encounters());
         for (Map.Entry<String, DungeonFile.Room> entry : rooms.entrySet()) {
-            checkRoom(entry.getKey(), entry.getValue(), mobKnown, lootTableKnown, report);
+            String key = entry.getKey();
+            checkRoom(key, entry.getValue(), mobKnown, lootTableKnown, report, !proximity ? RoomRole.DOORS
+                : encounters.contains(key) ? RoomRole.ENCOUNTER : key.equals(file.startRoom()) ? RoomRole.START
+                : RoomRole.TRANSIT);
+        }
+        if (proximity) {
+            checkProximity(file, report);
+        } else if (!file.encounters().isEmpty()) {
+            report.warn("encounters_ignored", "The file lists encounters but its progression is doors, so they do nothing");
         }
         List<String> keys = new ArrayList<>(rooms.keySet());
         for (int a = 0; a < keys.size(); a++) {
@@ -130,6 +140,9 @@ public final class DungeonFileCheck {
                     report.warn("boxes_overlap", "Rooms %s and %s have overlapping boxes", keys.get(a), keys.get(b));
                 }
             }
+        }
+        if (proximity) {
+            return; // 4.63.0: no doors, so no door graph to check
         }
         // Connections by identical door positions. Different blocks of one doorway only match in the world check.
         Map<String, Set<String>> byDoor = new HashMap<>();
@@ -155,18 +168,50 @@ public final class DungeonFileCheck {
         }
     }
 
+    /** 4.63.0: what a room is to the run, for the checks. */
+    private enum RoomRole {
+        /** A doors file's room. */
+        DOORS,
+        /** A proximity file's encounter. */
+        ENCOUNTER,
+        /** A proximity file's start room (the entrance, not an encounter). */
+        START,
+        /** A proximity file's other rooms: transit areas that never spawn, clear or pay. */
+        TRANSIT
+    }
+
+    /** 4.63.0: the largest trigger box side, in blocks. */
+    public static final int MAX_TRIGGER_SIZE = 128;
+
     private static void checkRoom(String key, DungeonFile.Room room, Predicate<String> mobKnown,
-                                  Predicate<String> lootTableKnown, Report report) {
+                                  Predicate<String> lootTableKnown, Report report, RoomRole role) {
         var box = room.box();
         if (box.isEmpty()) {
-            report.warn("no_box", "Room %s has no box", key);
+            if (role == RoomRole.DOORS) {
+                report.warn("no_box", "Room %s has no box", key);
+            }
         } else if (room.boxGuessed()) {
             report.warn("box_guessed", "Room %s: the box was guessed by the export; check it and remove boxGuessed", key);
         }
-        if (room.doors().isEmpty()) {
-            report.error("no_doors", "Room %s has no doors, so it can never be entered or left", key);
+        if (role == RoomRole.DOORS) {
+            if (room.doors().isEmpty()) {
+                report.error("no_doors", "Room %s has no doors, so it can never be entered or left", key);
+            }
+            if (!room.triggers().isEmpty()) {
+                report.warn("triggers_ignored", "Room %s has triggers but the file's progression is doors, so they do "
+                    + "nothing", key);
+            }
+            for (DungeonFile.Spawn spawn : room.spawns()) {
+                if (!spawn.alternatives().isEmpty()) {
+                    report.warn("alternatives_ignored", "Room %s: spawn alternatives are only used by proximity "
+                        + "progression", key);
+                    break;
+                }
+            }
+        } else {
+            checkProximityRoom(key, room, report, role);
         }
-        if (room.respawns().isEmpty()) {
+        if (room.respawns().isEmpty() && role != RoomRole.TRANSIT) {
             report.warn("no_respawns", "Room %s has no respawn point (players stay where they enter, downed players "
                 + "respawn elsewhere)", key);
         }
@@ -175,7 +220,7 @@ public final class DungeonFileCheck {
                 report.warn("respawn_outside_box", "Room %s: respawn %s is outside the room's box", key, pos(respawn));
             }
         }
-        if (room.spawns().isEmpty()) {
+        if (room.spawns().isEmpty() && role == RoomRole.DOORS) {
             report.warn("no_spawns", "Room %s has no spawns, so it clears at once", key);
         }
         for (int index = 0; index < room.spawns().size(); index++) {
@@ -220,6 +265,125 @@ public final class DungeonFileCheck {
         }
     }
 
+    /** 4.63.0: one room of a proximity file. */
+    private static void checkProximityRoom(String key, DungeonFile.Room room, Report report, RoomRole role) {
+        if (!room.doors().isEmpty()) {
+            report.error("doors_in_proximity", "Room %s lists doors; a proximity file has none (remove them)", key);
+        }
+        if (role != RoomRole.ENCOUNTER) {
+            if (!room.spawns().isEmpty()) {
+                report.warn("transit_spawns", "Room %s is not an encounter, so its %s spawns never spawn", key,
+                    room.spawns().size());
+            }
+            if (!room.reward().isEmpty()) {
+                report.warn("transit_reward", "Room %s is not an encounter, so its reward is never paid", key);
+            }
+            if (!room.triggers().isEmpty()) {
+                report.warn("triggers_unused", "Room %s is not an encounter, so its triggers do nothing", key);
+            }
+            return;
+        }
+        if (room.triggers().isEmpty()) {
+            report.error("encounter_no_triggers", "Encounter %s has no triggers, so it can never start", key);
+        }
+        for (int index = 0; index < room.triggers().size(); index++) {
+            DungeonFile.Box trigger = room.triggers().get(index);
+            BlockPos min = trigger.min();
+            BlockPos max = trigger.max();
+            int largest = Math.max(max.getX() - min.getX(), Math.max(max.getY() - min.getY(), max.getZ() - min.getZ())) + 1;
+            if (largest > MAX_TRIGGER_SIZE) {
+                report.error("trigger_too_big", "Encounter %s: trigger %s is %s blocks across (at most %s)", key,
+                    index + 1, largest, MAX_TRIGGER_SIZE);
+            }
+        }
+        if (room.spawns().isEmpty()) {
+            report.error("encounter_no_spawns", "Encounter %s has no spawns (an encounter never clears on its own)", key);
+        }
+        for (int index = 0; index < room.spawns().size(); index++) {
+            DungeonFile.Spawn spawn = room.spawns().get(index);
+            if (spawn.wave() != 1) {
+                report.error("proximity_waves", "Encounter %s: spawn %s has wave %s; an encounter is one wave (1)", key,
+                    spawnLabel(index, spawn), spawn.wave());
+            }
+        }
+        RoomObjectiveConfig.Type type = room.objective().type();
+        if (type != RoomObjectiveConfig.Type.KILL_ALL && type != RoomObjectiveConfig.Type.KILL_BOSS) {
+            report.error("proximity_objective", "Encounter %s: objective %s is not supported (kill_all or kill_boss)",
+                key, type.getSerializedName());
+        }
+        if (room.objective().autoStart()) {
+            report.warn("autostart_ignored", "Encounter %s: autoStart does nothing in a proximity file", key);
+        }
+    }
+
+    /** 4.63.0: the encounter list and the final boss of a proximity file. */
+    private static void checkProximity(DungeonFile file, Report report) {
+        Map<String, DungeonFile.Room> rooms = file.rooms();
+        List<String> encounters = file.encounters();
+        if (encounters.isEmpty()) {
+            report.error("proximity_no_encounters", "A proximity file needs \"encounters\": the rooms in the order they "
+                + "are fought, the final room last");
+            return;
+        }
+        Set<String> seen = new HashSet<>();
+        for (String key : encounters) {
+            if (!rooms.containsKey(key)) {
+                report.error("encounter_unknown_room", "Encounter %s is not one of the rooms", key);
+            }
+            if (!seen.add(key)) {
+                report.error("encounter_duplicate", "Encounter %s is listed more than once", key);
+            }
+            if (key.equals(file.startRoom())) {
+                report.error("encounter_is_start", "The start room %s can't be an encounter (it is the entrance)", key);
+            }
+        }
+        if (!encounters.getLast().equals(file.finalRoom())) {
+            report.error("final_not_last", "The last encounter is %s, not the final room %s", encounters.getLast(),
+                file.finalRoom());
+        }
+        // Triggers of different encounters may not overlap: one step would start two encounters' warnings in turn.
+        List<String> keys = encounters.stream().distinct().filter(rooms::containsKey).toList();
+        for (int a = 0; a < keys.size(); a++) {
+            for (int b = a + 1; b < keys.size(); b++) {
+                if (triggersOverlap(rooms.get(keys.get(a)), rooms.get(keys.get(b)))) {
+                    report.error("triggers_overlap", "Encounters %s and %s have overlapping triggers", keys.get(a),
+                        keys.get(b));
+                }
+            }
+        }
+        // Exactly one boss, in the final encounter: the run is won by its recorded death only.
+        int bosses = 0;
+        for (Map.Entry<String, DungeonFile.Room> entry : rooms.entrySet()) {
+            for (int index = 0; index < entry.getValue().spawns().size(); index++) {
+                DungeonFile.Spawn spawn = entry.getValue().spawns().get(index);
+                if (!spawn.boss()) {
+                    continue;
+                }
+                if (entry.getKey().equals(file.finalRoom())) {
+                    bosses += spawn.mobCount();
+                } else {
+                    report.error("boss_outside_final", "Room %s: spawn %s is a boss; only the final encounter %s may "
+                        + "have one", entry.getKey(), spawnLabel(index, spawn), file.finalRoom());
+                }
+            }
+        }
+        if (rooms.containsKey(file.finalRoom()) && bosses != 1) {
+            report.error("final_boss_count", "The final encounter %s spawns %s bosses; it needs exactly one spawn with "
+                + "\"boss\": true and spawnCount 1", file.finalRoom(), bosses);
+        }
+    }
+
+    private static boolean triggersOverlap(DungeonFile.Room a, DungeonFile.Room b) {
+        for (DungeonFile.Box boxA : a.triggers()) {
+            for (DungeonFile.Box boxB : b.triggers()) {
+                if (boxA.intersects(boxB)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /** Rooms reachable from {@code start} where each set in {@code links} connects its rooms. */
     private static Set<String> reach(String start, Set<String> rooms, java.util.Collection<Set<String>> links) {
         Set<String> reached = new HashSet<>();
@@ -254,6 +418,11 @@ public final class DungeonFileCheck {
             room.respawns().forEach(respawn -> positions.add(anchor.offset(respawn)));
             for (DungeonFile.Spawn spawn : room.spawns()) {
                 spawn.mobPositions().forEach(at -> positions.add(anchor.offset(at)));
+                spawn.alternativePositions().forEach(at -> positions.add(anchor.offset(at)));
+            }
+            for (DungeonFile.Box trigger : room.triggers()) {
+                positions.add(anchor.offset(trigger.min()));
+                positions.add(anchor.offset(trigger.max()));
             }
         }
         for (BlockPos needed : positions) {
@@ -265,6 +434,10 @@ public final class DungeonFileCheck {
         }
         if (!(level.getBlockEntity(anchor) instanceof DungeonBossSpawnerBlockEntity)) {
             report.error("anchor_not_boss_spawner", "Instance %s: %s is not a dungeon boss spawner", number, pos(anchor));
+        }
+        if (file.isProximity()) {
+            checkProximityInstance(file, level, anchor, number, report);
+            return;
         }
         // Doorways, by their canonical anchor as the run graph sees them.
         Map<String, Set<String>> byDoorway = new LinkedHashMap<>();
@@ -294,6 +467,33 @@ public final class DungeonFileCheck {
                 }
             }
         }
+        checkBlocks(file, level, anchor, number, report);
+    }
+
+    /** 4.63.0: a proximity file's instance: no doors to check, the spawn spots and their alternatives are. */
+    private static void checkProximityInstance(DungeonFile file, ServerLevel level, BlockPos anchor, int number,
+                                               Report report) {
+        checkBlocks(file, level, anchor, number, report);
+        for (String key : file.encounters()) {
+            DungeonFile.Room room = file.rooms().get(key);
+            if (room == null) {
+                continue;
+            }
+            for (int index = 0; index < room.spawns().size(); index++) {
+                DungeonFile.Spawn spawn = room.spawns().get(index);
+                for (BlockPos at : spawn.alternativePositions()) {
+                    if (solid(level, anchor.offset(at))) {
+                        report.warn("alternative_in_block", "Instance %s: encounter %s spawn %s has an alternative "
+                            + "inside a block at %s", number, key, spawnLabel(index, spawn), pos(at));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /** Mobs and respawns inside blocks. */
+    private static void checkBlocks(DungeonFile file, ServerLevel level, BlockPos anchor, int number, Report report) {
         for (Map.Entry<String, DungeonFile.Room> entry : file.rooms().entrySet()) {
             DungeonFile.Room room = entry.getValue();
             for (int index = 0; index < room.spawns().size(); index++) {

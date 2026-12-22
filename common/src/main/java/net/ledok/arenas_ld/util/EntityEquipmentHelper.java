@@ -26,6 +26,8 @@ public final class EntityEquipmentHelper {
      * rotten flesh, …) are suppressed. Read by {@code LivingEntityMixin#dropFromLootTable}.
      */
     public static final String NO_NATURAL_LOOT_TAG = "arenas_ld_no_loot";
+    /** 4.63.0: the mob drops no experience (a {@code testNoPayout} dungeon file's mobs). */
+    public static final String NO_EXPERIENCE_TAG = "arenas_ld_no_xp";
 
     /**
      * Scoreboard tag marking a mob spawned and tracked by a run (dungeon room, arena wave, raid

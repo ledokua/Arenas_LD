@@ -17,11 +17,11 @@
     },
     "startRoom": {
       "type": "string",
-      "description": "Key of the room entered first; it needs a door of its own (the way in)."
+      "description": "Key of the room entered first. Doors mode: it needs a door of its own (the way in). Proximity mode: the entrance (no spawns needed, not an encounter)."
     },
     "finalRoom": {
       "type": "string",
-      "description": "Key of the room whose clear wins the run."
+      "description": "Key of the room whose clear wins the run. Proximity mode: the last encounter; only the recorded death of its boss wins."
     },
     "rooms": {
       "type": "object",
@@ -35,6 +35,70 @@
       "type": "boolean",
       "default": false,
       "description": "4.59.0: the run starts with a START button (any party member; a 3 s countdown, then the start room's way in opens with its first wave) instead of the walk-in lock-in. No teleport inside the dungeon."
+    },
+    "progression": {
+      "type": "string",
+      "enum": [
+        "doors",
+        "proximity"
+      ],
+      "default": "doors",
+      "description": "4.63.0: \"doors\" (the door graph, lock-in) or \"proximity\": no doors; the encounters spawn in order when the party walks into their triggers. See docs/DUNGEON-FILES.md#proximity-progression-4630."
+    },
+    "encounters": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true,
+      "description": "4.63.0, proximity: the encounter rooms in the order they are fought; the last is finalRoom; startRoom is not one. Ignored (warning) in doors mode."
+    },
+    "proximity": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "4.63.0, proximity: the activation policy.",
+      "properties": {
+        "warningTicks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1200,
+          "default": 60,
+          "description": "The warning (markers, \"Get ready\") before the spawn, in ticks."
+        },
+        "checkInterval": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 5,
+          "description": "Ticks between presence checks."
+        },
+        "minPlayers": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64,
+          "default": 1,
+          "description": "Eligible players inside a trigger needed to start the warning."
+        },
+        "retryTicks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1200,
+          "default": 40,
+          "description": "The wait after a blocked spawn before a fresh warning may start."
+        },
+        "maxRetries": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 5,
+          "description": "Blocked spawns in a row before the run ends without a win."
+        }
+      }
+    },
+    "testNoPayout": {
+      "type": "boolean",
+      "default": false,
+      "description": "4.63.0: a test run that pays nothing (no completion payout, room rewards, leaderboard, run hooks or run stats; proximity mobs drop no loot or XP). The instance cooldown still applies."
     }
   },
   "$defs": {
@@ -95,6 +159,18 @@
           "items": {
             "$ref": "#/$defs/spawn"
           }
+        },
+        "triggers": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/pos"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "4.63.0, proximity: boxes (two corner blocks each, inclusive, any order) tested against a player's feet block; one inside starts this encounter when it is the current one. At most 128 blocks a side; encounters' triggers may not overlap."
         }
       }
     },
@@ -308,6 +384,13 @@
           "type": "boolean",
           "default": false,
           "description": "A boss: when every boss of a wave dies, the wave's adds go too."
+        },
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pos"
+          },
+          "description": "4.63.0, proximity: backup mob spots relative to \"at\", one mob each, used when a mob's own spot is blocked."
         }
       }
     }

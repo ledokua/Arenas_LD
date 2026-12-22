@@ -59,6 +59,11 @@ class DungeonFileTest {
         }
         """;
 
+    /** The 4.52.0 example (a doors file), for the 4.63.0 tests. */
+    static String exampleJson() {
+        return EXAMPLE;
+    }
+
     private static DungeonFile parse(String json) {
         return DungeonFile.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(json)).getOrThrow();
     }

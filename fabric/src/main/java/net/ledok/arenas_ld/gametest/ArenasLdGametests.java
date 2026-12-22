@@ -242,6 +242,27 @@ public final class ArenasLdGametests implements FabricGameTest {
         net.ledok.arenas_ld.gametest.FileDungeonRunGameTests.startButtonRun(helper);
     }
 
+    // 4.63.0 proximity progression; own batch: their mobs and players stay in their own test spaces.
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 900, batch = "proximity_dungeon")
+    public void proximityEncounters(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ProximityDungeonGameTests.encounters(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 300, batch = "proximity_dungeon")
+    public void proximityEligibility(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ProximityDungeonGameTests.eligibility(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 300, batch = "proximity_dungeon")
+    public void proximityBossMissing(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ProximityDungeonGameTests.bossMissing(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 400, batch = "proximity_dungeon")
+    public void proximityBlockedSpots(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ProximityDungeonGameTests.blockedSpots(helper);
+    }
+
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
     public void fileRaid(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.RaidFileGameTests.fileRaid(helper);

@@ -183,6 +183,10 @@ public abstract class LivingEntityRunStatsMixin implements RunStatsHolder {
 
     @Inject(method = "die", at = @At("HEAD"))
     private void arenasLd$died(DamageSource source, CallbackInfo ci) {
+        if (!dead) {
+            // 4.63.0: a proximity encounter's mob died (the run confirms it); one map lookup while none is watched.
+            net.ledok.arenas_ld.dungeon.proximity.ProximityDeaths.onDeath((LivingEntity) (Object) this);
+        }
         if (arenasLd$runStats instanceof RunStats stats && !dead) {
             RunStats.onMobDied((LivingEntity) (Object) this, stats, source);
         } else if (arenasLd$runStats instanceof PlayerCounters && !dead) {

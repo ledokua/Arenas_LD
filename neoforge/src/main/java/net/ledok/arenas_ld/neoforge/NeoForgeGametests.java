@@ -248,6 +248,27 @@ public final class NeoForgeGametests {
         net.ledok.arenas_ld.gametest.FileDungeonRunGameTests.startButtonRun(helper);
     }
 
+    // 4.63.0 proximity progression; own batch: their mobs and players stay in their own test spaces.
+    @GameTest(template = "empty", timeoutTicks = 900, batch = "proximity_dungeon")
+    public static void proximityEncounters(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ProximityDungeonGameTests.encounters(helper);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 300, batch = "proximity_dungeon")
+    public static void proximityEligibility(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ProximityDungeonGameTests.eligibility(helper);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 300, batch = "proximity_dungeon")
+    public static void proximityBossMissing(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ProximityDungeonGameTests.bossMissing(helper);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 400, batch = "proximity_dungeon")
+    public static void proximityBlockedSpots(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ProximityDungeonGameTests.blockedSpots(helper);
+    }
+
     @GameTest(template = "empty", timeoutTicks = 200)
     public static void fileRaid(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.RaidFileGameTests.fileRaid(helper);

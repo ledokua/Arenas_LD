@@ -437,9 +437,15 @@ public final class RunMinions {
         }
     }
 
-    /** Minions drop no experience. */
+    /** Minions drop no experience, nor do mobs of a run that pays nothing (4.63.0, {@code testNoPayout}). */
     public static boolean dropsNoExperience(LivingEntity entity) {
-        return isMinion(entity);
+        return isMinion(entity) || entity.getTags().contains(EntityEquipmentHelper.NO_EXPERIENCE_TAG);
+    }
+
+    /** 4.63.0: how many minions of the top summoner {@code root} are known (loaded or on disk), for logs. */
+    public static int minionCount(UUID root) {
+        Set<UUID> minions = MINIONS.get(root);
+        return minions == null ? 0 : minions.size();
     }
 
     /** Server tick end: forgets old removals and checks the acting stack is empty. */

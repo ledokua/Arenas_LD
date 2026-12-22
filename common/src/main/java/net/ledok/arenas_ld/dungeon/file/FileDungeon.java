@@ -149,19 +149,27 @@ public final class FileDungeon {
         chunks.add(new ChunkPos(anchor));
         for (FileRoom room : byKey.values()) {
             chunks.add(new ChunkPos(room.getBlockPos()));
-            room.fileRoom().box().ifPresent(box -> {
-                BlockPos min = anchor.offset(box.min());
-                BlockPos max = anchor.offset(box.max());
-                for (int cx = min.getX() >> 4; cx <= max.getX() >> 4; cx++) {
-                    for (int cz = min.getZ() >> 4; cz <= max.getZ() >> 4; cz++) {
-                        chunks.add(new ChunkPos(cx, cz));
-                    }
-                }
-            });
+            room.fileRoom().box().ifPresent(box -> addBox(chunks, box));
+            // 4.63.0: a proximity encounter's trigger boxes and backup spawn spots are held too, so a trigger is never
+            // tested in, nor a mob spawned into, a chunk without its entities.
+            for (DungeonFile.Box trigger : room.fileRoom().triggers()) addBox(chunks, trigger);
             for (BlockPos pos : room.getDoorPositions()) chunks.add(new ChunkPos(pos));
             for (BlockPos pos : room.getRespawnPositions()) chunks.add(new ChunkPos(pos));
             for (BlockPos pos : room.mobPositions()) chunks.add(new ChunkPos(pos));
+            for (DungeonFile.Spawn spawn : room.fileRoom().spawns()) {
+                for (BlockPos pos : spawn.alternativePositions()) chunks.add(new ChunkPos(anchor.offset(pos)));
+            }
         }
         return chunks;
+    }
+
+    private void addBox(Set<ChunkPos> chunks, DungeonFile.Box box) {
+        BlockPos min = anchor.offset(box.min());
+        BlockPos max = anchor.offset(box.max());
+        for (int cx = min.getX() >> 4; cx <= max.getX() >> 4; cx++) {
+            for (int cz = min.getZ() >> 4; cz <= max.getZ() >> 4; cz++) {
+                chunks.add(new ChunkPos(cx, cz));
+            }
+        }
     }
 }

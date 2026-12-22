@@ -74,6 +74,10 @@ public final class DungeonFileCommands {
                                     ResourceLocationArgument.getId(ctx, "id"), true)))))))
             .then(newNode())
             .then(editNode())
+            // 4.63.0: the proximity run at a boss spawner (its encounter, state, triggers, live mobs).
+            .then(literal("proximity")
+                .then(argument("pos", BlockPosArgument.blockPos())
+                    .executes(ctx -> proximity(ctx.getSource(), BlockPosArgument.getBlockPos(ctx, "pos")))))
             .then(literal("unlink")
                 .then(literal("all")
                     .then(argument("activity", ResourceLocationArgument.id())
@@ -188,7 +192,35 @@ public final class DungeonFileCommands {
             .executes(ctx -> edit(ctx, file -> DungeonFileEdit.setAutoStart(file, word(ctx, "room"),
                 BoolArgumentType.getBool(ctx, "on")))))));
         id.then(literal("spawn").then(roomArg().then(number)));
+        // 4.63.0: proximity progression (the triggers and spawn alternatives are edited in the JSON).
+        id.then(literal("progression")
+            .then(literal("doors").executes(ctx -> edit(ctx, file -> DungeonFileEdit.setProgression(file,
+                DungeonFile.Progression.DOORS))))
+            .then(literal("proximity").executes(ctx -> edit(ctx, file -> DungeonFileEdit.setProgression(file,
+                DungeonFile.Progression.PROXIMITY)))));
+        id.then(literal("encounters").then(argument("rooms", StringArgumentType.greedyString())
+            .executes(ctx -> edit(ctx, file -> DungeonFileEdit.setEncounters(file,
+                List.of(StringArgumentType.getString(ctx, "rooms").trim().split("\\s+")))))));
+        id.then(literal("testnopayout").then(argument("on", BoolArgumentType.bool())
+            .executes(ctx -> edit(ctx, file -> DungeonFileEdit.setTestNoPayout(file, BoolArgumentType.getBool(ctx, "on"))))));
         return literal("edit").then(id);
+    }
+
+    /** {@code proximity <pos>}: prints the proximity run at that boss spawner, then one JSON line. */
+    private static int proximity(CommandSourceStack source, BlockPos pos) {
+        net.ledok.arenas_ld.dungeon.run.ProximityDebug.Report report =
+            net.ledok.arenas_ld.dungeon.run.ProximityDebug.describe(source.getLevel(), pos);
+        if (report == null) {
+            source.sendFailure(Component.translatableWithFallback("message.arenas_ld.dungeon_file.proximity.none",
+                "No proximity run is going on at %s (stand in its dimension).", pos.toShortString()));
+            return 0;
+        }
+        for (Component line : report.lines()) {
+            source.sendSuccess(() -> line, false);
+        }
+        String json = report.json().toString();
+        source.sendSuccess(() -> Component.literal(json).withStyle(ChatFormatting.DARK_GRAY), false);
+        return 1;
     }
 
     private static int spawn(CommandContext<CommandSourceStack> ctx, java.util.function.UnaryOperator<DungeonFile.Spawn> change) {
