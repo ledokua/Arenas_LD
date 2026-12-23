@@ -1,6 +1,7 @@
 package net.ledok.arenas_ld.util;
 
 import net.ledok.arenas_ld.ArenasLdMod;
+import net.ledok.arenas_ld.api.ArenasApi;
 import net.ledok.arenas_ld.arena.blockentity.ArenaControllerBlockEntity;
 import net.ledok.arenas_ld.arena.run.ArenaRun;
 import net.ledok.arenas_ld.dungeon.run.DungeonRun;
@@ -17,11 +18,13 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Sends each run member (dungeon, raid, arena) and each party member ({@code ArenasApi.setPartyProvider}: Eden's
@@ -34,6 +37,9 @@ public final class AllyHealthSync {
 
     /** Who is in a player's party outside runs (the player included or not); null: no parties. */
     public static volatile @Nullable Function<ServerPlayer, Collection<UUID>> partyProvider;
+
+    /** Players whose allies another mod shows ({@code ArenasApi.setAllyFramesHost}, 4.62.1); null: nobody. */
+    public static volatile @Nullable Predicate<ServerPlayer> framesHost;
 
     private static final Map<UUID, Integer> LAST = new HashMap<>();
 
@@ -48,29 +54,18 @@ public final class AllyHealthSync {
         if (server.getTickCount() % PERIOD != 0) {
             return;
         }
-        Map<UUID, Group> runOf = new HashMap<>();
-        for (DungeonRun run : ArenasLdMod.DUNGEON_MANAGER.activeRuns()) {
-            add(runOf, DownedSpectators.RunView.of(run));
-        }
-        for (RaidControllerBlockEntity.ControllerKey key : RaidControllerBlockEntity.getControllers()) {
-            ServerLevel level = server.getLevel(key.dimension());
-            if (level != null && level.getBlockEntity(key.pos()) instanceof RaidControllerBlockEntity controller) {
-                for (RaidRun run : controller.getActiveRuns().values()) {
-                    add(runOf, DownedSpectators.RunView.of(run));
-                }
-            }
-        }
-        for (ArenaControllerBlockEntity.ControllerKey key : ArenaControllerBlockEntity.getControllers()) {
-            ServerLevel level = server.getLevel(key.dimension());
-            if (level != null && level.getBlockEntity(key.pos()) instanceof ArenaControllerBlockEntity controller) {
-                for (ArenaRun run : controller.getActiveRuns().values()) {
-                    add(runOf, DownedSpectators.RunView.of(run));
-                }
-            }
-        }
+        Predicate<ServerPlayer> host = framesHost;
+        Map<UUID, Group> runOf = null; // built for the first viewer who needs it
         long now = server.overworld().getGameTime();
         Function<ServerPlayer, Collection<UUID>> parties = partyProvider;
         for (ServerPlayer viewer : server.getPlayerList().getPlayers()) {
+            if (host != null && shownByHost(host, viewer)) {
+                send(viewer, List.of()); // clears a sidebar shown before
+                continue;
+            }
+            if (runOf == null) {
+                runOf = groups(server);
+            }
             List<AllyHealthPayload.Ally> allies = new ArrayList<>();
             Group group = runOf.get(viewer.getUUID());
             if (group != null) {
@@ -99,12 +94,66 @@ public final class AllyHealthSync {
         LAST.keySet().removeIf(uuid -> server.getPlayerList().getPlayer(uuid) == null);
     }
 
+    /** A failing host shows nothing, so the sidebar stays. */
+    private static boolean shownByHost(Predicate<ServerPlayer> host, ServerPlayer viewer) {
+        try {
+            return host.test(viewer);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Everyone still in a dungeon, raid or arena run, with their run. */
+    private static Map<UUID, Group> groups(MinecraftServer server) {
+        Map<UUID, Group> runOf = new HashMap<>();
+        for (DungeonRun run : ArenasLdMod.DUNGEON_MANAGER.activeRuns()) {
+            add(runOf, DownedSpectators.RunView.of(run));
+        }
+        for (RaidControllerBlockEntity.ControllerKey key : RaidControllerBlockEntity.getControllers()) {
+            ServerLevel level = server.getLevel(key.dimension());
+            if (level != null && level.getBlockEntity(key.pos()) instanceof RaidControllerBlockEntity controller) {
+                for (RaidRun run : controller.getActiveRuns().values()) {
+                    add(runOf, DownedSpectators.RunView.of(run));
+                }
+            }
+        }
+        for (ArenaControllerBlockEntity.ControllerKey key : ArenaControllerBlockEntity.getControllers()) {
+            ServerLevel level = server.getLevel(key.dimension());
+            if (level != null && level.getBlockEntity(key.pos()) instanceof ArenaControllerBlockEntity controller) {
+                for (ArenaRun run : controller.getActiveRuns().values()) {
+                    add(runOf, DownedSpectators.RunView.of(run));
+                }
+            }
+        }
+        return runOf;
+    }
+
+    /** {@link ArenasApi#runAllies}: everyone still in a run with the whole run; a run's members share one list. */
+    public static Map<UUID, List<ArenasApi.RunAlly>> runAllies(MinecraftServer server) {
+        long now = server.overworld().getGameTime();
+        Map<Group, List<ArenasApi.RunAlly>> lists = new IdentityHashMap<>();
+        Map<UUID, List<ArenasApi.RunAlly>> result = new HashMap<>();
+        groups(server).forEach((player, group) -> result.put(player, lists.computeIfAbsent(group, run -> {
+            List<ArenasApi.RunAlly> members = new ArrayList<>();
+            for (RunParticipant participant : run.participants().values()) {
+                AllyHealthPayload.Ally ally = runAlly(server, run, participant, now);
+                members.add(new ArenasApi.RunAlly(ally.uuid(), ally.name(),
+                    ArenasApi.AllyState.valueOf(ally.state().name()), ally.seconds()));
+            }
+            return List.copyOf(members);
+        })));
+        return result;
+    }
+
     private static void add(Map<UUID, Group> runOf, DownedSpectators.RunView view) {
         Map<UUID, RunParticipant> participants = new LinkedHashMap<>(view.participants().get());
         Group group = new Group(participants, view);
-        for (UUID uuid : participants.keySet()) {
-            runOf.putIfAbsent(uuid, group);
-        }
+        participants.forEach((uuid, participant) -> {
+            // Who left (/exit, offline too long) is home again, maybe in another run already.
+            if (participant.status() != RunParticipant.ParticipantStatus.REMOVED) {
+                runOf.putIfAbsent(uuid, group);
+            }
+        });
     }
 
     private static AllyHealthPayload.Ally runAlly(MinecraftServer server, Group group, RunParticipant participant, long now) {
