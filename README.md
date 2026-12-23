@@ -1049,10 +1049,14 @@ leaderboard. **Losing** is the timer expiring, the boss vanishing, or everyone b
 boss is despawned and nothing is paid.
 
 Downed players drop to 1 HP as spectators and return in Adventure at the nearest respawn point
-(or the entrance) after the controller's respawn time. In hardcore, a lethal hit — **or a disconnect** —
-puts them out at once: they spectate the party without respawning, are revived and rewarded if it wins, and the
-raid is lost when everyone is out. A disconnected player still has the usual grace window to come back (as a
-spectator); past it they are removed and get nothing.
+(or the entrance) after the controller's respawn time. In hardcore, a lethal hit puts them out at once: they
+spectate the party without respawning, are revived and rewarded if it wins, and the raid is lost when everyone is out.
+
+A player who disconnects in the fight costs the party the death time penalty (not in hardcore), waits out a respawn
+when they are back, and is removed with nothing past the usual grace window. **In hardcore** (4.62.2, raids and arenas)
+they have 60 seconds: back in time, they stand at the respawn point with the health they left with; after that they are
+out as if they fell (raid: they can still come back within the grace window to spectate) or out of the run (arena). A
+server restart doesn't count, and before the boss the 60 seconds don't run.
 
 ### Raid Controller settings
 
@@ -2118,7 +2122,7 @@ For developers: `./gradlew :fabric:runGametestServer` runs the game tests on a h
 `fabric/build/gametest-report.xml`. `-PgametestSkipSlow=true` passes the long boss minion tests (evoker, lich) at
 once; CI runs it that way after the build, as a non-blocking step, and uploads the report. The 4.47.0 restart tests
 cover a controller's save and reload, dungeon and raid disconnect grace (back in time, and past it), a run ending
-while its player is offline, and the store that sends such players home on their next login.
+while its player is offline, a hardcore raider who drops (4.62.2), and the store that sends such players home on their next login.
 
 ## License
 

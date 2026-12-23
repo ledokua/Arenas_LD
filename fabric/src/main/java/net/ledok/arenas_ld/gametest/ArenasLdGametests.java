@@ -732,6 +732,11 @@ public final class ArenasLdGametests implements FabricGameTest {
         net.ledok.arenas_ld.gametest.RestartGameTests.raidDisconnectGrace(helper);
     }
 
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 1600)
+    public void restartRaidHardcoreAway(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RestartGameTests.raidHardcoreAway(helper);
+    }
+
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 300)
     public void restartRaidGraceExpires(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.RestartGameTests.raidGraceExpires(helper);

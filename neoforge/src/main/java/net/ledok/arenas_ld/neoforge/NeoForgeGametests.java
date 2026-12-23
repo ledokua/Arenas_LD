@@ -700,6 +700,12 @@ public final class NeoForgeGametests {
             net.ledok.arenas_ld.gametest.RestartGameTests::raidDisconnectGrace);
     }
 
+    @GameTest(template = "empty", timeoutTicks = 1600)
+    public static void restartRaidHardcoreAway(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RestartGameTests.withPayloads(helper, NeoForgeGametests::acceptModPayloads,
+            net.ledok.arenas_ld.gametest.RestartGameTests::raidHardcoreAway);
+    }
+
     @GameTest(template = "empty", timeoutTicks = 300)
     public static void restartRaidGraceExpires(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.RestartGameTests.withPayloads(helper, NeoForgeGametests::acceptModPayloads,

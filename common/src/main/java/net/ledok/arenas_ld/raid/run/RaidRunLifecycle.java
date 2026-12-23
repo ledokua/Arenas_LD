@@ -1175,24 +1175,27 @@ public final class RaidRunLifecycle {
         forgetStartPrompt(run, player.getUUID(), player); // audit L4: shown again (or the chat line) on their return
 
         // Every player is disconnected when the server stops: that is no rage-quit, so it neither
-        // counts as a hardcore death (wiping every hardcore raid on restart) nor costs time.
+        // counts towards a hardcore death (wiping every hardcore raid on restart) nor costs time.
         boolean serverStopping = !world.getServer().isRunning();
-        if (run.hardcoreEnabled() && !serverStopping && !run.downedPlayers().containsKey(player.getUUID())) {
-            // Hardcore: leaving mid-fight counts as dying (out, no respawn); then the usual disconnect grace.
-            run.updateParticipant(participant.downed(world.getGameTime()));
-            run.setDowned(DownedPlayer.out(player.getUUID()));
-        }
-
         run.markDisconnected(player.getUUID(), world.getGameTime());
+        // Hardcore (4.62.2): held like anyone who drops, and out once they are away too long (tickDisconnectedPlayers).
+        boolean hardcoreAway = run.hardcoreEnabled() && !serverStopping && !run.downedPlayers().containsKey(player.getUUID());
+        if (hardcoreAway) {
+            run.markHardcoreAway(player.getUUID(), world.getGameTime());
+        }
         controller.setChanged(); // after the last tick at shutdown, so it reaches the save
         if (!run.downedPlayers().containsKey(player.getUUID())) {
             run.updateParticipant(participant.withStatus(ParticipantStatus.DOWNED, world.getGameTime()));
-            if (run.resolvedTierConfig().raidTimeSeconds() > 0 && !serverStopping) {
+            if (run.resolvedTierConfig().raidTimeSeconds() > 0 && !serverStopping && !hardcoreAway) {
                 run.setTimerTicks(Math.max(0, run.timerTicks() - resolveDeathTimePenaltyTicks(controller)));
             }
             run.setDowned(new DownedPlayer(player.getUUID(), ownRespawnWait(controller, participant.deaths())));
         }
-        int graceSeconds = Math.max(0, controller.getDisconnectGraceTicks() / 20);
+        int graceTicks = controller.getDisconnectGraceTicks();
+        if (hardcoreAway) {
+            graceTicks = Math.min(graceTicks, net.ledok.arenas_ld.dungeon.run.RunCore.HARDCORE_REJOIN_TICKS);
+        }
+        int graceSeconds = Math.max(0, graceTicks / 20);
         broadcastToParty(world, run, Component.translatable(
             "message.arenas_ld.raid.party_disconnected", participant.playerName(), graceSeconds)
             .withStyle(ChatFormatting.YELLOW), player.getUUID());
@@ -1203,6 +1206,7 @@ public final class RaidRunLifecycle {
         RunParticipant participant = run.participants().get(player.getUUID());
         if (participant == null) return;
 
+        boolean hardcoreAway = run.isHardcoreAway(player.getUUID());
         run.clearDisconnected(player.getUUID());
 
         // Stayed offline past the disconnect-grace window: tickDisconnectedPlayers already
@@ -1227,9 +1231,27 @@ public final class RaidRunLifecycle {
         }
 
         DownedPlayer downed = run.downedPlayers().get(player.getUUID());
+        if (hardcoreAway && downed != null && !downed.isOut()) {
+            // Hardcore, back in time: into the fight at once, with the health they left with (as in dungeons), so a
+            // relog at low health can't replace a death by a respawn.
+            float health = player.getHealth();
+            if (respawnAtEntrance(world, run, player)) {
+                run.clearDowned(player.getUUID());
+                player.setHealth(Math.clamp(health, 1.0F, player.getMaxHealth()));
+                broadcastToParty(world, run, Component.translatable(
+                    "message.arenas_ld.raid.party_reconnected", participant.playerName())
+                    .withStyle(ChatFormatting.GREEN), player.getUUID());
+                return;
+            }
+        }
         if (downed == null) {
             downed = new DownedPlayer(player.getUUID(), ownRespawnWait(controller, participant.deaths()));
             run.setDowned(downed);
+        }
+        if (hardcoreAway && downed.isOut()) {
+            // With fallbacks: a client older than 4.62.2 doesn't have this text.
+            player.sendSystemMessage(net.ledok.arenas_ld.util.ServerTexts.withFallbacks(
+                Component.translatable("message.arenas_ld.run.hardcore_away").withStyle(ChatFormatting.RED)));
         }
         player.setGameMode(GameType.SPECTATOR);
         player.setHealth(player.getMaxHealth());
@@ -1302,9 +1324,31 @@ public final class RaidRunLifecycle {
         long now = world.getGameTime();
         int grace = controller.getDisconnectGraceTicks();
         for (Map.Entry<UUID, Long> entry : new HashMap<>(run.disconnectedAt()).entrySet()) {
-            if (now - entry.getValue() <= grace) continue;
+            if (now - entry.getValue() <= grace) {
+                tickHardcoreAway(world, run, entry.getKey(), now);
+                continue;
+            }
             net.ledok.arenas_ld.util.RunExit.expire(world.getServer(), entry.getKey(), exitAdapter(world, controller, run));
         }
+    }
+
+    /**
+     * Hardcore (4.62.2): a player away too long is out like after a hardcore death: no respawn, still in the raid (back
+     * within the usual grace, they watch; a win revives and rewards them). Before the boss the time doesn't run.
+     */
+    private static void tickHardcoreAway(ServerLevel world, RaidRun run, UUID uuid, long now) {
+        if (!run.isHardcoreAway(uuid)) return;
+        if (run.bossUuid() == null) {
+            run.markHardcoreAway(uuid, now);
+            return;
+        }
+        RunParticipant participant = run.participants().get(uuid);
+        DownedPlayer downed = run.downedPlayers().get(uuid);
+        if (participant == null || downed != null && downed.isOut() || !run.isHardcoreAwayOver(uuid, now)) return;
+        run.updateParticipant(participant.downed(now));
+        run.setDowned(DownedPlayer.out(uuid));
+        broadcastToParty(world, run, net.ledok.arenas_ld.util.ServerTexts.withFallbacks(Component.translatable(
+            "message.arenas_ld.run.hardcore_away_party", participant.playerName()).withStyle(ChatFormatting.RED)), uuid);
     }
 
     /**

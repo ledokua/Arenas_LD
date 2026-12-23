@@ -307,6 +307,44 @@ public final class RestartGameTests {
     }
 
     /**
+     * 4.62.2, hardcore: a player who drops is held, not out. Back in time they stand in the fight again with the health
+     * they left with; away longer than {@link net.ledok.arenas_ld.dungeon.run.RunCore#HARDCORE_REJOIN_TICKS} they are
+     * out, which loses a one-player raid.
+     */
+    public static void raidHardcoreAway(GameTestHelper helper) {
+        RaidSetup setup = raidSetup(helper);
+        helper.runAfterDelay(3, () -> {
+            RaidControllerBlockEntity controller = setup.controller(helper);
+            controller.setDisconnectGraceTicks(20 * 60 * 5);
+            ServerPlayer player = startRaid(helper, setup, controller, true);
+            UUID uuid = player.getUUID();
+            RaidRun run = controller.getActiveRuns().get(setup.key());
+            helper.assertTrue(run.hardcoreEnabled(), "a hardcore raid");
+            player.setHealth(3.0F);
+            disconnect(player);
+            helper.assertTrue(run.disconnectedAt().containsKey(uuid) && run.downedPlayers().containsKey(uuid)
+                && !run.downedPlayers().get(uuid).isOut(), "held, not out: " + run.downedPlayers().get(uuid));
+            helper.runAfterDelay(20, () -> {
+                ServerPlayer back = survivalPlayer(helper, setup.home(), uuid);
+                whenTrue(helper, 40, () -> !run.disconnectedAt().containsKey(uuid), "the return is noticed", () -> {
+                    helper.assertTrue(run.participants().get(uuid).status() == ParticipantStatus.ACTIVE
+                        && !run.downedPlayers().containsKey(uuid)
+                        && back.gameMode.getGameModeForPlayer() == GameType.ADVENTURE, "back in the fight: "
+                        + run.participants().get(uuid) + " " + back.gameMode.getGameModeForPlayer());
+                    helper.assertTrue(back.getHealth() < 10.0F, "no heal for a relog: " + back.getHealth());
+                    disconnect(back);
+                    helper.runAfterDelay(net.ledok.arenas_ld.dungeon.run.RunCore.HARDCORE_REJOIN_TICKS - 100, () -> {
+                        helper.assertTrue(run.outcome() == net.ledok.arenas_ld.raid.run.RaidOutcome.IN_PROGRESS
+                            && !run.downedPlayers().get(uuid).isOut(), "still time to come back: " + run.outcome());
+                        whenTrue(helper, 200, () -> run.outcome() != net.ledok.arenas_ld.raid.run.RaidOutcome.IN_PROGRESS,
+                            "away too long: out, and the raid is lost", helper::succeed);
+                    });
+                });
+            });
+        });
+    }
+
+    /**
      * 4.60.4 (audit H3): BusyLib's busy marks live in memory only, so a restart drops them. A raid or arena player who
      * reconnects into a restored run is busy again (dungeons always were).
      */
@@ -611,6 +649,11 @@ public final class RestartGameTests {
 
     /** Starts a one-player raid (an iron golem boss held still, as raidBossChunks); the player stood at home before. */
     private static ServerPlayer startRaid(GameTestHelper helper, RaidSetup setup, RaidControllerBlockEntity controller) {
+        return startRaid(helper, setup, controller, false);
+    }
+
+    private static ServerPlayer startRaid(GameTestHelper helper, RaidSetup setup, RaidControllerBlockEntity controller,
+                                          boolean hardcore) {
         ServerLevel level = helper.getLevel();
         BlockPos spawnerPos = setup.key().pos();
         RaidBossSpawnerBlockEntity spawner = (RaidBossSpawnerBlockEntity) blockEntity(level, spawnerPos);
@@ -620,8 +663,9 @@ public final class RestartGameTests {
         helper.assertTrue(controller.addInstance(spawnerPos, level.dimension()), "instance linked");
         ServerPlayer player = survivalPlayer(helper, setup.home());
         try {
-            helper.assertTrue(controller.createLobby(player) && controller.toggleReady(player) && controller.startRaid(player),
-                "the raid starts");
+            helper.assertTrue(controller.createLobby(player) && (!hardcore || controller.setLobbyModifier(player,
+                net.ledok.arenas_ld.rewards.RunModifierCatalog.HARDCORE, true))
+                && controller.toggleReady(player) && controller.startRaid(player), "the raid starts");
             RaidRun run = controller.getActiveRuns().get(setup.key());
             helper.assertTrue(run != null && run.bossUuid() != null, "the raid has a boss");
             Entity boss = level.getEntity(run.bossUuid());
@@ -679,9 +723,8 @@ public final class RestartGameTests {
     /**
      * Drops the player's connection the way a kick does: the channel closes and the connection handles the
      * disconnection, so the loader's disconnect event fires (every run system's listener runs) and the player leaves
-     * the player list. Fabric fires its event from the connection's disconnect handling, so neither
-     * {@code PlayerList.remove} nor calling the listener's {@code onDisconnect} directly reaches it; NeoForge fires
-     * its event from {@code PlayerList.remove}, which this path also runs.
+     * the player list. Both loaders fire PLAYER_DISCONNECT from {@code PlayerList.remove} (Fabric since 4.62.2, by a
+     * mixin), which this path runs.
      */
     private static void disconnect(ServerPlayer player) {
         player.connection.disconnect(Component.literal("gametest disconnect"));

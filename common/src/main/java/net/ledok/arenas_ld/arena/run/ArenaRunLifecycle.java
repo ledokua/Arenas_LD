@@ -1227,13 +1227,12 @@ public final class ArenaRunLifecycle {
         if (player == null || run == null) return;
         RunParticipant participant = run.participants().get(player.getUUID());
         if (participant == null || participant.status() == ParticipantStatus.REMOVED) return;
-        // The disconnect every player gets when the server stops is no rage-quit: not a hardcore death.
-        if (run.hardcoreEnabled() && world.getServer().isRunning()) {
-            run.clearDisconnected(player.getUUID());
-            handlePlayerHardcoreDeath(world, controller, run, player);
-            return;
-        }
         run.markDisconnected(player.getUUID(), world.getGameTime());
+        // Hardcore (4.62.2): held like anyone who drops, and out of the run once they are away too long
+        // (tickDisconnectedPlayers). The disconnect every player gets when the server stops is no rage-quit.
+        if (run.hardcoreEnabled() && world.getServer().isRunning()) {
+            run.markHardcoreAway(player.getUUID(), world.getGameTime());
+        }
         controller.setChanged(); // after the last tick at shutdown, so it reaches the save
         if (!run.downedPlayers().containsKey(player.getUUID())) {
             run.updateParticipant(participant.withStatus(ParticipantStatus.DOWNED, world.getGameTime()));
@@ -1246,6 +1245,7 @@ public final class ArenaRunLifecycle {
         RunParticipant participant = run.participants().get(player.getUUID());
         if (participant == null) return;
         boolean wasAway = run.disconnectedAt().containsKey(player.getUUID());
+        boolean hardcoreAway = run.isHardcoreAway(player.getUUID());
         run.clearDisconnected(player.getUUID());
         if (participant.status() == ParticipantStatus.REMOVED) {
             run.clearDowned(player.getUUID());
@@ -1271,14 +1271,17 @@ public final class ArenaRunLifecycle {
             .filter(p -> p.status() != ParticipantStatus.REMOVED && !p.playerUuid().equals(player.getUUID()))
             .noneMatch(p -> world.getServer().getPlayerList().getPlayer(p.playerUuid()) != null);
         ArenaSpawnerBlockEntity spawner = spawnerFor(world, run);
-        if (wasAway && partyAway && spawner != null) {
+        if (wasAway && (partyAway || hardcoreAway) && spawner != null) {
             // The whole party was away and the run held still. Nobody is standing to be revived
             // with, and coming back downed as the only one here would read as a wipe: back in now.
+            // Hardcore, back in time: in now too, with the health they left with (as in dungeons), so a relog at low
+            // health can't replace a death by a revive.
+            float health = hardcoreAway ? Math.clamp(player.getHealth(), 1.0F, player.getMaxHealth()) : player.getMaxHealth();
             run.clearDowned(player.getUUID());
             run.updateParticipant(participant.withStatus(ParticipantStatus.ACTIVE, world.getGameTime()));
             net.ledok.arenas_ld.util.DownedSpectators.release(player);
             player.setGameMode(run.survivalMode() ? GameType.SURVIVAL : GameType.ADVENTURE);
-            player.setHealth(player.getMaxHealth());
+            player.setHealth(health);
             teleportToRespawn(world, run, spawner, player);
             return;
         }
@@ -1322,7 +1325,7 @@ public final class ArenaRunLifecycle {
         long now = world.getGameTime();
         int grace = controller.getDisconnectGraceTicks();
         for (Map.Entry<UUID, Long> entry : new HashMap<>(run.disconnectedAt()).entrySet()) {
-            if (now - entry.getValue() <= grace) continue;
+            if (now - entry.getValue() <= grace && !run.isHardcoreAwayOver(entry.getKey(), now)) continue;
             // Since 4.47.0 the way home is persisted now (sent home on login), as in dungeons and raids,
             // instead of waiting in the run for the reconnect or the run's end; the party is told.
             net.ledok.arenas_ld.util.RunExit.expire(world.getServer(), entry.getKey(), exitAdapter(world, controller, run));

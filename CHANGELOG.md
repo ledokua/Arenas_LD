@@ -1,5 +1,21 @@
 # Changelog
 
+## 4.63.2
+
+Leaving the server during a run is handled on the server thread (Fabric). **Server only**; no
+wire format changed. The same as 4.62.2, on 4.63.1 (proximity). NeoForge already worked this way.
+
+- Fixed: when a connection dropped, Fabric reported it on the network thread, where no run controller can be read:
+  - dungeons told the party "0s to rejoin" instead of the real time, and the run changed next to the server tick;
+  - raids and arenas skipped their disconnect handling; only the check for players without a disconnect record (4.61.0)
+    caught them.
+- **Hardcore raids and arenas** (LeDok 2026-12-23): a player who disconnects has 60 seconds to come back, standing at
+  the respawn point with the health they left with. After that they are out: a raider as if they fell (they can come back
+  to spectate and are rewarded if the party wins), an arena player out of the run. A server restart doesn't count.
+  Dungeons keep the usual grace.
+- **What else players will notice**, as the README already said: leaving a timed raid (not hardcore) takes the death time
+  penalty off the timer, and the raid party is told how long the player has to rejoin.
+
 ## 4.63.1
 
 API for a mod that shows allies' health itself (Eden_LD's ally frames, player suggestion 57). **Server only**; no wire

@@ -208,6 +208,8 @@
   "message.arenas_ld.dungeon.loss_timeout": "Провал підземелля — час вичерпано.",
   "message.arenas_ld.run.hardcore_out": "Хардкор: ви впали. Ви вибули з бою й спостерігаєте за загоном; якщо він переможе, вас відродить і ви теж отримаєте нагороди.",
   "message.arenas_ld.run.hardcore_out_party": "%s впав (хардкор) і вибув з бою.",
+  "message.arenas_ld.run.hardcore_away": "Хардкор: вас не було надто довго. Ви вибули з бою й спостерігаєте за загоном; якщо він переможе, вас відродить і ви теж отримаєте нагороди.",
+  "message.arenas_ld.run.hardcore_away_party": "%s не повернувся вчасно (хардкор) і вибув з бою.",
   "message.arenas_ld.dungeon.loss_wiped": "Підземелля провалено — увесь загін загинув.",
   "message.arenas_ld.dungeon.loss_abandoned": "Провал підземелля — не залишилося учасників.",
   "message.arenas_ld.dungeon.loss_forced": "Підземелля завершено адміністратором.",
