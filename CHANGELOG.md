@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.63.1
+
+API for a mod that shows allies' health itself (Eden_LD's ally frames, player suggestion 57). **Server only**; no wire
+format changed (protocol stays 1). The same as 4.62.1, on 4.63.0 (proximity).
+
+- `ArenasApi.runAllies(server)`: every player in a run with all members of it and their state (alive, downed with the
+  seconds left, out, offline).
+- `ArenasApi.setAllyFramesHost(predicate)`: those players get no Arenas ally sidebar, in runs and parties. Without a
+  host the sidebar stays.
+- Fixed: a player who left a run (`/exit`, or offline too long) kept seeing its members in the ally sidebar until that
+  run ended, even from another run. They see their party or new run now.
+
 ## 4.63.0
 
 Proximity progression for file dungeons (opt-in, `"progression": "proximity"`). **Server and client**, either order:

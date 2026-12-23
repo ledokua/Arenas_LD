@@ -17,6 +17,7 @@ import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -391,6 +392,38 @@ public final class ArenasApi {
      */
     public static void setPartyProvider(@Nullable java.util.function.Function<ServerPlayer, java.util.Collection<UUID>> party) {
         net.ledok.arenas_ld.util.AllyHealthSync.partyProvider = party;
+    }
+
+    /** How a run member is (4.62.1). */
+    public enum AllyState {
+        ALIVE,
+        /** Waiting to come back ({@link RunAlly#secondsLeft}). */
+        DOWNED,
+        /** Out of the run for good. */
+        OUT,
+        OFFLINE
+    }
+
+    /** One member of a run (4.62.1); {@code secondsLeft}: for DOWNED, until they're back; -1 unknown. */
+    public record RunAlly(UUID player, String name, AllyState state, int secondsLeft) {
+    }
+
+    /**
+     * 4.62.1: everyone still in a dungeon, raid or arena run, each with all members of their run (themself included,
+     * and those who left, as OUT; the members share one list). Nobody in a run: an empty map. For a mod that shows
+     * allies itself ({@link #setAllyFramesHost}). Walks the active runs: ask once for everybody, a few times a second
+     * at most, on the server thread.
+     */
+    public static Map<UUID, List<RunAlly>> runAllies(MinecraftServer server) {
+        return net.ledok.arenas_ld.util.AllyHealthSync.runAllies(server);
+    }
+
+    /**
+     * 4.62.1: players for whom {@code shown} is true see their allies' health in another mod (Eden_LD's ally frames),
+     * in runs and parties: Arenas sends them no ally sidebar. Asked a few times a second per player. Null: nobody.
+     */
+    public static void setAllyFramesHost(@Nullable java.util.function.Predicate<ServerPlayer> shown) {
+        net.ledok.arenas_ld.util.AllyHealthSync.framesHost = shown;
     }
 
     /**

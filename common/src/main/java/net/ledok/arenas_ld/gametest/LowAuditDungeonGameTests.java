@@ -181,6 +181,12 @@ public final class LowAuditDungeonGameTests {
             DungeonRun run = controller.getActiveRuns().get(dbs.getBlockPos());
             check(helper, cleanup, run != null && run.startButton() == DungeonRun.START_WAITING
                 && run.participants().size() == 2, "the two-player run waits for START");
+            // 4.62.1, for Eden's ally frames: both members of the run, one shared list.
+            Map<UUID, List<ArenasApi.RunAlly>> allies = ArenasApi.runAllies(server);
+            List<ArenasApi.RunAlly> both = allies.get(owner.getUUID());
+            check(helper, cleanup, both != null && both == allies.get(member.getUUID()) && both.size() == 2
+                && both.stream().allMatch(ally -> ally.state() == ArenasApi.AllyState.ALIVE && ally.secondsLeft() == -1),
+                "runAllies has both members alive: " + both);
             whenTrue(helper, cleanup, 40, () -> shown.containsKey(owner.getUUID()) && shown.containsKey(member.getUUID()),
                 () -> "both see the START prompt: " + shown.keySet(), () -> {
                 ResourceLocation id = shown.get(owner.getUUID()).getFirst().id();
@@ -199,6 +205,10 @@ public final class LowAuditDungeonGameTests {
 
                 // L4: the member who leaves loses the button; the run goes on, still waiting.
                 check(helper, cleanup, DungeonRunLifecycle.exitEarly(server, member), "the member leaves");
+                Map<UUID, List<ArenasApi.RunAlly>> left = ArenasApi.runAllies(server);
+                check(helper, cleanup, !left.containsKey(member.getUUID()) && left.get(owner.getUUID()).stream()
+                    .anyMatch(ally -> ally.player().equals(member.getUUID()) && ally.state() == ArenasApi.AllyState.OUT),
+                    "runAllies: the member is out and has no run: " + left.get(owner.getUUID()));
                 check(helper, cleanup, hidden.getOrDefault(member.getUUID(), List.of()).contains(id),
                     "the member's START prompt is hidden: " + hidden);
                 check(helper, cleanup, run.phase() == DungeonPhase.RUNNING && run.startButton() == DungeonRun.START_WAITING,

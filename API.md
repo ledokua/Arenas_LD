@@ -241,6 +241,20 @@ and arena runs, so the ally HP sidebar shows them too (Eden_LD: its parties). It
 player who isn't in a run, so keep it cheap. Return the members (the player may be included); empty when none. Inside a
 run the sidebar always shows the run's members.
 
+### Showing allies yourself (4.62.1+)
+
+```java
+enum AllyState { ALIVE, DOWNED, OUT, OFFLINE }
+record RunAlly(UUID player, String name, AllyState state, int secondsLeft)   // secondsLeft: DOWNED only, -1 unknown
+Map<UUID, List<RunAlly>> ArenasApi.runAllies(MinecraftServer server)
+void ArenasApi.setAllyFramesHost(@Nullable Predicate<ServerPlayer> shown)
+```
+
+- **`runAllies`**: everyone still in a dungeon, raid or arena run, each with all members of their run (themself
+  included, and those who left, as `OUT`). Members share one list. It walks the active runs, so ask once for everybody, on the server thread.
+- **`setAllyFramesHost`**: Arenas sends players for whom it returns true no ally sidebar, in runs and in parties (Eden_LD:
+  clients that draw its ally frames).
+
 ## Lobby creation and settings for a hub (4.33.0+)
 
 For a hub's lobby browser and «Створити лобі» panel (Eden_LD):
