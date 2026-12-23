@@ -208,6 +208,8 @@
   "message.arenas_ld.dungeon.loss_timeout": "Dungeon failed — out of time.",
   "message.arenas_ld.run.hardcore_out": "Hardcore: you fell. You are out of the fight and watch your party; if they win, you are revived and get the rewards too.",
   "message.arenas_ld.run.hardcore_out_party": "%s fell (hardcore) and is out of the fight.",
+  "message.arenas_ld.run.hardcore_away": "Hardcore: you were away too long. You are out of the fight and watch your party; if they win, you are revived and get the rewards too.",
+  "message.arenas_ld.run.hardcore_away_party": "%s didn't rejoin in time (hardcore) and is out of the fight.",
   "message.arenas_ld.dungeon.loss_wiped": "Dungeon failed — the whole party fell.",
   "message.arenas_ld.dungeon.loss_abandoned": "Dungeon failed — no participants remaining.",
   "message.arenas_ld.dungeon.loss_forced": "Dungeon ended by an admin.",

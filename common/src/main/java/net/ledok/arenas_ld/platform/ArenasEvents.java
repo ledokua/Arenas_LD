@@ -28,7 +28,7 @@ public final class ArenasEvents {
 
     /** A player finished joining (still inside the join handshake — defer teleports a tick). */
     public static final List<BiConsumer<ServerPlayer, MinecraftServer>> PLAYER_JOIN = new CopyOnWriteArrayList<>();
-    /** A player is disconnecting; still in the player list. */
+    /** A player is disconnecting; on the server thread, still in the player list and not saved yet. */
     public static final List<BiConsumer<ServerPlayer, MinecraftServer>> PLAYER_DISCONNECT = new CopyOnWriteArrayList<>();
 
     public static final List<Consumer<CommandDispatcher<CommandSourceStack>>> REGISTER_COMMANDS = new CopyOnWriteArrayList<>();

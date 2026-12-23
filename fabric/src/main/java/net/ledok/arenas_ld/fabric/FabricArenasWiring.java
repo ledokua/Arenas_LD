@@ -94,8 +94,7 @@ final class FabricArenasWiring {
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
             ArenasEvents.firePlayer(ArenasEvents.PLAYER_JOIN, handler.player, server));
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
-            ArenasEvents.firePlayer(ArenasEvents.PLAYER_DISCONNECT, handler.player, server));
+        // PLAYER_DISCONNECT comes from PlayerListDisconnectMixin: Fabric's DISCONNECT event fires on the network thread.
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
             ArenasEvents.REGISTER_COMMANDS.forEach(listener -> listener.accept(dispatcher)));

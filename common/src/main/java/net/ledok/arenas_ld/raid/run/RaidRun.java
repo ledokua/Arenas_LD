@@ -282,6 +282,9 @@ public final class RaidRun {
     void clearDowned(UUID uuid) { core.clearDowned(uuid); }
     void markDisconnected(UUID uuid, long tick) { core.markDisconnected(uuid, tick); }
     void clearDisconnected(UUID uuid) { core.clearDisconnected(uuid); }
+    void markHardcoreAway(UUID uuid, long tick) { core.markHardcoreAway(uuid, tick); }
+    boolean isHardcoreAway(UUID uuid) { return core.isHardcoreAway(uuid); }
+    boolean isHardcoreAwayOver(UUID uuid, long now) { return core.isHardcoreAwayOver(uuid, now); }
 
     public Set<UUID> activeParticipantUuids() { return core.activeParticipantUuids(); }
 

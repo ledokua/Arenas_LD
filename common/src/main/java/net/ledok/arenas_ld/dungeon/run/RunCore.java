@@ -33,11 +33,19 @@ import java.util.stream.Collectors;
  */
 public final class RunCore {
 
+    /** Hardcore raids and arenas (LeDok 2026-12-23): away longer than this counts as falling. */
+    public static final int HARDCORE_REJOIN_TICKS = 60 * 20;
+
     /** In join order: the first entry is who started the run, and the HUD lists players in this order. */
     private final Map<UUID, RunParticipant> participants;
     private final Map<UUID, PlayerReturnPoint> returnPoints;
     private final Map<UUID, DownedPlayer> downedPlayers;
     private final Map<UUID, Long> disconnectedAt;
+    /**
+     * Hardcore raids and arenas (4.62.2): who dropped mid-run, and since when. Not saved on purpose: after a server
+     * restart nobody is out for being away, only the usual disconnect grace counts.
+     */
+    private final Map<UUID, Long> hardcoreAwaySince = new HashMap<>();
     /** The run modifiers the lobby picked (config run_modifiers ids), fixed at run start. */
     private final List<String> runModifiers;
     /** LuckPerms reward perks captured while each player was online in this run (see EndRewardPerks). */
@@ -92,6 +100,15 @@ public final class RunCore {
     /** True if the player is currently within their disconnect grace window. */
     public boolean isDisconnected(UUID uuid) { return disconnectedAt.containsKey(uuid); }
 
+    /** Dropped mid-run in hardcore and not back yet (also once they are out for it). */
+    public boolean isHardcoreAway(UUID uuid) { return hardcoreAwaySince.containsKey(uuid); }
+
+    /** Away in hardcore for longer than {@link #HARDCORE_REJOIN_TICKS}. */
+    public boolean isHardcoreAwayOver(UUID uuid, long now) {
+        Long since = hardcoreAwaySince.get(uuid);
+        return since != null && now - since > HARDCORE_REJOIN_TICKS;
+    }
+
     /** True if the player has an active downed (awaiting-respawn) entry. */
     public boolean isDowned(UUID uuid) { return downedPlayers.containsKey(uuid); }
 
@@ -121,7 +138,8 @@ public final class RunCore {
     public void setDowned(DownedPlayer dp) { downedPlayers.put(dp.playerUuid(), dp); }
     public void clearDowned(UUID uuid) { downedPlayers.remove(uuid); }
     public void markDisconnected(UUID uuid, long tick) { disconnectedAt.put(uuid, tick); }
-    public void clearDisconnected(UUID uuid) { disconnectedAt.remove(uuid); }
+    public void clearDisconnected(UUID uuid) { disconnectedAt.remove(uuid); hardcoreAwaySince.remove(uuid); }
+    public void markHardcoreAway(UUID uuid, long tick) { hardcoreAwaySince.put(uuid, tick); }
 
     /**
      * Called once on load with the run's saved hardcore flag: a run saved before hardcore became the hardcore_run
