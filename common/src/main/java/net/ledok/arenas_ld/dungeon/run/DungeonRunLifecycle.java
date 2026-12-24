@@ -467,6 +467,7 @@ public final class DungeonRunLifecycle {
                 return;
             }
             run.setCurrentRoomIndex(next);
+            if (next == rooms.size() - 1) bossRoomReached(world, run);
             tickDownedPlayers(world, controller, run);
             tickDisconnectedPlayers(world, controller, run);
             return;
@@ -501,6 +502,7 @@ public final class DungeonRunLifecycle {
                     handleWin(world, controller, run);
                 } else {
                     run.setCurrentRoomIndex(next);
+                    if (next == rooms.size() - 1) bossRoomReached(world, run);
                     run.setCurrentRoomDoors(List.of()); // the next room's are remembered when it first ticks
                     net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(),
                         null, null, net.minecraft.sounds.SoundEvents.PLAYER_LEVELUP, 0.6f, 1.4f);
@@ -819,6 +821,23 @@ public final class DungeonRunLifecycle {
         return true;
     }
 
+    /**
+     * The party reached the Final room (a room is entered once per run): every player still in the run gets their relic
+     * charges back, wherever they are, also downed ones ({@code RescueCompat}); who is offline gets them on their return.
+     */
+    static void bossRoomReached(ServerLevel world, DungeonRun run) {
+        if (run.practice() || !net.ledok.arenas_ld.config.ArenasLdConfig.getInstance().relic_refill_boss_room) return;
+        for (RunParticipant participant : run.participants().values()) {
+            if (participant.status() == ParticipantStatus.REMOVED) continue;
+            ServerPlayer player = world.getServer().getPlayerList().getPlayer(participant.playerUuid());
+            if (player != null) {
+                net.ledok.arenas_ld.util.RescueCompat.refillRelics(player);
+            } else {
+                run.missRelicRefill(participant.playerUuid());
+            }
+        }
+    }
+
     /** Locks the party into the entered room and starts the grace countdown. */
     private static void beginRoomEntry(ServerLevel world, DungeonRun run, BlockPos roomPos, ServerPlayer enterer) {
         RunRoom room = roomOf(world, run, roomPos);
@@ -828,6 +847,10 @@ public final class DungeonRunLifecycle {
         run.setCurrentRoomPos(roomPos);
         run.setPendingGraceTicks(ROOM_GRACE_TICKS);
         run.invalidateEntranceDetectionCache();
+        if (world.getBlockEntity(run.dbsPos()) instanceof DungeonBossSpawnerBlockEntity dbs
+                && roomPos.equals(RoomSource.of(world, dbs).finalRoom())) {
+            bossRoomReached(world, run);
+        }
         // Lock-in. A door shared with a cleared neighbor closes behind the party — intended.
         room.closeAllDoors(world);
 
@@ -936,6 +959,7 @@ public final class DungeonRunLifecycle {
         run.setCurrentRoomPos(next);
         run.setPendingGraceTicks(ROOM_GRACE_TICKS);
         run.invalidateEntranceDetectionCache();
+        if (next.equals(source.finalRoom())) bossRoomReached(world, run);
         net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(),
             Component.translatable("title.arenas_ld.dungeon.get_ready").withStyle(ChatFormatting.YELLOW), null,
             net.minecraft.sounds.SoundEvents.NOTE_BLOCK_BELL.value(), 0.8f, 0.9f);
@@ -1284,6 +1308,7 @@ public final class DungeonRunLifecycle {
 
         run.setOutcome(DungeonOutcome.WIN);
         run.setPhase(DungeonPhase.CLOSING);
+        net.ledok.arenas_ld.util.RescueCompat.standUp(world.getServer(), run.participants().keySet());
         int closeTicks = controller.getCloseTimerSeconds() * 20;
         run.setInitialCloseTimerTicks(closeTicks);
         run.setCloseTimerTicks(closeTicks);
@@ -1319,7 +1344,7 @@ public final class DungeonRunLifecycle {
      * Whether the run is still being played. Winning and losing both move it on to CLOSING (or
      * DONE), so a second win or loss on the same run is refused.
      */
-    static boolean stillPlaying(DungeonRun run) {
+    public static boolean stillPlaying(DungeonRun run) {
         return run.phase() == DungeonPhase.STARTING || run.phase() == DungeonPhase.RUNNING;
     }
 
@@ -1481,6 +1506,7 @@ public final class DungeonRunLifecycle {
         }
 
         run.setPhase(DungeonPhase.CLOSING);
+        net.ledok.arenas_ld.util.RescueCompat.standUp(world.getServer(), run.participants().keySet());
         int closeTicks = controller.getCloseTimerSeconds() * 20;
         run.setInitialCloseTimerTicks(closeTicks);
         run.setCloseTimerTicks(closeTicks);
@@ -1717,7 +1743,7 @@ public final class DungeonRunLifecycle {
         }
     }
 
-    /** The run's active players: online, in the run's world, not downed (a REACH_ZONE room counts them). */
+    /** The run's active players: online, in the run's world, not downed or on the ground (a REACH_ZONE room counts them). */
     private static List<ServerPlayer> activePlayers(ServerLevel world, DungeonRun run) {
         List<ServerPlayer> out = new ArrayList<>();
         for (var entry : run.participants().entrySet()) {
@@ -1726,7 +1752,8 @@ public final class DungeonRunLifecycle {
                 continue;
             }
             ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
-            if (player != null && player.level() == world && !run.isDowned(uuid) && !player.isSpectator()) {
+            if (player != null && player.level() == world && !run.isDowned(uuid) && !player.isSpectator()
+                    && !net.ledok.arenas_ld.util.RescueCompat.isDown(player)) {
                 out.add(player);
             }
         }
@@ -2277,6 +2304,7 @@ public final class DungeonRunLifecycle {
         ServerLevel world = server.getLevel(run.dbsDimension());
         long now = world != null ? world.getGameTime() : participant.lastSeenTick();
         run.clearDisconnected(uuid);
+        if (run.takeMissedRelicRefill(uuid)) net.ledok.arenas_ld.util.RescueCompat.refillRelics(player);
         ArenasLdMod.DUNGEON_MANAGER.registerParticipant(uuid, run);
         BusyStateCompat.setBusy(uuid, BUSY_REASON);
         clearStaleEntryGlow(player, run);

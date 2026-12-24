@@ -833,6 +833,22 @@ public final class NeoForgeGametests {
         net.ledok.arenas_ld.gametest.LowAuditBGameTests.stuckInstancesFreed(helper);
     }
 
+    // 4.62.3: Prisms_LD's rescue module in runs (RescueHookGameTests).
+    @GameTest(template = "empty", timeoutTicks = 100)
+    public static void rescueHookRaid(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RescueHookGameTests.raid(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 100)
+    public static void rescueHookStandsUpAtTheEnd(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RescueHookGameTests.standsUpAtTheEnd(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 100)
+    public static void rescueHookArena(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RescueHookGameTests.arena(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
     // Audit Lows L17, L19 (LowAuditSaveGameTests).
     @GameTest(template = "empty")
     public static void auditL17SaveInvokers(GameTestHelper helper) {

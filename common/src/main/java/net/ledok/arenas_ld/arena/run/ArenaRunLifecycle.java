@@ -804,8 +804,9 @@ public final class ArenaRunLifecycle {
         }
     }
 
-    /** Revive every downed party member between waves at the nearest respawn point. */
+    /** Revive every downed party member between waves at the nearest respawn point; who lies on the ground stands up there. */
     private static void reviveDowned(ServerLevel world, ArenaRun run, ArenaSpawnerBlockEntity spawner) {
+        net.ledok.arenas_ld.util.RescueCompat.standUp(world.getServer(), run.participants().keySet());
         for (UUID uuid : new ArrayList<>(run.downedPlayers().keySet())) {
             ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
             run.clearDowned(uuid);
@@ -890,6 +891,7 @@ public final class ArenaRunLifecycle {
         }
         discardAliveMobs(world, run);
         run.setPhase(ArenaPhase.CLOSING);
+        net.ledok.arenas_ld.util.RescueCompat.standUp(world.getServer(), run.participants().keySet());
         int closeTicks = run.practice() ? 0 : Math.max(0, controller.getCloseTimerSeconds() * 20);
         run.setInitialCloseTimerTicks(closeTicks);
         run.setCloseTimerTicks(closeTicks);
@@ -1174,6 +1176,11 @@ public final class ArenaRunLifecycle {
         player.sendSystemMessage(net.ledok.arenas_ld.util.DownedRecap.line(player,
             Component.translatable("message.arenas_ld.arena.you_are_downed"),
             waveTimerBefore - run.waveTicksRemaining(), -1, false));
+    }
+
+    /** A deadly hit put a player on the ground ({@code RescueCompat}): no death yet, but SURVIVE_UNTOUCHED is failed. */
+    public static void onPlayerOnGround(ServerLevel world, ArenaRun run) {
+        if (run.currentObjective() == ObjectiveType.SURVIVE_UNTOUCHED) failObjective(world, run);
     }
 
     /**

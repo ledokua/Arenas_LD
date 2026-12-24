@@ -25,7 +25,10 @@ public final class RunPartyTeams {
     private RunPartyTeams() {
     }
 
-    /** Whether {@code teamName} is a run team of any activity ({@code ald_d_}, {@code ald_r_}, {@code ald_a_}). */
+    /**
+     * Whether {@code teamName} is a run team of any activity ({@code ald_d_}, {@code ald_r_}, {@code ald_a_}). Prisms_LD's
+     * rescue module tells who is in one run by the {@code ald_} at the start: keep it, or tell that mod.
+     */
     public static boolean isRunTeam(String teamName) {
         return teamName.startsWith("ald_d_") || teamName.startsWith("ald_r_") || teamName.startsWith("ald_a_");
     }

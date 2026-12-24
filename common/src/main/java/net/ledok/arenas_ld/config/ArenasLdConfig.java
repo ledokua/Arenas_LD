@@ -111,6 +111,9 @@ public class ArenasLdConfig {
     // shared mark. false (default): everyone downed comes back together at the next mark.
     public boolean raid_per_death_extra = false;
     public int raid_respawn_wave_ticks = 1200;
+    // Prisms_LD's relic charges (helping a player up costs one) come back when the party reaches a dungeon's boss room,
+    // once per run (LeDok 2026-12-24). false = only at the start and the end of a run. Does nothing without Prisms_LD.
+    public boolean relic_refill_boss_room = true;
     // Reward modifiers (see the README's "Reward modifiers"). How often a dungeon or raid completion rolls the
     // tier's per-player loot table before modifiers (LuckPerms +50% makes 4.5 on average, hardcore doubles it).
     public double completion_loot_rolls = 3;

@@ -3031,7 +3031,7 @@ public final class ApiGameTests {
                     place(helper, near, new BlockPos(4, 1, 3));
                     place(helper, far, new BlockPos(7, 1, 7));
 
-                    helper.assertTrue(net.ledok.arenas_ld.util.LivingEntityHooks.handlePlayerLethal(downed),
+                    helper.assertTrue(net.ledok.arenas_ld.util.LivingEntityHooks.handlePlayerLethal(downed, null),
                         "the lethal hit is taken by the run");
                     helper.assertTrue(downed.isSpectator(), "downed: a spectator");
                     helper.assertTrue(DownedSpectators.isRestricted(downed), "held as a downed spectator");

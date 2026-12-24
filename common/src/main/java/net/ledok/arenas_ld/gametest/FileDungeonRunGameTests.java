@@ -102,7 +102,13 @@ public final class FileDungeonRunGameTests {
             helper.assertTrue(ActivityRegistry.changeId(controller, "arenas_ld:gt_file_run_" + suffix) == null, "test id");
             controller.addInstance(dbs.getBlockPos(), level.dimension());
             ServerPlayer player = survivalPlayer(helper, helper.absolutePos(HOME));
+            // Relic charges (Prisms_LD): counted for this player only, other tests' runs may go on meanwhile.
+            int[] refills = new int[1];
+            var refillBefore = net.ledok.arenas_ld.util.RescueCompat.replaceRefillForTest(p -> {
+                if (p == player) refills[0]++;
+            });
             Runnable cleanup = () -> {
+                net.ledok.arenas_ld.util.RescueCompat.replaceRefillForTest(refillBefore);
                 DungeonRunLifecycle.exitEarly(level.getServer(), player);
                 level.getServer().getPlayerList().remove(player);
                 DungeonFiles.setForTest(before);
@@ -135,6 +141,7 @@ public final class FileDungeonRunGameTests {
                     "at the hall's respawn point: " + player.blockPosition());
                 whenTrue(helper, cleanup, 120, () -> hall.isActivated() && hall.getAliveMobs().size() == 1,
                     () -> "the hall's zombie spawns: " + hall.getAliveMobs(), () -> {
+                    check(helper, cleanup, refills[0] == 0, "no relic charges back in the hall: " + refills[0]);
                     Entity zombie = level.getEntity(hall.getAliveMobs().iterator().next());
                     check(helper, cleanup, zombie != null && zombie.blockPosition().closerThan(helper.absolutePos(ANCHOR.offset(0, 0, 4)), 1.5),
                         "one block above its spawn: " + (zombie == null ? null : zombie.blockPosition()));
@@ -150,11 +157,13 @@ public final class FileDungeonRunGameTests {
                         check(helper, cleanup, !middle.getValue(PhaseBlock.SOLID) && !middle.getValue(PhaseBlock.ARMED),
                             "the doorway is fully open: " + middle);
                         check(helper, cleanup, run.isRoomCleared(hall.getBlockPos()), "the hall is cleared");
+                        check(helper, cleanup, refills[0] == 1, "relic charges back at the boss room: " + refills[0]);
                         whenTrue(helper, cleanup, 120, () -> throne.getBossMobs().size() == 1,
                             () -> "the throne's boss spawns: " + throne.getAliveMobs(), () -> {
                             level.getEntity(throne.getBossMobs().iterator().next()).kill();
                             whenTrue(helper, cleanup, 60, () -> run.outcome() == DungeonOutcome.WIN,
                                 () -> "the run is won: " + run.outcome(), () -> {
+                                check(helper, cleanup, refills[0] == 1, "only once: " + refills[0]);
                                 cleanup.run();
                                 helper.succeed();
                             });

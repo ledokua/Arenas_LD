@@ -2056,6 +2056,7 @@ ran them (a player's chat shows the first 25, the console all). It only reports:
 | `raid_respawn_together` | `true` | Downed **raid** players come back together at the next mark of a shared clock (all countdowns and the party bar show the same time). The interval is each raid controller's "Respawn interval (s)" (admin screen, default 60 s). `false` = each on their own timer: the controller's interval plus the per-death extra. |
 | `raid_per_death_extra` | `false` | With `raid_respawn_together`: earlier deaths (`respawn_per_death_*`) delay a player past the shared mark. |
 | `raid_respawn_wave_ticks` | `1200` | Fallback interval for a raid controller whose interval is 0. |
+| `relic_refill_boss_room` | `true` | With Prisms_LD: every player of the run gets their relic charges back when the party reaches the dungeon's boss room (the Final room), once per run. `false`: only at the start and the end of a run. |
 
 Downed players see their countdown on the action bar ("Respawn in 12 s · Watching Bob", arenas: "Respawn with the
 next wave"), and their party sees a red boss bar naming everyone downed and their time left while anyone is.
@@ -2096,6 +2097,7 @@ entries. Eden_LD's Activities tab uses it; Arenas_LD never depends on its caller
 | [BusyLib](https://github.com/ledokua/BusyLib) | yes | The cross-mod "player is busy" flag that stops a player being in two activities at once. **Not bundled**, and it has no published release yet — build it from source (`./gradlew build`) and drop the jar in the server's `mods/` folder next to Arenas_LD. |
 | Economy_LD | optional | Currency rewards and the inbox that delivers loot to offline players or a full inventory. Without it, currency is skipped silently and an offline player's items are logged and lost. |
 | [Pufferfish's Skills](https://modrinth.com/mod/pufferfishs-skills) | optional | Skill XP on tier and room rewards. Every call is guarded, so the XP part of a reward is simply skipped when absent. |
+| Prisms_LD | optional | Its rescue module: a deadly hit in a run puts a player on the ground, where the party can help them up. Only when their time there is over does the run count a death (penalty, respawn wait, hardcore out). |
 | Eden_LD | optional | Its Activities tab lists the activities, locks them by player level through the [entry gate](#activity-ids-and-the-entry-gate) and opens their lobby screens; its card art, levels and visibility settings live in Eden. Uses the [API](API.md); Arenas_LD has no dependency on it. |
 | [LuckPerms](https://luckperms.net) | optional | [Reward perks](#luckperms-reward-perks) from player/group meta: extra loot rolls and currency / XP multipliers for raids, dungeons and the mob arena. Same API on Fabric and NeoForge; without it everyone gets the defaults. |
 

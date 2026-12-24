@@ -238,6 +238,7 @@ final class ProximityProgression {
             UUID boss = isFinal ? result.bosses().getFirst() : null;
             progress.packSpawned(mobs, boss);
             machine.committed();
+            if (isFinal) DungeonRunLifecycle.bossRoomReached(world, run); // once: a blocked spawn tries again first
             if (boss != null) {
                 ProximityDeaths.watch(boss);
             }
@@ -376,14 +377,16 @@ final class ProximityProgression {
 
     /**
      * The run's eligible players whose feet are in one of the encounter's triggers: active participants (not downed,
-     * disconnected or removed), online, alive, not spectators, in the dungeon's world.
+     * disconnected or removed), online, alive, not on the ground ({@code RescueCompat}), not spectators, in the dungeon's
+     * world.
      */
     static List<ServerPlayer> eligibleInside(ServerLevel world, DungeonRun run, BlockPos anchor, DungeonFile.Room room) {
         List<ServerPlayer> inside = new ArrayList<>();
         for (UUID uuid : run.activeParticipantUuids()) {
             ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
             if (player == null || player.level() != world || !player.isAlive() || run.isDowned(uuid)
-                    || player.gameMode.getGameModeForPlayer() == GameType.SPECTATOR) {
+                    || player.gameMode.getGameModeForPlayer() == GameType.SPECTATOR
+                    || net.ledok.arenas_ld.util.RescueCompat.isDown(player)) {
                 continue;
             }
             if (room.triggered(player.blockPosition().subtract(anchor))) {

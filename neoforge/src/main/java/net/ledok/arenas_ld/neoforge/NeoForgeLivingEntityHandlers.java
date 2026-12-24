@@ -35,7 +35,7 @@ final class NeoForgeLivingEntityHandlers {
     }
 
     private static void onLivingDeath(LivingDeathEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player && LivingEntityHooks.handlePlayerLethal(player)) {
+        if (event.getEntity() instanceof ServerPlayer player && LivingEntityHooks.handlePlayerLethal(player, event.getSource())) {
             event.setCanceled(true);
         }
     }

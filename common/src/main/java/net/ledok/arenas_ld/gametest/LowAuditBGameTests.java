@@ -61,7 +61,7 @@ public final class LowAuditBGameTests {
             RaidRun run;
             try {
                 run = startRaid(helper, controller, spawnerRel, player, "gt_l9_raid_");
-                helper.assertTrue(LivingEntityHooks.handlePlayerLethal(player), "the lethal hit is taken by the raid");
+                helper.assertTrue(LivingEntityHooks.handlePlayerLethal(player, null), "the lethal hit is taken by the raid");
                 helper.assertTrue(spectator(player) && run.downedPlayers().containsKey(player.getUUID()),
                     "the raider is downed");
                 helper.setBlock(spawnerRel, Blocks.AIR);
@@ -110,7 +110,7 @@ public final class LowAuditBGameTests {
                 helper.assertTrue(RaidRunLifecycle.forceEnd(server, controller, run), "staff ends the fight");
                 helper.assertTrue(run.phase() == RaidPhase.CLOSING, "on the close timer: " + run.phase());
 
-                helper.assertTrue(LivingEntityHooks.handlePlayerLethal(player), "the lethal hit is still taken");
+                helper.assertTrue(LivingEntityHooks.handlePlayerLethal(player, null), "the lethal hit is still taken");
                 helper.assertFalse(spectator(player), "not downed after the fight");
                 helper.assertFalse(run.downedPlayers().containsKey(uuid), "no downed entry");
                 helper.assertTrue(run.participants().get(uuid).status() == ParticipantStatus.ACTIVE,
@@ -153,7 +153,7 @@ public final class LowAuditBGameTests {
                 helper.assertTrue(ArenaRunLifecycle.forceEnd(level, controller, run), "staff ends the run");
                 helper.assertTrue(run.phase() == ArenaPhase.CLOSING, "on the exit timer: " + run.phase());
 
-                helper.assertTrue(LivingEntityHooks.handlePlayerLethal(player), "the lethal hit is still taken");
+                helper.assertTrue(LivingEntityHooks.handlePlayerLethal(player, null), "the lethal hit is still taken");
                 helper.assertFalse(spectator(player), "not downed after the fight");
                 helper.assertFalse(run.downedPlayers().containsKey(uuid), "no downed entry");
                 helper.assertTrue(run.participants().get(uuid).status() == ParticipantStatus.ACTIVE,
@@ -266,7 +266,7 @@ public final class LowAuditBGameTests {
     // ── helpers ─────────────────────────────────────────────────────────────
 
     /** A raid on the spawner (an iron golem boss without AI) for {@code player}; returns the run. */
-    private static RaidRun startRaid(GameTestHelper helper, RaidControllerBlockEntity controller, BlockPos spawnerRel,
+    static RaidRun startRaid(GameTestHelper helper, RaidControllerBlockEntity controller, BlockPos spawnerRel,
                                      ServerPlayer player, String idPrefix) {
         ServerLevel level = helper.getLevel();
         RaidBossSpawnerBlockEntity spawner = helper.getBlockEntity(spawnerRel);
@@ -284,7 +284,7 @@ public final class LowAuditBGameTests {
     }
 
     /** An arena run on an empty spawner for {@code player}; returns the run. */
-    private static ArenaRun startArena(GameTestHelper helper, ArenaControllerBlockEntity controller, BlockPos spawnerRel,
+    static ArenaRun startArena(GameTestHelper helper, ArenaControllerBlockEntity controller, BlockPos spawnerRel,
                                        ServerPlayer player, String idPrefix) {
         ServerLevel level = helper.getLevel();
         ArenaSpawnerBlockEntity spawner = helper.getBlockEntity(spawnerRel);
@@ -319,7 +319,7 @@ public final class LowAuditBGameTests {
      * The player's real game mode is spectator. Not {@code isSpectator()}: the mock players of
      * {@code makeMockServerPlayerInLevel} override it to always answer false (and {@code isCreative()} true).
      */
-    private static boolean spectator(ServerPlayer player) {
+    static boolean spectator(ServerPlayer player) {
         return player.gameMode.getGameModeForPlayer() == net.minecraft.world.level.GameType.SPECTATOR;
     }
 
