@@ -47,14 +47,14 @@ public abstract class LivingEntityMixin {
     @Inject(method = "setHealth", at = @At("HEAD"), cancellable = true)
     private void onSetHealth(float health, CallbackInfo ci) {
         if (health <= 0.0F && (Object) this instanceof ServerPlayer player
-                && LivingEntityHooks.handlePlayerLethal(player)) {
+                && LivingEntityHooks.handlePlayerLethal(player, this.arenasLd$currentDamageSource)) {
             ci.cancel();
         }
     }
 
     @Inject(method = "die", at = @At("HEAD"), cancellable = true)
     private void onDie(DamageSource source, CallbackInfo ci) {
-        if ((Object) this instanceof ServerPlayer player && LivingEntityHooks.handlePlayerLethal(player)) {
+        if ((Object) this instanceof ServerPlayer player && LivingEntityHooks.handlePlayerLethal(player, source)) {
             ci.cancel();
         }
     }

@@ -1,5 +1,23 @@
 # Changelog
 
+## 4.62.3
+
+Prisms_LD's rescue module works in runs (optional, by reflection; without it nothing changes). **Server only**; no wire
+format changed. Includes 4.62.2.
+
+- A deadly hit in a dungeon, raid or arena asks the module first (`RescueCompat`). A player it puts on the ground is no
+  death for the run: no penalty, no respawn wait, no hardcore out. When their time there is over, the run handles the
+  death as before.
+- Players on the ground stand up when the fight ends, when they leave the run or are sent home (also on login), and when
+  an arena wave is cleared. They stay on the ground when the party enters the next room (they are moved along) and when
+  they disconnect and rejoin.
+- A REACH_ZONE room doesn't count them, and SURVIVE_UNTOUCHED is failed as by a down.
+- Relic charges (a rescue costs one) come back at the start, at the boss fight and at the end of a run (LeDok 2026-12-24).
+  - Start: done by Prisms_LD.
+  - Boss fight: at a dungeon's boss room, once per run, for every player of the run; `relic_refill_boss_room: false` turns
+    it off. A raid's boss fight is its start.
+  - End: when a player is sent home, however they leave the run (also at login), as with their health.
+
 ## 4.62.2
 
 Leaving the server during a run is handled on the server thread (Fabric). **Server only**; no

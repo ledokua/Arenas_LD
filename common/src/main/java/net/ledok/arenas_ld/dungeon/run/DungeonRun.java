@@ -203,6 +203,11 @@ public final class DungeonRun {
     public Set<BlockPos> clearedRooms() { return Collections.unmodifiableSet(clearedRooms); }
     public boolean isRoomCleared(BlockPos roomPos) { return clearedRooms.contains(roomPos); }
     public int pendingGraceTicks() { return pendingGraceTicks; }
+
+    /** Players away when the party reached the boss room: their relic charges come back when they do. Not saved. */
+    private final java.util.Set<UUID> missedRelicRefill = new java.util.HashSet<>();
+    void missRelicRefill(UUID player) { missedRelicRefill.add(player); }
+    boolean takeMissedRelicRefill(UUID player) { return missedRelicRefill.remove(player); }
     public int startButton() { return startButton; }
     public void setStartButton(int state) { this.startButton = state; }
     @Nullable public Map<BlockPos, BlockPos> entranceDetectionCache() { return entranceDetectionCache; }

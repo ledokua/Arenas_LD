@@ -27,6 +27,8 @@ public final class ReturnPoints {
      */
     public static void apply(MinecraftServer server, ServerPlayer player, PlayerReturnPoint rp) {
         RunPlayerSafety.secure(player); // screens closed, held items back in the inventory (4.36.1)
+        // Off the ground first (Prisms_LD): at home nobody may be able to help, and they would die there for real.
+        RescueCompat.standUp(player);
         DownedSpectators.release(player);
         // Game mode first: a downed spectator crosses dimensions as a normal player, so the destination's chunk
         // map registers them as one from the start (no spectator-to-player switch there afterwards).
@@ -39,6 +41,7 @@ public final class ReturnPoints {
         }
         player.setHealth(player.getMaxHealth());
         player.removeAllEffects();
+        RescueCompat.refillRelics(player); // relic charges too (LeDok 2026-12-24: at the start, the boss fight and the end)
     }
 
     /**

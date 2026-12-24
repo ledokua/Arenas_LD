@@ -830,6 +830,22 @@ public final class ArenasLdGametests implements FabricGameTest {
         net.ledok.arenas_ld.gametest.LowAuditBGameTests.stuckInstancesFreed(helper);
     }
 
+    // 4.62.3: Prisms_LD's rescue module in runs (RescueHookGameTests).
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
+    public void rescueHookRaid(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RescueHookGameTests.raid(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
+    public void rescueHookStandsUpAtTheEnd(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RescueHookGameTests.standsUpAtTheEnd(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
+    public void rescueHookArena(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RescueHookGameTests.arena(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
     // Audit Lows L17, L19 (LowAuditSaveGameTests).
     @GameTest(template = EMPTY_STRUCTURE)
     public void auditL17SaveInvokers(GameTestHelper helper) {

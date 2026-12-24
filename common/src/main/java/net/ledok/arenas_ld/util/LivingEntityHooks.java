@@ -13,6 +13,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.scores.PlayerTeam;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Locale;
 
@@ -70,12 +71,30 @@ public final class LivingEntityHooks {
      * Routes a lethal hit on a player inside a dungeon/raid/arena run to the
      * corresponding down/hardcore-death handling (which restores health itself).
      * Returns true if the death was intercepted and vanilla death must be cancelled.
+     *
+     * <p>While the fight goes on, Prisms_LD's rescue module is asked first ({@link RescueCompat}): a player it puts on
+     * the ground can be helped up, and is no death for the run until their time there is over.
+     *
+     * @param source the deadly hit, null when unknown (health set to 0 outside a hit)
      */
-    public static boolean handlePlayerLethal(ServerPlayer player) {
+    public static boolean handlePlayerLethal(ServerPlayer player, @Nullable DamageSource source) {
         if (player.gameMode.getGameModeForPlayer() == GameType.SPECTATOR) {
             return false;
         }
-        switch (RunIndex.active(player.server, player.getUUID())) {
+        RunIndex.RunRef ref = RunIndex.active(player.server, player.getUUID());
+        boolean fighting = switch (ref) {
+            case RunIndex.DungeonRef dungeon -> net.ledok.arenas_ld.dungeon.run.DungeonRunLifecycle.stillPlaying(dungeon.run());
+            case RunIndex.RaidRef raid -> !RaidRunLifecycle.fightOver(raid.run());
+            case RunIndex.ArenaRef arena -> !ArenaRunLifecycle.fightOver(arena.run());
+            case null -> false;
+        };
+        if (fighting && RescueCompat.goDown(player, source)) {
+            if (ref instanceof RunIndex.ArenaRef arena) {
+                ArenaRunLifecycle.onPlayerOnGround(arena.runLevel(), arena.run());
+            }
+            return true;
+        }
+        switch (ref) {
             case RunIndex.DungeonRef dungeon -> handleDungeonPlayerDown(player, dungeon.run());
             case RunIndex.RaidRef raid -> {
                 if (RaidRunLifecycle.fightOver(raid.run())) {

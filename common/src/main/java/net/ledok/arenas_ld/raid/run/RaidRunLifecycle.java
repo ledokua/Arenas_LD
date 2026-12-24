@@ -920,6 +920,7 @@ public final class RaidRunLifecycle {
     private static void enterClosing(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run) {
         forgetStartPrompts(world.getServer(), run); // audit L4: a run lost while waiting for START
         run.setPhase(RaidPhase.CLOSING);
+        net.ledok.arenas_ld.util.RescueCompat.standUp(world.getServer(), run.participants().keySet());
         int closeTicks = Math.max(0, controller.getCloseTimerSeconds() * 20);
         run.setInitialCloseTimerTicks(closeTicks);
         run.setCloseTimerTicks(closeTicks);
