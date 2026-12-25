@@ -50,13 +50,17 @@ public final class RunBriefing {
                 Component.keybind("key.arenas_ld.run_details").withStyle(ChatFormatting.YELLOW)));
         }
         line.append(" ").append(Component.translatable("message.arenas_ld.briefing.exit"));
-        if (penaltyTicks >= 20) {
+        // With Prisms_LD's rescue a death in a dungeon or raid costs no time, it puts the player out.
+        boolean rescue = mode != PlayerStatsStore.Mode.ARENA && RescueCompat.available();
+        if (penaltyTicks >= 20 && !rescue) {
             line.append(" ").append(Component.translatable("message.arenas_ld.briefing.penalty." + type,
                 penaltyTicks / 20));
         }
         if (hardcore) {
             line.append(" ").append(Component.translatable("message.arenas_ld.briefing.hardcore")
                 .withStyle(ChatFormatting.RED));
+        } else if (rescue) {
+            line.append(" ").append(ServerTexts.withFallbacks(Component.translatable("message.arenas_ld.briefing.rescue")));
         }
         return line.withStyle(ChatFormatting.GRAY);
     }

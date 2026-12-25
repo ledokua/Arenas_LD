@@ -216,7 +216,10 @@ public final class ArenaRunLifecycle {
         }
         boolean anyOnline = run.participants().values().stream()
             .filter(p -> p.status() != ParticipantStatus.REMOVED)
-            .anyMatch(p -> world.getServer().getPlayerList().getPlayer(p.playerUuid()) != null);
+            // Not one who just logged in and still has the disconnect mark: they are put back in at the end of this tick
+            // (handlePlayerReconnect). Counting them now found nobody standing and lost the run on their return.
+            .anyMatch(p -> !run.disconnectedAt().containsKey(p.playerUuid())
+                && world.getServer().getPlayerList().getPlayer(p.playerUuid()) != null);
         if (!anyOnline) {
             // Everyone still in the run is away within disconnect grace (a dropped connection, a
             // server restart): the run holds still — no wave timer, no wipe, no next wave — until
@@ -1238,7 +1241,7 @@ public final class ArenaRunLifecycle {
         // Hardcore (4.62.2): held like anyone who drops, and out of the run once they are away too long
         // (tickDisconnectedPlayers). The disconnect every player gets when the server stops is no rage-quit.
         if (run.hardcoreEnabled() && world.getServer().isRunning()) {
-            run.markHardcoreAway(player.getUUID(), world.getGameTime());
+            run.markHardcoreAway(player.getUUID());
         }
         controller.setChanged(); // after the last tick at shutdown, so it reaches the save
         if (!run.downedPlayers().containsKey(player.getUUID())) {
@@ -1332,7 +1335,7 @@ public final class ArenaRunLifecycle {
         long now = world.getGameTime();
         int grace = controller.getDisconnectGraceTicks();
         for (Map.Entry<UUID, Long> entry : new HashMap<>(run.disconnectedAt()).entrySet()) {
-            if (now - entry.getValue() <= grace && !run.isHardcoreAwayOver(entry.getKey(), now)) continue;
+            if (now - entry.getValue() <= grace) continue;
             // Since 4.47.0 the way home is persisted now (sent home on login), as in dungeons and raids,
             // instead of waiting in the run for the reconnect or the run's end; the party is told.
             net.ledok.arenas_ld.util.RunExit.expire(world.getServer(), entry.getKey(), exitAdapter(world, controller, run));

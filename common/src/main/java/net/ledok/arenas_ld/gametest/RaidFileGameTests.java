@@ -234,6 +234,75 @@ public final class RaidFileGameTests {
         });
     }
 
+    /** Audit M11: nobody presses START in time: the raid is lost without a boss, and the time waited is saved. */
+    public static void startWaitRunsOut(GameTestHelper helper) {
+        helper.setBlock(CONTROLLER, BlockRegistry.RAID_CONTROLLER_BLOCK);
+        helper.setBlock(SPAWNER, BlockRegistry.RAID_BOSS_SPAWNER_BLOCK);
+        helper.runAfterDelay(3, () -> {
+            ServerLevel level = helper.getLevel();
+            MinecraftServer server = level.getServer();
+            RaidControllerBlockEntity controller = helper.getBlockEntity(CONTROLLER);
+            RaidBossSpawnerBlockEntity spawner = helper.getBlockEntity(SPAWNER);
+            ResourceLocation activity = ResourceLocation.fromNamespaceAndPath("arenas_ld", "gt_raidwait_"
+                + UUID.randomUUID().toString().substring(0, 8));
+            helper.assertTrue(ActivityRegistry.changeId(controller, activity.toString()) == null, "test id set");
+            BlockPos anchor = helper.absolutePos(SPAWNER);
+            helper.assertTrue(controller.addInstance(anchor, level.dimension()), "instance linked");
+            RaidFile file = new RaidFile(Optional.of(activity), Optional.empty(), new BlockPos(0, 0, -3), List.of(),
+                new DungeonFile.Spawn(BlockPos.ZERO, "minecraft:snow_golem", 0, List.of(new BlockPos(0, 0, 3)), 1,
+                    List.of(), new EquipmentData(), "{NoAI:1b}", 100, "", true, false), true);
+            Map<ResourceLocation, ActivityFiles.Entry<RaidFile>> before = RaidFiles.FILES.all();
+            Map<ResourceLocation, ActivityFiles.Entry<RaidFile>> with = new HashMap<>(before);
+            with.put(activity, new ActivityFiles.Entry<>(activity, ActivityFiles.Source.CONFIG, "test", file, null));
+            RaidFiles.FILES.setForTest(with);
+            spawner.setRaidFileId(activity);
+            ServerPlayer player = helper.makeMockServerPlayerInLevel();
+            player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            Runnable cleanup = () -> {
+                ArenasApi.forceEnd(server, activity, null);
+                ArenasApi.forceEnd(server, activity, null);
+                spawner.setRaidFileId(null);
+                RaidFiles.FILES.setForTest(before);
+                server.getPlayerList().remove(player);
+            };
+            RaidRun run;
+            int limit = net.ledok.arenas_ld.config.ArenasLdConfig.getInstance().raid_start_wait_seconds * 20;
+            try {
+                helper.assertTrue(limit == 6000, "5 minutes by default: " + limit);
+                helper.assertTrue(controller.createLobby(player) && controller.toggleReady(player)
+                    && controller.startRaid(player), "the raid starts");
+                run = controller.getActiveRuns().get(new InstanceKey(level.dimension(), anchor));
+                helper.assertTrue(run != null && run.startButton() == RaidRun.START_WAITING, "it waits for START");
+                run.setStartWaitTicks(limit - 15);
+                var ops = level.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE);
+                RaidRun loaded = RaidRun.CODEC.parse(ops, RaidRun.CODEC.encodeStart(ops, run).getOrThrow()).getOrThrow();
+                helper.assertTrue(loaded.startWaitTicks() == limit - 15, "the time waited is saved: " + loaded.startWaitTicks());
+            } catch (RuntimeException e) {
+                cleanup.run();
+                throw e;
+            }
+            RaidRun started = run;
+            helper.runAfterDelay(8, () -> {
+                if (started.outcome() != net.ledok.arenas_ld.raid.run.RaidOutcome.IN_PROGRESS) {
+                    cleanup.run();
+                    helper.fail("still waiting before the time is over: " + started.outcome());
+                }
+            });
+            helper.runAfterDelay(30, () -> {
+                try {
+                    helper.assertTrue(started.outcome() == net.ledok.arenas_ld.raid.run.RaidOutcome.LOSS_FORCED
+                        && started.phase() == net.ledok.arenas_ld.raid.run.RaidPhase.CLOSING, "lost, on the close timer: "
+                        + started.outcome() + ", " + started.phase());
+                    helper.assertTrue(started.bossUuid() == null, "no boss came");
+                    helper.assertTrue(!RaidRunLifecycle.pressStart(player), "START does nothing any more");
+                } finally {
+                    cleanup.run();
+                }
+                helper.succeed();
+            });
+        });
+    }
+
     /** The command's legacy door search, spread over ticks (4.56.1): it finds the door and reports when it's done. */
     public static void legacyDoorScan(GameTestHelper helper) {
         helper.setBlock(SPAWNER, BlockRegistry.RAID_BOSS_SPAWNER_BLOCK);

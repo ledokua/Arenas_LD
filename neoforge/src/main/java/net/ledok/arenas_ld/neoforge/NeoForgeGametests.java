@@ -833,6 +833,17 @@ public final class NeoForgeGametests {
         net.ledok.arenas_ld.gametest.LowAuditBGameTests.stuckInstancesFreed(helper);
     }
 
+    @GameTest(template = "empty", timeoutTicks = 100)
+    public static void arenaWaitsForTheJoinHandling(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LowAuditBGameTests.arenaWaitsForTheJoinHandling(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    // Audit M11 (4.62.4): the START wait runs out. Own batch: it swaps the raid files, as startButtonRaid does.
+    @GameTest(template = "empty", timeoutTicks = 200, batch = "start_wait_raid")
+    public static void startWaitRunsOut(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RaidFileGameTests.startWaitRunsOut(helper);
+    }
+
     // 4.62.3: Prisms_LD's rescue module in runs (RescueHookGameTests).
     @GameTest(template = "empty", timeoutTicks = 100)
     public static void rescueHookRaid(GameTestHelper helper) {

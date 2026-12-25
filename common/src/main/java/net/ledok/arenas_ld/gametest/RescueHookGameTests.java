@@ -61,7 +61,7 @@ public final class RescueHookGameTests {
         }
     }
 
-    /** A raider on the ground costs the raid nothing; when their time is over they are downed as ever, once. */
+    /** A raider on the ground costs the raid nothing; when their time is over they are out until a win, for no time. */
     public static void raid(GameTestHelper helper, Consumer<ServerPlayer> moddedClient) {
         BlockPos controllerRel = new BlockPos(1, 1, 1);
         BlockPos spawnerRel = new BlockPos(5, 1, 5);
@@ -89,8 +89,19 @@ public final class RescueHookGameTests {
                 helper.assertTrue(run.timerTicks() == timer, "no time penalty");
 
                 rescue.die(player);
-                helper.assertTrue(LowAuditBGameTests.spectator(player) && run.downedPlayers().containsKey(uuid),
-                    "their time is over: downed as ever");
+                helper.assertTrue(LowAuditBGameTests.spectator(player) && run.downedPlayers().containsKey(uuid)
+                    && run.downedPlayers().get(uuid).isOut(), "their time is over: out, no respawn: " + run.downedPlayers().get(uuid));
+                helper.assertTrue(!run.hardcoreEnabled() && run.oneLife(), "one life without hardcore");
+                helper.assertTrue(run.timerTicks() == timer, "a death takes no time off either");
+                String hardcore = net.ledok.arenas_ld.rewards.RunModifierCatalog.HARDCORE;
+                helper.assertTrue(!net.ledok.arenas_ld.rewards.RunModifierCatalog.selectable("raid").containsKey(hardcore)
+                    && !net.ledok.arenas_ld.rewards.RunModifierCatalog.selectable("dungeon").containsKey(hardcore)
+                    && net.ledok.arenas_ld.rewards.RunModifierCatalog.selectable("arena").containsKey(hardcore),
+                    "hardcore is a choice in arenas only");
+                RescueCompat.replaceForTest(before);
+                helper.assertTrue(!run.oneLife() && net.ledok.arenas_ld.rewards.RunModifierCatalog.selectable("raid")
+                    .containsKey(hardcore), "without the module: respawns and the hardcore choice, as before");
+                RescueCompat.replaceForTest(rescue);
                 helper.assertTrue(run.participants().get(uuid).deaths() == 1, "one death: " + run.participants().get(uuid));
                 helper.assertTrue(rescue.asked == 2, "asked for the hit and for the end: " + rescue.asked);
             } finally {

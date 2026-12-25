@@ -1,5 +1,25 @@
 # Changelog
 
+## 4.63.4
+
+One life with Prisms_LD, 5 minutes to rejoin in hardcore, and LeDok's answers to the four open audit points. No wire
+format changed; new chat texts carry fallbacks for older clients. The same as 4.62.4, on 4.63.3 (proximity).
+
+- **With Prisms_LD** (LeDok 2026-12-25): a deadly hit injures a player; one who isn't helped up in time dies and is out
+  until the party wins, in every dungeon and raid. No respawn, no time off the timer; the run is lost when everyone is
+  out, so alone at the first deadly hit. The lobby doesn't offer hardcore for dungeons and raids any more; a lobby or run
+  that has it keeps it. Arenas are unchanged. Without Prisms_LD nothing changes.
+- **Hardcore raids and arenas:** 5 minutes to come back after a disconnect, like every other run (the controller's
+  disconnect grace), instead of 60 s (LeDok 2026-12-25). They still return with the health they left with. After it they
+  are out of the raid, without its rewards. If only a disconnected player is left, the raid waits for them that long.
+- Fixed: an arena whose players were all away (a player alone who lost the connection, or everyone after a server restart)
+  was lost the moment the first of them came back. It waits until they are back in, as meant.
+- **M11:** a raid waits at most 5 minutes for START (`raid_start_wait_seconds`, 0 = no limit). The HUD counts down, chat
+  warns at 60 s and 10 s, then the raid is lost and the instance is free again. The time waited is saved.
+- **L3:** a run whose last room lost its Room Controller is still won, and the log now has an error with the dungeon, the
+  instance and the room.
+- **L15, L18:** stay as they are (a staff end or a missing spawner pays the wave reached; luck counts for loot rolls).
+
 ## 4.63.3
 
 Prisms_LD's rescue module works in runs (optional, by reflection; without it nothing changes). **Server only**; no wire

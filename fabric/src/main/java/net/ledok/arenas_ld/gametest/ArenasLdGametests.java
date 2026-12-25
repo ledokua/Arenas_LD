@@ -851,6 +851,17 @@ public final class ArenasLdGametests implements FabricGameTest {
         net.ledok.arenas_ld.gametest.LowAuditBGameTests.stuckInstancesFreed(helper);
     }
 
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
+    public void arenaWaitsForTheJoinHandling(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LowAuditBGameTests.arenaWaitsForTheJoinHandling(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    // Audit M11 (4.62.4): the START wait runs out. Own batch: it swaps the raid files, as startButtonRaid does.
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200, batch = "start_wait_raid")
+    public void startWaitRunsOut(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RaidFileGameTests.startWaitRunsOut(helper);
+    }
+
     // 4.62.3: Prisms_LD's rescue module in runs (RescueHookGameTests).
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
     public void rescueHookRaid(GameTestHelper helper) {

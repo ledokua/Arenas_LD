@@ -308,14 +308,16 @@ public final class RestartGameTests {
 
     /**
      * 4.62.2, hardcore: a player who drops is held, not out. Back in time they stand in the fight again with the health
-     * they left with; away longer than {@link net.ledok.arenas_ld.dungeon.run.RunCore#HARDCORE_REJOIN_TICKS} they are
-     * out, which loses a one-player raid.
+     * they left with; past the usual disconnect grace (5 minutes by default, 10 s here) they are out of the raid, which
+     * ends a one-player raid.
      */
     public static void raidHardcoreAway(GameTestHelper helper) {
         RaidSetup setup = raidSetup(helper);
         helper.runAfterDelay(3, () -> {
             RaidControllerBlockEntity controller = setup.controller(helper);
-            controller.setDisconnectGraceTicks(20 * 60 * 5);
+            helper.assertTrue(controller.getDisconnectGraceTicks() == 20 * 60 * 5, "5 minutes by default: "
+                + controller.getDisconnectGraceTicks());
+            controller.setDisconnectGraceTicks(200);
             ServerPlayer player = startRaid(helper, setup, controller, true);
             UUID uuid = player.getUUID();
             RaidRun run = controller.getActiveRuns().get(setup.key());
@@ -333,11 +335,11 @@ public final class RestartGameTests {
                         + run.participants().get(uuid) + " " + back.gameMode.getGameModeForPlayer());
                     helper.assertTrue(back.getHealth() < 10.0F, "no heal for a relog: " + back.getHealth());
                     disconnect(back);
-                    helper.runAfterDelay(net.ledok.arenas_ld.dungeon.run.RunCore.HARDCORE_REJOIN_TICKS - 100, () -> {
+                    helper.runAfterDelay(150, () -> {
                         helper.assertTrue(run.outcome() == net.ledok.arenas_ld.raid.run.RaidOutcome.IN_PROGRESS
                             && !run.downedPlayers().get(uuid).isOut(), "still time to come back: " + run.outcome());
                         whenTrue(helper, 200, () -> run.outcome() != net.ledok.arenas_ld.raid.run.RaidOutcome.IN_PROGRESS,
-                            "away too long: out, and the raid is lost", helper::succeed);
+                            "away too long: out of the raid, and it ends", helper::succeed);
                     });
                 });
             });
