@@ -128,11 +128,16 @@ public final class RunModifierCatalog {
     public static Map<String, RunModifierDef> selectable(String type) {
         Map<String, RunModifierDef> out = new LinkedHashMap<>();
         all().forEach((id, def) -> {
-            if (def.selectable && allows(def, type)) {
+            if (def.selectable && allows(def, type) && !(id.equals(HARDCORE) && !offersHardcore(type))) {
                 out.put(id, def);
             }
         });
         return out;
+    }
+
+    /** With Prisms_LD's rescue, one life is the normal rule of dungeons and raids, so hardcore is no choice there. */
+    public static boolean offersHardcore(String type) {
+        return type.equalsIgnoreCase("arena") || !net.ledok.arenas_ld.util.RescueCompat.available();
     }
 
     public static boolean allows(RunModifierDef def, String type) {

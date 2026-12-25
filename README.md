@@ -1052,11 +1052,10 @@ Downed players drop to 1 HP as spectators and return in Adventure at the nearest
 (or the entrance) after the controller's respawn time. In hardcore, a lethal hit puts them out at once: they
 spectate the party without respawning, are revived and rewarded if it wins, and the raid is lost when everyone is out.
 
-A player who disconnects in the fight costs the party the death time penalty (not in hardcore), waits out a respawn
-when they are back, and is removed with nothing past the usual grace window. **In hardcore** (4.62.2, raids and arenas)
-they have 60 seconds: back in time, they stand at the respawn point with the health they left with; after that they are
-out as if they fell (raid: they can still come back within the grace window to spectate) or out of the run (arena). A
-server restart doesn't count, and before the boss the 60 seconds don't run.
+A player who disconnects in the fight costs the party the death time penalty, waits out a respawn when they are back, and
+is removed with nothing past the usual grace window (5 minutes). **With one life each** (hardcore raids and arenas, and
+every raid with Prisms_LD) it costs no time, and back in time they stand at the respawn point with the health they left
+with. Until 4.62.4 hardcore players had only 60 seconds.
 
 ### Raid Controller settings
 
@@ -2055,6 +2054,7 @@ ran them (a player's chat shows the first 25, the console all). It only reports:
 | `raid_respawn_together` | `true` | Downed **raid** players come back together at the next mark of a shared clock (all countdowns and the party bar show the same time). The interval is each raid controller's "Respawn interval (s)" (admin screen, default 60 s). `false` = each on their own timer: the controller's interval plus the per-death extra. |
 | `raid_per_death_extra` | `false` | With `raid_respawn_together`: earlier deaths (`respawn_per_death_*`) delay a player past the shared mark. |
 | `raid_respawn_wave_ticks` | `1200` | Fallback interval for a raid controller whose interval is 0. |
+| `raid_start_wait_seconds` | `300` | Raids with a START button: how long the party may wait before pressing it. The HUD counts down, chat warns at 60 s and 10 s, then the raid is lost and the instance is free again. `0` = no limit. |
 | `relic_refill_boss_room` | `true` | With Prisms_LD: every player of the run gets their relic charges back when the party reaches the dungeon's boss room (the Final room), once per run. `false`: only at the start and the end of a run. |
 
 Downed players see their countdown on the action bar ("Respawn in 12 s · Watching Bob", arenas: "Respawn with the
@@ -2096,7 +2096,7 @@ entries. Eden_LD's Activities tab uses it; Arenas_LD never depends on its caller
 | [BusyLib](https://github.com/ledokua/BusyLib) | yes | The cross-mod "player is busy" flag that stops a player being in two activities at once. **Not bundled**, and it has no published release yet — build it from source (`./gradlew build`) and drop the jar in the server's `mods/` folder next to Arenas_LD. |
 | Economy_LD | optional | Currency rewards and the inbox that delivers loot to offline players or a full inventory. Without it, currency is skipped silently and an offline player's items are logged and lost. |
 | [Pufferfish's Skills](https://modrinth.com/mod/pufferfishs-skills) | optional | Skill XP on tier and room rewards. Every call is guarded, so the XP part of a reward is simply skipped when absent. |
-| Prisms_LD | optional | Its rescue module: a deadly hit in a run puts a player on the ground, where the party can help them up. Only when their time there is over does the run count a death (penalty, respawn wait, hardcore out). |
+| Prisms_LD | optional | Its rescue module: a deadly hit in a run puts a player on the ground, where the party can help them up. Only when their time there is over do they die: in a dungeon or raid they are then out until the party wins, as in hardcore (no respawn, no time penalty), and the lobby doesn't offer hardcore there. Arenas keep their rules. |
 | Eden_LD | optional | Its Activities tab lists the activities, locks them by player level through the [entry gate](#activity-ids-and-the-entry-gate) and opens their lobby screens; its card art, levels and visibility settings live in Eden. Uses the [API](API.md); Arenas_LD has no dependency on it. |
 | [LuckPerms](https://luckperms.net) | optional | [Reward perks](#luckperms-reward-perks) from player/group meta: extra loot rolls and currency / XP multipliers for raids, dungeons and the mob arena. Same API on Fabric and NeoForge; without it everyone gets the defaults. |
 

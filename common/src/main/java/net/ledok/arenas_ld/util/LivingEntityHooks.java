@@ -100,7 +100,7 @@ public final class LivingEntityHooks {
                 if (RaidRunLifecycle.fightOver(raid.run())) {
                     // Audit L11: after the fight nobody is downed (no countdown would run): back on their feet.
                     RaidRunLifecycle.standUpAfterFight(raid.runLevel(), raid.controller(), raid.run(), player);
-                } else if (raid.run().hardcoreEnabled()) {
+                } else if (raid.run().oneLife()) {
                     RaidRunLifecycle.handlePlayerHardcoreDeath(raid.runLevel(), raid.run(), player);
                 } else {
                     RaidRunLifecycle.handlePlayerDown(raid.runLevel(), raid.controller(), raid.run(), player);

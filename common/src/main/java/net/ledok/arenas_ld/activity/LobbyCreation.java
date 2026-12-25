@@ -42,7 +42,7 @@ public final class LobbyCreation {
         } catch (IllegalArgumentException e) {
             return Component.translatable("message.arenas_ld.lobby.settings.unknown_tier", settings.difficulty());
         }
-        Set<String> modifiers = modifiers(settings);
+        Set<String> modifiers = offered(host, modifiers(settings));
         Lobby own = ownedForming(host, owner);
         if (own == null) {
             if (BusyStateCompat.isBusy(owner.getUUID())) {
@@ -68,6 +68,16 @@ public final class LobbyCreation {
         return null;
     }
 
+    /** Without hardcore where it is no choice any more: a form that remembers it must still make its lobby. */
+    private static Set<String> offered(ActivityHost host, Set<String> modifiers) {
+        if (!modifiers.contains(RunModifierCatalog.HARDCORE) || RunModifierCatalog.offersHardcore(LobbySettingsApply.type(host))) {
+            return modifiers;
+        }
+        Set<String> out = new java.util.LinkedHashSet<>(modifiers);
+        out.remove(RunModifierCatalog.HARDCORE);
+        return out;
+    }
+
     public static @Nullable Component update(ServerPlayer owner, ArenasApi.LobbySettings settings) {
         LobbyMembership.Membership membership = LobbyMembership.find(owner.server, owner.getUUID());
         if (membership == null || membership.lobby().status() == LobbyStatus.IN_RUN) {
@@ -79,7 +89,7 @@ public final class LobbyCreation {
         } catch (IllegalArgumentException e) {
             return Component.translatable("message.arenas_ld.lobby.settings.unknown_tier", settings.difficulty());
         }
-        Component refusal = membership.host().applyLobbySettings(owner, tier, modifiers(settings),
+        Component refusal = membership.host().applyLobbySettings(owner, tier, offered(membership.host(), modifiers(settings)),
             visibility(settings.visibility()), Math.max(0, settings.minLevel()));
         membership.host().syncViewers();
         return refusal;

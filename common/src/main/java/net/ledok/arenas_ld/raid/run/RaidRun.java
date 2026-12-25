@@ -127,6 +127,9 @@ public final class RaidRun {
     private final net.ledok.arenas_ld.rewards.RewardTables.Snapshot rewardTable = new net.ledok.arenas_ld.rewards.RewardTables.Snapshot();
     public net.ledok.arenas_ld.rewards.RewardTables.Snapshot rewardTable() { return rewardTable; }
     public boolean hardcoreEnabled() { return hardcoreEnabled; }
+
+    /** Whoever dies is out until the party wins: hardcore, or any raid with Prisms_LD's rescue (LeDok 2026-12-25). */
+    public boolean oneLife() { return hardcoreEnabled || net.ledok.arenas_ld.util.RescueCompat.available(); }
     public BlockPos spawnerPos() { return spawnerPos; }
     public ResourceKey<Level> spawnerDimension() { return spawnerDimension; }
     /** The instance this run is in: its spawner, by dimension and position. */
@@ -221,6 +224,11 @@ public final class RaidRun {
     public int startCountdown() { return startCountdown; }
     public void setStartCountdown(int ticks) { this.startCountdown = ticks; }
 
+    /** Audit M11: ticks the party has waited without pressing START ({@code raid_start_wait_seconds}). Saved. */
+    private int startWaitTicks;
+    public int startWaitTicks() { return startWaitTicks; }
+    public void setStartWaitTicks(int ticks) { this.startWaitTicks = ticks; }
+
     /**
      * 4.61.0 (audit M7): game time the raid was won (-1 = not won, or won before 4.61.0) and the boss of a START raid
      * spawned (-1 = no START, or before 4.61.0). The leaderboard time runs from the boss's arrival to the win, not
@@ -282,9 +290,8 @@ public final class RaidRun {
     void clearDowned(UUID uuid) { core.clearDowned(uuid); }
     void markDisconnected(UUID uuid, long tick) { core.markDisconnected(uuid, tick); }
     void clearDisconnected(UUID uuid) { core.clearDisconnected(uuid); }
-    void markHardcoreAway(UUID uuid, long tick) { core.markHardcoreAway(uuid, tick); }
+    void markHardcoreAway(UUID uuid) { core.markHardcoreAway(uuid); }
     boolean isHardcoreAway(UUID uuid) { return core.isHardcoreAway(uuid); }
-    boolean isHardcoreAwayOver(UUID uuid, long now) { return core.isHardcoreAwayOver(uuid, now); }
 
     public Set<UUID> activeParticipantUuids() { return core.activeParticipantUuids(); }
 
@@ -357,10 +364,12 @@ public final class RaidRun {
             Codec.INT.optionalFieldOf("startButton", 0).forGetter(RaidRun::startButton),
             Codec.INT.optionalFieldOf("startCountdown", 0).forGetter(RaidRun::startCountdown),
             Codec.LONG.optionalFieldOf("winTick", -1L).forGetter(RaidRun::winTick),
-            Codec.LONG.optionalFieldOf("bossSpawnTick", -1L).forGetter(RaidRun::bossSpawnTick)
+            Codec.LONG.optionalFieldOf("bossSpawnTick", -1L).forGetter(RaidRun::bossSpawnTick),
+            Codec.INT.optionalFieldOf("startWaitTicks", 0).forGetter(RaidRun::startWaitTicks)
         ).apply(instance, (run, bossLastPos, runStats, bossParts, bossSplit, bossPosUnseen, startButton, startCountdown,
-                           winTick, bossSpawnTick) -> {
+                           winTick, bossSpawnTick, startWaitTicks) -> {
             run.startButton = startButton;
+            run.startWaitTicks = startWaitTicks;
             run.winTick = winTick;
             run.bossSpawnTick = bossSpawnTick;
             run.startCountdown = startCountdown;

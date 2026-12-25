@@ -428,8 +428,9 @@ public final class RaidRunLifecycle {
     }
 
     /**
-     * Before the boss: the party is in, no timer runs. Waiting: once a second every active member sees START (or one
-     * chat line); counting down: titles 3, 2, 1, then the boss spawns. Downed and disconnected players are handled as
+     * Before the boss: the party is in, the raid timer doesn't run. Waiting: once a second every active member sees START
+     * (or one chat line) and the time left to press it ({@link #tickStartWait}); counting down: titles 3, 2, 1, then the
+     * boss spawns. Downed and disconnected players are handled as
      * in the fight, and a run everyone left ends.
      */
     private static void tickBeforeBoss(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run) {
@@ -463,13 +464,15 @@ public final class RaidRunLifecycle {
             int raidTimeTicks = Math.max(0, run.resolvedTierConfig().raidTimeSeconds() * 20);
             if (raidTimeTicks > 0) {
                 RunHudSync.send(world, hudTargets(run), raidHudPayload(run, 100));
+            } else {
+                RunHudSync.hide(world, hudTargets(run)); // the START wait's countdown; a raid without a time limit has none
             }
             bossArrives(world, run, boss);
             holdChunks(world, run);
             ArenasLdMod.LOGGER.info("Raid at {}: START pressed, boss {} spawned", run.spawnerPos(), boss.getUUID());
             return;
         }
-        if (!RunHudSync.isSendTick(world)) {
+        if (!tickStartWait(world, controller, run) || !RunHudSync.isSendTick(world)) {
             return;
         }
         var prompt = net.ledok.arenas_ld.api.ArenasApi.Prompt.of(startPromptId(run),
@@ -494,6 +497,45 @@ public final class RaidRunLifecycle {
                             Component.translatable("prompt.arenas_ld.raid_start.subtitle")))))));
             }
         }
+    }
+
+    /** Seconds before the end of the START wait at which the party is told in chat. */
+    private static final List<Integer> START_WAIT_WARNINGS = List.of(60, 10);
+
+    /**
+     * Audit M11: an idle party can't hold the instance for ever. The time left to press START is on the HUD, chat tells
+     * them at {@link #START_WAIT_WARNINGS}, and then the raid is lost. Offline players are waited for too: the clock
+     * runs on. Without a limit ({@code raid_start_wait_seconds} 0) nothing is shown.
+     *
+     * @return false when the raid ended
+     */
+    private static boolean tickStartWait(ServerLevel world, RaidControllerBlockEntity controller, RaidRun run) {
+        int seconds = net.ledok.arenas_ld.config.ArenasLdConfig.getInstance().raid_start_wait_seconds;
+        if (seconds <= 0) {
+            return true;
+        }
+        run.setStartWaitTicks(run.startWaitTicks() + 1);
+        int left = (int) Math.min(Integer.MAX_VALUE, seconds * 20L) - run.startWaitTicks();
+        if (left <= 0) {
+            broadcastToParty(world, run, net.ledok.arenas_ld.util.ServerTexts.withFallbacks(Component.translatable(
+                "message.arenas_ld.raid.start_wait_over").withStyle(ChatFormatting.RED)), null);
+            handleLoss(world, controller, run, "Nobody pressed START within " + seconds + " s.");
+            return false;
+        }
+        if (left % 20 == 0 && START_WAIT_WARNINGS.contains(left / 20)) {
+            broadcastToParty(world, run, net.ledok.arenas_ld.util.ServerTexts.withFallbacks(Component.translatable(
+                "message.arenas_ld.raid.start_wait_warning", left / 20).withStyle(ChatFormatting.GOLD)), null);
+            net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(), null, null,
+                net.minecraft.sounds.SoundEvents.NOTE_BLOCK_BELL.value(), 0.8f, 0.9f);
+        }
+        if (RunHudSync.isSendTick(world)) {
+            RunHudSync.send(world, hudTargets(run), new net.ledok.arenas_ld.packet.RunHudPayload(
+                net.ledok.arenas_ld.packet.RunHudPayload.Kind.RUN,
+                net.ledok.arenas_ld.util.ServerTexts.withFallbacks(Component.translatable("hud.arenas_ld.dungeon.press_start")),
+                left, (int) Math.min(Integer.MAX_VALUE, seconds * 20L), run.hardcoreEnabled(),
+                net.ledok.arenas_ld.packet.RunHudPayload.NO_BOSS_HP));
+        }
+        return true;
     }
 
     /**
@@ -634,13 +676,13 @@ public final class RaidRunLifecycle {
 
         Set<UUID> participantIds = run.participants().keySet();
         Map<UUID, DownedPlayer> downed = run.downedPlayers();
-        boolean hardcore = run.hardcoreEnabled();
+        boolean oneLife = run.oneLife();
 
         // Downs are detected through the lethal-damage hook in LivingEntityMixin; no health polling here.
         tickDownedPlayers(world, controller, run);
         tickDisconnectedPlayers(world, controller, run);
 
-        if (hardcore) {
+        if (oneLife) {
             // Only participants still in the run count — a hardcore-dead player is REMOVED but may
             // still be online (and alive, back in survival), so they must not keep the run alive.
             boolean anyFighting = participantIds.stream().anyMatch(id -> {
@@ -1179,10 +1221,10 @@ public final class RaidRunLifecycle {
         // counts towards a hardcore death (wiping every hardcore raid on restart) nor costs time.
         boolean serverStopping = !world.getServer().isRunning();
         run.markDisconnected(player.getUUID(), world.getGameTime());
-        // Hardcore (4.62.2): held like anyone who drops, and out once they are away too long (tickDisconnectedPlayers).
-        boolean hardcoreAway = run.hardcoreEnabled() && !serverStopping && !run.downedPlayers().containsKey(player.getUUID());
+        // One life each (4.62.2): held like anyone who drops, costs no time, and they return with the health they left with.
+        boolean hardcoreAway = run.oneLife() && !serverStopping && !run.downedPlayers().containsKey(player.getUUID());
         if (hardcoreAway) {
-            run.markHardcoreAway(player.getUUID(), world.getGameTime());
+            run.markHardcoreAway(player.getUUID());
         }
         controller.setChanged(); // after the last tick at shutdown, so it reaches the save
         if (!run.downedPlayers().containsKey(player.getUUID())) {
@@ -1192,11 +1234,7 @@ public final class RaidRunLifecycle {
             }
             run.setDowned(new DownedPlayer(player.getUUID(), ownRespawnWait(controller, participant.deaths())));
         }
-        int graceTicks = controller.getDisconnectGraceTicks();
-        if (hardcoreAway) {
-            graceTicks = Math.min(graceTicks, net.ledok.arenas_ld.dungeon.run.RunCore.HARDCORE_REJOIN_TICKS);
-        }
-        int graceSeconds = Math.max(0, graceTicks / 20);
+        int graceSeconds = Math.max(0, controller.getDisconnectGraceTicks() / 20);
         broadcastToParty(world, run, Component.translatable(
             "message.arenas_ld.raid.party_disconnected", participant.playerName(), graceSeconds)
             .withStyle(ChatFormatting.YELLOW), player.getUUID());
@@ -1233,7 +1271,7 @@ public final class RaidRunLifecycle {
 
         DownedPlayer downed = run.downedPlayers().get(player.getUUID());
         if (hardcoreAway && downed != null && !downed.isOut()) {
-            // Hardcore, back in time: into the fight at once, with the health they left with (as in dungeons), so a
+            // One life each, back in time: into the fight at once, with the health they left with (as in dungeons), so a
             // relog at low health can't replace a death by a respawn.
             float health = player.getHealth();
             if (respawnAtEntrance(world, run, player)) {
@@ -1248,11 +1286,6 @@ public final class RaidRunLifecycle {
         if (downed == null) {
             downed = new DownedPlayer(player.getUUID(), ownRespawnWait(controller, participant.deaths()));
             run.setDowned(downed);
-        }
-        if (hardcoreAway && downed.isOut()) {
-            // With fallbacks: a client older than 4.62.2 doesn't have this text.
-            player.sendSystemMessage(net.ledok.arenas_ld.util.ServerTexts.withFallbacks(
-                Component.translatable("message.arenas_ld.run.hardcore_away").withStyle(ChatFormatting.RED)));
         }
         player.setGameMode(GameType.SPECTATOR);
         player.setHealth(player.getMaxHealth());
@@ -1274,16 +1307,16 @@ public final class RaidRunLifecycle {
 
         if (run.downedPlayers().get(player.getUUID()) instanceof DownedPlayer downed && downed.isOut()) return;
 
-        // Hardcore: out of the fight for good, but still in the raid. They watch the party and, if it wins,
+        // One life each: out of the fight for good, but still in the raid. They watch the party and, if it wins,
         // are revived at the end (return point: game mode, full health) and get the rewards like everyone.
         run.updateParticipant(participant.downed(world.getGameTime()));
         run.setDowned(DownedPlayer.out(player.getUUID()));
         player.setHealth(1.0F);
         player.setGameMode(GameType.SPECTATOR);
         net.ledok.arenas_ld.util.DownedSpectators.down(player, net.ledok.arenas_ld.util.DownedSpectators.RunView.of(run));
-        player.sendSystemMessage(Component.translatable("message.arenas_ld.run.hardcore_out").withStyle(ChatFormatting.RED));
-        broadcastToParty(world, run, Component.translatable("message.arenas_ld.run.hardcore_out_party",
-            participant.playerName()).withStyle(ChatFormatting.RED), player.getUUID());
+        player.sendSystemMessage(net.ledok.arenas_ld.util.RescueCompat.outMessage(run.hardcoreEnabled()));
+        broadcastToParty(world, run, net.ledok.arenas_ld.util.RescueCompat.outPartyMessage(run.hardcoreEnabled(),
+            participant.playerName()), player.getUUID());
     }
 
     private static void tickDownedPlayers(ServerLevel world, @Nullable RaidControllerBlockEntity controller, RaidRun run) {
@@ -1325,31 +1358,9 @@ public final class RaidRunLifecycle {
         long now = world.getGameTime();
         int grace = controller.getDisconnectGraceTicks();
         for (Map.Entry<UUID, Long> entry : new HashMap<>(run.disconnectedAt()).entrySet()) {
-            if (now - entry.getValue() <= grace) {
-                tickHardcoreAway(world, run, entry.getKey(), now);
-                continue;
-            }
+            if (now - entry.getValue() <= grace) continue;
             net.ledok.arenas_ld.util.RunExit.expire(world.getServer(), entry.getKey(), exitAdapter(world, controller, run));
         }
-    }
-
-    /**
-     * Hardcore (4.62.2): a player away too long is out like after a hardcore death: no respawn, still in the raid (back
-     * within the usual grace, they watch; a win revives and rewards them). Before the boss the time doesn't run.
-     */
-    private static void tickHardcoreAway(ServerLevel world, RaidRun run, UUID uuid, long now) {
-        if (!run.isHardcoreAway(uuid)) return;
-        if (run.bossUuid() == null) {
-            run.markHardcoreAway(uuid, now);
-            return;
-        }
-        RunParticipant participant = run.participants().get(uuid);
-        DownedPlayer downed = run.downedPlayers().get(uuid);
-        if (participant == null || downed != null && downed.isOut() || !run.isHardcoreAwayOver(uuid, now)) return;
-        run.updateParticipant(participant.downed(now));
-        run.setDowned(DownedPlayer.out(uuid));
-        broadcastToParty(world, run, net.ledok.arenas_ld.util.ServerTexts.withFallbacks(Component.translatable(
-            "message.arenas_ld.run.hardcore_away_party", participant.playerName()).withStyle(ChatFormatting.RED)), uuid);
     }
 
     /**

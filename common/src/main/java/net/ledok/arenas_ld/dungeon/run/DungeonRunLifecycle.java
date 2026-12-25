@@ -367,7 +367,7 @@ public final class DungeonRunLifecycle {
             handleLoss(world, controller, run, DungeonOutcome.LOSS_ABANDONED);
             return;
         }
-        if (run.hardcoreEnabled() && allOut(run)) {
+        if (run.oneLife() && allOut(run)) {
             handleLoss(world, controller, run, DungeonOutcome.LOSS_WIPED);
             return;
         }
@@ -436,6 +436,7 @@ public final class DungeonRunLifecycle {
             run.setCurrentRoomDoors(List.of());
             int next = run.currentRoomIndex() + 1;
             if (next >= rooms.size()) {
+                logLastRoomMissing(controller, run, currentRoomPos);
                 handleWin(world, controller, run);
                 return;
             }
@@ -844,6 +845,13 @@ public final class DungeonRunLifecycle {
         sendTelegraph(world, run, room.getFirstWaveSpawnPositions(world), ROOM_GRACE_TICKS);
     }
 
+    /** The last room lost its Room Controller: still a win (LeDok 2026-12-24, audit L3), but an error for the builders. */
+    private static void logLastRoomMissing(DungeonControllerBlockEntity controller, DungeonRun run, BlockPos roomPos) {
+        ArenasLdMod.LOGGER.error("Dungeon {} (instance at {} in {}): the last room at {} has no Room Controller any more; the "
+            + "run is won without its fight. Put the Room Controller back, or unlink the room", controller.activityId(),
+            run.dbsPos().toShortString(), run.dbsDimension().location(), roomPos.toShortString());
+    }
+
     /** Room cleared (or unrecoverable): grant reward, unlock, and advance — win if it was the final room. */
     private static void finishRoom(ServerLevel world, DungeonControllerBlockEntity controller, DungeonRun run,
                                    DungeonBossSpawnerBlockEntity dbs, BlockPos roomPos,
@@ -866,6 +874,7 @@ public final class DungeonRunLifecycle {
         run.setPendingGraceTicks(-1);
         run.invalidateEntranceDetectionCache();
         if (roomPos.equals(RoomSource.of(world, dbs).finalRoom())) {
+            if (room == null) logLastRoomMissing(controller, run, roomPos);
             handleWin(world, controller, run);
             return;
         }
@@ -1959,17 +1968,17 @@ public final class DungeonRunLifecycle {
             player.clearFire();
             return;
         }
-        if (run.hardcoreEnabled()) {
-            // Hardcore: out of the fight for good, but still in the run. They watch the party and, if it wins,
+        if (run.oneLife()) {
+            // One life each: out of the fight for good, but still in the run. They watch the party and, if it wins,
             // are revived at the end (return point: game mode, full health) and get the rewards like everyone.
             run.updateParticipant(participant.downed(world.getGameTime()));
             run.setDowned(DownedPlayer.out(player.getUUID()));
             player.setGameMode(GameType.SPECTATOR);
             player.setHealth(1.0F);
             net.ledok.arenas_ld.util.DownedSpectators.down(player, net.ledok.arenas_ld.util.DownedSpectators.RunView.of(run));
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.run.hardcore_out").withStyle(ChatFormatting.RED));
-            broadcastToParty(world, run, Component.translatable("message.arenas_ld.run.hardcore_out_party",
-                participant.playerName()).withStyle(ChatFormatting.RED), player.getUUID());
+            player.sendSystemMessage(net.ledok.arenas_ld.util.RescueCompat.outMessage(run.hardcoreEnabled()));
+            broadcastToParty(world, run, net.ledok.arenas_ld.util.RescueCompat.outPartyMessage(run.hardcoreEnabled(),
+                participant.playerName()), player.getUUID());
             return;
         }
 

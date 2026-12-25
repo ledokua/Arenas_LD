@@ -403,14 +403,15 @@ public final class LobbyView {
         col.item(RunWidgets.section(p, tr("gui.arenas_ld.lobby.briefing.title"), null, null));
         col.item(wrapped(tr("gui.arenas_ld.lobby.briefing.goal." + kind), p.ink()));
         col.item(briefingPoint(tr("gui.arenas_ld.lobby.briefing.lobby")));
-        col.item(briefingPoint(tr("gui.arenas_ld.lobby.briefing.downed." + kind)));
+        boolean rescue = host.kind() != LobbyHost.Kind.ARENA && net.ledok.arenas_ld.util.RescueCompat.available();
+        col.item(briefingPoint(tr("gui.arenas_ld.lobby.briefing.downed." + (rescue ? "rescue" : kind))));
         if (host.kind() != LobbyHost.Kind.ARENA) {
             // Arenas keep no run details (RunDetails covers dungeons and raids).
             col.item(briefingPoint(Component.translatable("gui.arenas_ld.lobby.briefing.details",
                 Component.keybind("key.arenas_ld.run_details").withStyle(style -> style.withColor(p.accent())))));
         }
         col.item(briefingPoint(tr("gui.arenas_ld.lobby.briefing.exit")));
-        col.item(briefingPoint(tr("gui.arenas_ld.lobby.briefing.hardcore")));
+        if (!rescue) col.item(briefingPoint(tr("gui.arenas_ld.lobby.briefing.hardcore")));
         return col;
     }
 

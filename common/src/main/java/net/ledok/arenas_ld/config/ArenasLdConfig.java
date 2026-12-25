@@ -111,6 +111,9 @@ public class ArenasLdConfig {
     // shared mark. false (default): everyone downed comes back together at the next mark.
     public boolean raid_per_death_extra = false;
     public int raid_respawn_wave_ticks = 1200;
+    // Raids with a START button: how long the party may wait before pressing it. Then the raid is lost and the instance
+    // is free again (LeDok 2026-12-24: 5 minutes). 0 = no limit.
+    public int raid_start_wait_seconds = 300;
     // Prisms_LD's relic charges (helping a player up costs one) come back when the party reaches a dungeon's boss room,
     // once per run (LeDok 2026-12-24). false = only at the start and the end of a run. Does nothing without Prisms_LD.
     public boolean relic_refill_boss_room = true;

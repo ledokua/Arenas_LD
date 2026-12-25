@@ -113,6 +113,28 @@ public final class RescueCompat {
         }
     }
 
+    /**
+     * Prisms_LD's rescue module is there. Then a deadly hit only injures a player, and one who really dies in a dungeon or
+     * raid is out until the party wins ({@code oneLife()} of the runs): no respawn, no time penalty, and the lobby doesn't
+     * offer hardcore (LeDok 2026-12-25). Arenas keep their rules. The client asks this too, for the lobby's texts.
+     */
+    public static boolean available() {
+        return rescue != NONE;
+    }
+
+    /** To the player who died with one life each. */
+    public static net.minecraft.network.chat.Component outMessage(boolean hardcore) {
+        return ServerTexts.withFallbacks(net.minecraft.network.chat.Component.translatable(hardcore
+            ? "message.arenas_ld.run.hardcore_out" : "message.arenas_ld.run.fallen_out").withStyle(net.minecraft.ChatFormatting.RED));
+    }
+
+    /** To the rest of the party. */
+    public static net.minecraft.network.chat.Component outPartyMessage(boolean hardcore, String name) {
+        return ServerTexts.withFallbacks(net.minecraft.network.chat.Component.translatable(hardcore
+            ? "message.arenas_ld.run.hardcore_out_party" : "message.arenas_ld.run.fallen_out_party", name)
+            .withStyle(net.minecraft.ChatFormatting.RED));
+    }
+
     public static boolean goDown(ServerPlayer player, @Nullable DamageSource source) {
         return rescue.goDown(player, source);
     }

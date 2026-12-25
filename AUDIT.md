@@ -25,8 +25,8 @@ Paths are relative to `common/src/main/java/net/ledok/arenas_ld/`. Line numbers 
 
 **Counts:** 0 Critical · 3 High · 17 Medium · 22 Low.
 
-**Status:** H1–H3 fixed in 4.60.4; M1–M10 and M12–M17 fixed in 4.61.0 (2026-12-20); M11 needs LeDok (the wait
-limit); the Lows are open.
+**Status:** H1–H3 fixed in 4.60.4; M1–M10 and M12–M17 fixed in 4.61.0 (2026-12-20); M11 fixed in 4.62.4
+(5 minutes). Lows: L1–L22 fixed, partly fixed or decided (see each).
 
 ---
 
@@ -182,7 +182,7 @@ still has that bug, but it only matters in singleplayer or LAN worlds that run d
   until that (possibly endless) arena ends.
 - **Fix:** mirror the raid's `dropFromRunningLobby` for arenas.
 
-### M11. Raids waiting for START have no time limit (4.60 only) — needs LeDok (wait limit value)
+### M11. Raids waiting for START have no time limit (4.60 only) — fixed in 4.62.4 (LeDok: 5 minutes; `raid_start_wait_seconds`)
 - **Where:** `raid/run/RaidRunLifecycle.java:427` (`tickBeforeBoss`): no timer runs before the press.
 - **Impact:** an idle party holds the raid instance, with its tickets and return points, indefinitely. Dungeons waiting
   for START keep their dungeon timer running.
@@ -245,7 +245,7 @@ still has that bug, but it only matters in singleplayer or LAN worlds that run d
   unowned run-tagged mobs.
 - **L2. A lost current room cages the party.** — fixed in 4.61.0 (M4: remembered doors open); runs saved before 4.61.0 have no remembered doors (logged) `finishRoom` with `room == null` opens no doors, though the comment
   promises the party isn't caged. Fix: open the doors from the door graph.
-- **L3. A legacy run with a missing current room stalls.** — fixed in 4.62.0 (counts as cleared without room reward; needs LeDok: a lost *last* room wins the run, as branching runs do — or should it be LOSS_FORCED?) `if (room == null) return;` also skips downed respawns and
+- **L3. A legacy run with a missing current room stalls.** — fixed in 4.62.0 (counts as cleared without room reward; LeDok 2026-12-24: a lost *last* room stays a win, with an error in the log since 4.62.4) `if (room == null) return;` also skips downed respawns and
   disconnect expiry until the timer ends.
 - **L4. Dungeon START button leftovers (4.59+):** — fixed in 4.62.0 (dungeon + raid: chat-sent per run, prompt hidden on run end, /exit and grace expiry, `pressStart` checks the phase)
   - `START_CHAT_SENT` (`dungeon/run/DungeonRunLifecycle.java:538`) is only cleared on a press: a later run on the same
@@ -277,7 +277,7 @@ still has that bug, but it only matters in singleplayer or LAN worlds that run d
   when the raid ends splits afterwards with no owner.
 - **L14. An instance stuck RUNNING with no run is never freed.** — fixed in 4.62.0 (raid + arena reconcile once a second) Only an exception between reserving the instance and
   storing the run causes it. Fix: reconcile each tick.
-- **L15. The arena end payout counts the failed wave.** — fixed in 4.62.0 (wipe/timeout pays cleared waves; needs LeDok: should a staff end or missing spawner mid-wave also pay one wave less?) It uses `currentWave()`, so a wipe on wave N pays N waves.
+- **L15. The arena end payout counts the failed wave.** — fixed in 4.62.0 (wipe/timeout pays cleared waves; LeDok 2026-12-24: no, a staff end or missing spawner mid-wave keeps paying the wave reached) It uses `currentWave()`, so a wipe on wave N pays N waves.
 
 **Rewards and economy**
 - **L16. Room-clear XP skips the XP level window.** — fixed in 4.62.0 `grantRoomReward` (`dungeon/run/DungeonRunLifecycle.java:1533`)
@@ -285,7 +285,7 @@ still has that bug, but it only matters in singleplayer or LAN worlds that run d
 - **L17. A crash after a payout can pay twice.** — partly fixed in 4.62.0 (controller chunk + players saved at run end, pending commands saved at once); room-clear/wave rewards still reach disk within ~10 s, and PlayerStatsStore isn't force-saved Economy_LD writes at once; the run is saved only at the next chunk
   save. `PendingRewardCommandsStore.take()` isn't saved at once either. Fix: save before paying, or pay from a saved
   to-pay list.
-- **L18. Loot rolls use the player's live luck.** — needs LeDok (luck was passed on purpose in 4.6.1: keep it, or roll with luck 0?) `util/RewardDelivery.java:80` uses `withLuck(player.getLuck())`, so
+- **L18. Loot rolls use the player's live luck.** — no change (LeDok 2026-12-24: luck counts, as passed on purpose in 4.6.1) `util/RewardDelivery.java:80` uses `withLuck(player.getLuck())`, so
   Luck potions and gear count. Fix: roll with luck 0, or blacklist `minecraft:luck`.
 - **L19. Wither and Ender Dragon can break the "unbreakable" blocks.** — fixed in 4.62.0 (`#wither_immune`/`#dragon_immune`; currency and XP capped at 1,000,000,000 per payout; LuckPerms bonuses clamped to −100%…+1000%) They aren't in `#wither_immune` or
   `#dragon_immune`, so a broken room controller auto-clears the room or wins the run. Extreme multipliers can also

@@ -195,6 +195,9 @@ public final class DungeonRun {
     private final net.ledok.arenas_ld.rewards.RewardTables.Snapshot rewardTable = new net.ledok.arenas_ld.rewards.RewardTables.Snapshot();
     public net.ledok.arenas_ld.rewards.RewardTables.Snapshot rewardTable() { return rewardTable; }
     public boolean hardcoreEnabled() { return hardcoreEnabled; }
+
+    /** Whoever dies is out until the party wins: hardcore, or any dungeon with Prisms_LD's rescue (LeDok 2026-12-25). */
+    public boolean oneLife() { return hardcoreEnabled || net.ledok.arenas_ld.util.RescueCompat.available(); }
     public BlockPos dbsPos() { return dbsPos; }
     public ResourceKey<Level> dbsDimension() { return dbsDimension; }
     /** Legacy linear progression cursor; branching runs use {@link #currentRoomPos()} instead. */

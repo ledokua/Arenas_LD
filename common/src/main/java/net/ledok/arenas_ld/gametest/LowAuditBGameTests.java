@@ -169,6 +169,47 @@ public final class LowAuditBGameTests {
         });
     }
 
+    /**
+     * 4.62.4: the only arena player drops and logs in again. Until the join handling (a tick later) puts them back in, they
+     * are online but still marked as away: the run waits, and isn't lost as a wipe. Then they stand in the wave again.
+     */
+    public static void arenaWaitsForTheJoinHandling(GameTestHelper helper, Consumer<ServerPlayer> moddedClient) {
+        BlockPos controllerRel = new BlockPos(1, 1, 1);
+        BlockPos spawnerRel = new BlockPos(5, 1, 5);
+        helper.setBlock(controllerRel, BlockRegistry.ARENA_CONTROLLER_BLOCK);
+        helper.setBlock(spawnerRel, BlockRegistry.ARENA_SPAWNER_BLOCK);
+        helper.runAfterDelay(3, () -> {
+            ServerLevel level = helper.getLevel();
+            ArenaControllerBlockEntity controller = helper.getBlockEntity(controllerRel);
+            ServerPlayer player = helper.makeMockServerPlayerInLevel();
+            moddedClient.accept(player);
+            UUID uuid = player.getUUID();
+            ArenaRun run;
+            try {
+                run = startArena(helper, controller, spawnerRel, player, "gt_rejoin_arena_");
+            } catch (RuntimeException e) {
+                level.getServer().getPlayerList().remove(player);
+                throw e;
+            }
+            helper.runAfterDelay(3, () -> {
+                // On the player list, but marked as away: what the run's tick sees between the login and the handling.
+                ArenaRunLifecycle.handlePlayerDisconnect(level, controller, run, player);
+                helper.runAfterDelay(5, () -> {
+                    try {
+                        helper.assertTrue(run.phase() == ArenaPhase.RUNNING, "the run waits: " + run.phase() + ", " + run.outcome());
+                        ArenaRunLifecycle.handlePlayerReconnect(level, controller, run, player);
+                        helper.assertTrue(run.participants().get(uuid).status() == ParticipantStatus.ACTIVE
+                            && !spectator(player), "back in the wave: " + run.participants().get(uuid));
+                    } finally {
+                        ArenaRunLifecycle.forceEnd(level, controller, run);
+                        level.getServer().getPlayerList().remove(player);
+                    }
+                    helper.succeed();
+                });
+            });
+        });
+    }
+
     // ── L10: a dying split slime discarded with its run ─────────────────────
 
     /**
