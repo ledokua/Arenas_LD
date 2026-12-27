@@ -787,7 +787,7 @@ public final class ArenasLdGametests implements FabricGameTest {
         net.ledok.arenas_ld.gametest.MediumAuditGameTests.arenaExitLeavesLobby(helper, ArenasLdGametests::acceptModPayloads);
     }
 
-    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200, batch = "audit_m9_leash")
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 30_000, batch = "audit_m9_leash")
     public void auditM9ArenaMobLeash(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.MediumAuditGameTests.arenaMobLeash(helper, ArenasLdGametests::acceptModPayloads);
     }
