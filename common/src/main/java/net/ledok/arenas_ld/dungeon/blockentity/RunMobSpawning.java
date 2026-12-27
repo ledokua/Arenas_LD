@@ -64,9 +64,8 @@ public final class RunMobSpawning {
                 net.ledok.arenas_ld.stats.RunStats.markBoss(living);
             }
             net.ledok.arenas_ld.util.RunSplits.markRoot(living, definition.splitStrength());
-            // For its minions: what reached its own health (damage to players is scaled per run).
-            double scale = EntityEquipmentHelper.setsMaxHealth(definition.attributes()) ? healthMultiplier : 1.0;
-            net.ledok.arenas_ld.util.RunMinions.recordScale(living, scaleMinions ? scale : 1.0, 1.0);
+            // Its minions get its health scaling (damage to players is scaled per run).
+            net.ledok.arenas_ld.util.RunMinions.recordScale(living, scaleMinions ? healthMultiplier : 1.0, 1.0);
 
             double spawnX, spawnY, spawnZ;
             if (offsets.isEmpty()) {

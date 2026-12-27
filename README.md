@@ -659,9 +659,9 @@ is exactly the pre-objective behavior.
 - A **Dungeon Boss Spawner** linked into a room spawns exactly one mob, flagged as a boss and tagged
   **★ BOSS** in the room's spawner list. When all of a wave's bosses die, the wave's remaining adds are
   discarded instead of having to be hunted down.
-- Every spawned mob gets the tier × party health multiplier applied to its configured
-  `minecraft:generic.max_health` attribute — nothing else, and nothing at all if the spawner has no
-  attribute rows — is healed to full, is marked persistence-required so vanilla never despawns it,
+- Every spawned mob gets the tier × party health multiplier applied to its max health (the spawner's
+  `minecraft:generic.max_health` row, or the mob's own max health without one; nothing else is scaled),
+  is healed to full, is marked persistence-required so vanilla never despawns it,
   and joins a shared no-friendly-fire scoreboard team. Vanilla mob conversions (zombie → drowned,
   skeleton → stray, zombie-villager curing…) are blocked for every run-spawned mob: conversion would
   replace the entity, falsely counting a kill and leaving an untracked, unscaled copy behind.
@@ -754,10 +754,9 @@ loot tables. **Commands on win** sit under the reward fields as a list: each row
 and a text field with **Add** below appends one (a leading `/` is dropped). Like every tier field they
 are saved with the tier's Apply button. See [reward commands](#rewards-and-loot) for how they run.
 
-The **health multiplier** scales the mob's configured `minecraft:generic.max_health` attribute row,
-boss included. Like the raid tiers, it iterates only the attributes you set on the spawner, so a Mob
-Spawner or Dungeon Boss Spawner with an empty Attributes list spawns unscaled — give every spawner an
-explicit `max_health` row or the tier multipliers do nothing and Easy and Nightmare are identical.
+The **health multiplier** scales every mob's max health, boss included: the value of the spawner's
+`minecraft:generic.max_health` attribute row or, without one, the mob's own max health (since 4.62.5; before
+that a spawner without the row spawned unscaled, the same on Easy and Nightmare).
 The **damage multiplier** scales damage players take, filtered by the config option
 [`dungeon_damage_source_filter`](#config). On top of it, the General tab's **Mob HP per extra player**
 (percent, step 5, 0–1000, default 0 = off) gives `1 + (players - 1) × scale`, frozen at run start, so a
@@ -847,7 +846,8 @@ players are still revived. A failed objective is a resource loss, not a wipe.
 ### Scaling
 
 Three multipliers stack on every attribute a mob row configures — not just health, despite the setting
-names, so attack damage and movement speed grow with them too:
+names, so attack damage and movement speed grow with them too. A mob without a `minecraft:generic.max_health`
+row gets them on its own max health (since 4.62.5):
 
 - **Per player**: `1 + (party size at run start − 1) × hpScalePerPlayer` — the admin's *Mob HP per extra
   player (%)*, default 10 %. Frozen at run start.
@@ -1024,8 +1024,8 @@ arena spawner it's the `{}` button on each mob row, saved with the list.
 | Loot table / currency | — / 0 | — / 0 | — / 0 | — / 0 |
 | Commands on win | none | none | none | none |
 
-- **The health multiplier scales the boss's configured `max_health`.** It only touches that attribute row,
-  so deleting it in the Attributes editor silently disables HP scaling.
+- **The health multiplier scales the boss's max health:** its configured `max_health` row or, without one, the
+  mob's own max health (since 4.62.5; before that, deleting the row turned HP scaling off).
 - **The damage multiplier is applied once** (4.36.3; before that it was applied twice, so a tier hit × its
   multiplier squared): every point of damage a participant takes is × the tier, and the boss keeps its
   configured `attack_damage`. Unlike dungeons, the raid path has no damage-source filter, so fall damage,
@@ -1748,9 +1748,9 @@ Saving a tier from an older client sends no level and resets it to `-1`, so admi
 Under the difficulty picker of a dungeon or raid lobby, one wrapped line says what the picked tier means: mob health
 (with the per-extra-player HP share when it is on), damage taken, time limit and the run level (the number in the
 tier's loot table, `level_40` → 40). It is built from the tier settings, so it changes when an admin edits them.
-A controller whose spawners have no `max_health` row should hide the health part, since the multiplier scales nothing
-there (General → Run settings → Difficulty card, or `/arenasld activity settings <id> tier_health show|hide`; shown by
-default). What a win pays is not on the card yet; it joins with the reward rework.
+A controller can hide the health part (General → Run settings → Difficulty card, or
+`/arenasld activity settings <id> tier_health show|hide`; shown by default). What a win pays is not on the card yet; it
+joins with the reward rework.
 
 ## Breakable blocks in runs
 

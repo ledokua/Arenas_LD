@@ -10,7 +10,7 @@ import net.minecraft.network.codec.StreamCodec;
  * tier's reward setup (that card line waits for the reward rework, so it is not built twice).
  *
  * @param healthMultiplier mob max-health scale; 0 = hidden (the controller turned the line off with
- *                         {@code showTierHealth}, because its spawners have no {@code max_health} row to scale)
+ *                         {@code showTierHealth})
  * @param damageMultiplier the scale on damage players take in the run
  * @param timeSeconds      the run's time limit; 0 = unknown
  * @param runLevel         the number in the tier's loot table id ({@code level_40} → 40), or -1 for none

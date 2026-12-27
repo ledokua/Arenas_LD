@@ -324,9 +324,8 @@ public class DungeonBossSpawnerBlockEntity extends BlockEntity implements Attrib
         EntityEquipmentHelper.markRunMob(living);
         net.ledok.arenas_ld.stats.RunStats.markBoss(living);
         net.ledok.arenas_ld.util.RunSplits.markRoot(living, entityDefinition.splitStrength());
-        // For its minions: what reached its own health (damage to players is scaled per run).
-        net.ledok.arenas_ld.util.RunMinions.recordScale(living, this,
-            EntityEquipmentHelper.setsMaxHealth(entityDefinition.attributes()) ? healthMultiplier : 1.0, 1.0);
+        // Its minions get its health scaling (damage to players is scaled per run).
+        net.ledok.arenas_ld.util.RunMinions.recordScale(living, this, healthMultiplier, 1.0);
 
         Vec3 spawnPos = EntityEquipmentHelper.resolveBossSpawnPos(worldPosition, entityDefinition.spawnOffsets());
         living.moveTo(spawnPos.x, spawnPos.y, spawnPos.z, world.random.nextFloat() * 360.0F, 0.0F);

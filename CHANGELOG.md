@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.62.5
+
+Health multipliers also work for spawners without a max-health row (LeDok 2026-12-27). Server side; no wire format
+changed. Includes 4.62.4.
+
+- **A mob whose spawner has no `minecraft:generic.max_health` row** now gets the health multipliers on its own max
+  health: the tier's and the party's in dungeons and raids, the party's and the wave's in arenas. Before, it spawned
+  with the same health on Easy and Nightmare while the lobby promised more. A spawner with the row is unchanged.
+- **Its minions** get the same health scaling, unless *Scale minions* is off.
+- A row written as `generic.max_health`, without `minecraft:`, is scaled too.
+- The *Difficulty card* switch still hides the mob-health line in the lobby; its hint no longer says the multiplier
+  needs the row.
+
 ## 4.62.4
 
 One life with Prisms_LD, 5 minutes to rejoin in hardcore, and LeDok's answers to the four open audit points. No wire

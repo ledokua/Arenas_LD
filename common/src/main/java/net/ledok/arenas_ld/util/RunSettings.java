@@ -18,9 +18,8 @@ import org.jetbrains.annotations.Nullable;
  *   <li>{@code rentalMode}: {@link #OPTIONAL} (each member may rent a build, ×0.5 rewards) or {@link #REQUIRED}
  *       (everyone runs a rental build, full rewards).</li>
  *   <li>{@code baseLootRolls}: the completion's base loot rolls; below 0 = the global {@code completion_loot_rolls}.</li>
- *   <li>{@code showTierHealth} (4.47.0): the lobby's difficulty card shows the tiers' mob-health multiplier. Off for a
- *       controller whose spawners have no {@code max_health} row: the multiplier scales nothing there, so showing
- *       "Mob health ×2.5" would mislead.</li>
+ *   <li>{@code showTierHealth} (4.47.0): the lobby's difficulty card shows the tiers' mob-health multiplier. Off hides
+ *       that line only; the mobs are scaled either way (since 4.62.5 also those without a {@code max_health} row).</li>
  * </ul>
  */
 public record RunSettings(String rentalMode, double baseLootRolls, boolean showTierHealth) {

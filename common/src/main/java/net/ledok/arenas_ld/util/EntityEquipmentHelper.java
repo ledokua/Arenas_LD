@@ -11,6 +11,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
@@ -18,7 +19,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.List;
 
 public final class EntityEquipmentHelper {
-    private static final String MAX_HEALTH_ID = "minecraft:generic.max_health";
+    private static final ResourceLocation MAX_HEALTH_ID = ResourceLocation.withDefaultNamespace("generic.max_health");
     private static final String ATTACK_DAMAGE_ID = "minecraft:generic.attack_damage";
 
     /**
@@ -104,8 +105,9 @@ public final class EntityEquipmentHelper {
 
     /**
      * Apply attribute base values, scaling max-health and attack-damage by the given multipliers.
-     * Max-health is multiplied by {@code healthMultiplier * perPlayerMultiplier}; attack-damage by
-     * {@code damageMultiplier}. Pass {@code 1.0} for any multiplier that should not scale.
+     * Max-health is multiplied by {@code healthMultiplier * perPlayerMultiplier}: the configured value, or the mob's
+     * own when no row sets it (4.62.5). A configured attack-damage is multiplied by {@code damageMultiplier}. Pass
+     * {@code 1.0} for any multiplier that should not scale.
      */
     public static void applyScaledAttributes(
             LivingEntity entity,
@@ -115,11 +117,8 @@ public final class EntityEquipmentHelper {
             double damageMultiplier,
             double perPlayerMultiplier
     ) {
-        if (attributes == null || attributes.isEmpty()) {
-            return;
-        }
         var attributeRegistry = registryAccess.registryOrThrow(Registries.ATTRIBUTE);
-        for (AttributeData attr : attributes) {
+        for (AttributeData attr : attributes == null ? List.<AttributeData>of() : attributes) {
             ResourceLocation attrLocation = ResourceLocation.tryParse(attr.id());
             if (attrLocation == null) continue;
             ResourceKey<Attribute> key = ResourceKey.create(Registries.ATTRIBUTE, attrLocation);
@@ -127,19 +126,28 @@ public final class EntityEquipmentHelper {
                 AttributeInstance instance = entity.getAttribute(holder);
                 if (instance == null) return;
                 double value = attr.value();
-                if (MAX_HEALTH_ID.equals(attr.id())) {
-                    value = value * healthMultiplier * perPlayerMultiplier;
-                } else if (ATTACK_DAMAGE_ID.equals(attr.id())) {
+                if (ATTACK_DAMAGE_ID.equals(attr.id())) {
                     value = value * damageMultiplier;
                 }
                 instance.setBaseValue(value);
             });
         }
+        // Last, so it takes the row's value if there is one and the mob's own otherwise.
+        scaleMaxHealth(entity, healthMultiplier * perPlayerMultiplier);
     }
 
-    /** Whether these attribute rows set max health (so the spawn multipliers reach it). */
+    /** Multiplies the mob's max-health base value, whether a row set it or it is the mob's own. */
+    public static void scaleMaxHealth(LivingEntity entity, double multiplier) {
+        AttributeInstance health = entity.getAttribute(Attributes.MAX_HEALTH);
+        if (health != null && multiplier != 1.0) {
+            health.setBaseValue(health.getBaseValue() * multiplier);
+        }
+    }
+
+    /** Whether these attribute rows set max health. */
     public static boolean setsMaxHealth(List<AttributeData> attributes) {
-        return attributes != null && attributes.stream().anyMatch(a -> MAX_HEALTH_ID.equals(a.id()));
+        return attributes != null
+            && attributes.stream().anyMatch(a -> MAX_HEALTH_ID.equals(ResourceLocation.tryParse(a.id())));
     }
 
     /** Whether these attribute rows set attack damage. */
