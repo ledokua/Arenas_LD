@@ -1331,6 +1331,11 @@ public final class ApiGameTests {
         var server = level.getServer();
         boolean pvp = server.isPvpAllowed();
         server.setPvpAllowed(true); // the test server has PvP off
+        // Every mock player has the same name, and teams go by name: a run another test left behind (or runs right now)
+        // makes these two teammates without friendly fire, and no hit lands. Off that team for this one tick.
+        var scoreboard = level.getScoreboard();
+        var runTeam = scoreboard.getPlayersTeam(a.getScoreboardName());
+        if (runTeam != null) scoreboard.removePlayerFromTeam(a.getScoreboardName(), runTeam);
         try {
             var title = net.minecraft.network.chat.Component.literal("Test duel");
             var start = net.ledok.arenas_ld.api.ArenasCombatLog.start(server, "duels:test1", title, List.of(
@@ -1394,6 +1399,7 @@ public final class ApiGameTests {
                     && ((net.ledok.arenas_ld.stats.RunStatsHolder) a).arenasLd$runStats() == null,
                 "a cancelled session stores nothing and lets go");
         } finally {
+            if (runTeam != null) scoreboard.addPlayerToTeam(a.getScoreboardName(), runTeam);
             server.setPvpAllowed(pvp);
             server.getPlayerList().remove(a);
             server.getPlayerList().remove(b);

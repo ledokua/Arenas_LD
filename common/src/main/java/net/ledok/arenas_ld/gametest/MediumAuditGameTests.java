@@ -248,54 +248,69 @@ public final class MediumAuditGameTests {
         BlockPos spawnerRel = new BlockPos(5, 1, 5);
         helper.setBlock(controllerRel, BlockRegistry.ARENA_CONTROLLER_BLOCK);
         helper.setBlock(spawnerRel, BlockRegistry.ARENA_SPAWNER_BLOCK);
-        helper.runAfterDelay(3, () -> {
-            ServerLevel level = helper.getLevel();
-            MinecraftServer server = level.getServer();
-            ArenaControllerBlockEntity controller = helper.getBlockEntity(controllerRel);
-            ArenaSpawnerBlockEntity spawner = helper.getBlockEntity(spawnerRel);
-            spawner.setBattleRadius(4);
-            ServerPlayer owner = helper.makeMockServerPlayerInLevel();
-            moddedClient.accept(owner);
-            ArenaRun run;
-            Mob mob;
-            BlockPos center = helper.absolutePos(spawnerRel);
-            try {
-                run = startArena(helper, controller, spawnerRel, owner, null, "gt_mleash_");
-                // Outside this test's own space (9.5 blocks out): own batch, so no neighbor test's setup clears it.
-                mob = EntityType.HUSK.create(level); // no burning in daylight
-                helper.assertTrue(mob != null, "a husk");
-                mob.setNoAi(true);
-                net.ledok.arenas_ld.util.EntityEquipmentHelper.markRunMob(mob); // persistent, as a real wave mob
-                mob.moveTo(center.getX() + 0.5 + 9.5, center.getY(), center.getZ() + 0.5, 0f, 0f);
-                helper.assertTrue(level.addFreshEntity(mob), "the husk is in the world");
-                java.lang.reflect.Method add = ArenaRun.class.getDeclaredMethod("addAliveMob", UUID.class);
-                add.setAccessible(true);
-                add.invoke(run, mob.getUUID()); // tracked as a wave mob of the run
-            } catch (ReflectiveOperationException e) {
-                server.getPlayerList().remove(owner);
-                throw new IllegalStateException(e);
-            } catch (RuntimeException e) {
-                server.getPlayerList().remove(owner);
-                throw e;
+        ServerLevel level = helper.getLevel();
+        BlockPos center = helper.absolutePos(spawnerRel);
+        // Outside this test's own space (9.5 blocks out): own batch, so no neighbor test's setup clears it. That spot
+        // can be in a chunk the test doesn't hold: a mob added there before the chunk is loaded can't be looked up, so
+        // the run counts it as gone (a fresh run doesn't wait for the chunks around it). The chunk is held first.
+        net.minecraft.world.phys.Vec3 outside = new net.minecraft.world.phys.Vec3(center.getX() + 0.5 + 9.5, center.getY(),
+            center.getZ() + 0.5);
+        net.minecraft.world.level.ChunkPos chunk = new net.minecraft.world.level.ChunkPos(BlockPos.containing(outside));
+        boolean heldBefore = level.getForcedChunks().contains(chunk.toLong());
+        level.setChunkForced(chunk.x, chunk.z, true);
+        Mob mob = EntityType.HUSK.create(level); // no burning in daylight
+        helper.assertTrue(mob != null, "a husk");
+        mob.setNoAi(true);
+        net.ledok.arenas_ld.util.EntityEquipmentHelper.markRunMob(mob); // persistent, as a real wave mob
+        mob.moveTo(outside.x, outside.y, outside.z, 0f, 0f);
+        ServerPlayer[] owner = new ServerPlayer[1];
+        // Also after a failure: a run left behind keeps its player on a team without friendly fire, and every mock player
+        // has the same name, so later PvP tests would do no damage.
+        Runnable cleanup = () -> {
+            mob.discard();
+            if (owner[0] != null) {
+                ArenaRunLifecycle.exitEarly(level.getServer(), owner[0]);
+                level.getServer().getPlayerList().remove(owner[0]);
             }
-            Mob tracked = mob;
-            double limit = 4 + 4; // battle radius + the leash margin
-            whenTrue(helper, 30, () -> horizontalDistanceSq(tracked, center) <= limit * limit,
-                () -> "the strayed mob is pulled back: " + Math.sqrt(horizontalDistanceSq(tracked, center))
-                    + " (phase " + run.phase() + ", removed " + tracked.getRemovalReason() + ", tracked "
-                    + run.aliveMobs().contains(tracked.getUUID()) + ")", () -> {
-                    try {
-                        helper.assertTrue(tracked.isAlive() && run.aliveMobs().contains(tracked.getUUID()),
-                            "still a live wave mob of the run");
-                    } finally {
-                        tracked.discard();
-                        ArenaRunLifecycle.exitEarly(server, owner);
-                        server.getPlayerList().remove(owner);
-                    }
-                    helper.succeed();
-                });
-        });
+            level.setChunkForced(chunk.x, chunk.z, heldBefore);
+        };
+        whenTrue(helper, LEASH_CHUNK_TICKS, () -> level.isPositionEntityTicking(BlockPos.containing(outside)),
+            () -> "the chunk outside the arena is loaded", cleanup, () -> {
+                ArenaRun run;
+                try {
+                    ArenaControllerBlockEntity controller = helper.getBlockEntity(controllerRel);
+                    ArenaSpawnerBlockEntity spawner = helper.getBlockEntity(spawnerRel);
+                    spawner.setBattleRadius(4);
+                    owner[0] = helper.makeMockServerPlayerInLevel();
+                    moddedClient.accept(owner[0]);
+                    run = startArena(helper, controller, spawnerRel, owner[0], null, "gt_mleash_");
+                    helper.assertTrue(level.addFreshEntity(mob) && level.getEntity(mob.getUUID()) == mob,
+                        "the husk is in the world");
+                    java.lang.reflect.Method add = ArenaRun.class.getDeclaredMethod("addAliveMob", UUID.class);
+                    add.setAccessible(true);
+                    add.invoke(run, mob.getUUID()); // tracked as a wave mob of the run
+                } catch (ReflectiveOperationException e) {
+                    cleanup.run();
+                    throw new IllegalStateException(e);
+                } catch (RuntimeException e) {
+                    cleanup.run();
+                    throw e;
+                }
+                double limit = 4 + 4; // battle radius + the leash margin
+                whenTrue(helper, 30, () -> horizontalDistanceSq(mob, center) <= limit * limit,
+                    () -> "the strayed mob is pulled back: " + Math.sqrt(horizontalDistanceSq(mob, center))
+                        + " (phase " + run.phase() + ", removed " + mob.getRemovalReason() + ", tracked "
+                        + run.aliveMobs().contains(mob.getUUID()) + ")", cleanup, () -> {
+                        boolean live = mob.isAlive() && run.aliveMobs().contains(mob.getUUID());
+                        cleanup.run();
+                        helper.assertTrue(live, "still a live wave mob of the run");
+                        helper.succeed();
+                    });
+            });
     }
+
+    /** Ticks the leash test waits for its chunk: the test server runs thousands a second, a chunk needs real time. */
+    private static final int LEASH_CHUNK_TICKS = 20_000;
 
     // ── helpers ─────────────────────────────────────────────────────────────
 
@@ -337,12 +352,20 @@ public final class MediumAuditGameTests {
 
     private static void whenTrue(GameTestHelper helper, int ticks, BooleanSupplier ready, Supplier<String> what,
                                  Runnable then) {
+        whenTrue(helper, ticks, ready, what, () -> { }, then);
+    }
+
+    /** As above; {@code onTimeout} cleans up before the test fails. */
+    private static void whenTrue(GameTestHelper helper, int ticks, BooleanSupplier ready, Supplier<String> what,
+                                 Runnable onTimeout, Runnable then) {
         if (ready.getAsBoolean()) {
             then.run();
         } else if (ticks <= 0) {
-            helper.fail("timed out waiting: " + what.get());
+            String message = what.get();
+            onTimeout.run();
+            helper.fail("timed out waiting: " + message);
         } else {
-            helper.runAfterDelay(1, () -> whenTrue(helper, ticks - 1, ready, what, then));
+            helper.runAfterDelay(1, () -> whenTrue(helper, ticks - 1, ready, what, onTimeout, then));
         }
     }
 }

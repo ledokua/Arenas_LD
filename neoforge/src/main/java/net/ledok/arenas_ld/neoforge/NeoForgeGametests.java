@@ -790,7 +790,7 @@ public final class NeoForgeGametests {
         net.ledok.arenas_ld.gametest.MediumAuditGameTests.arenaExitLeavesLobby(helper, NeoForgeGametests::acceptModPayloads);
     }
 
-    @GameTest(template = "empty", timeoutTicks = 200, batch = "audit_m9_leash")
+    @GameTest(template = "empty", timeoutTicks = 30_000, batch = "audit_m9_leash")
     public static void auditM9ArenaMobLeash(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.MediumAuditGameTests.arenaMobLeash(helper, NeoForgeGametests::acceptModPayloads);
     }
