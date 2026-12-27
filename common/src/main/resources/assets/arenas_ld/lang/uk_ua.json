@@ -1348,7 +1348,7 @@
   "gui.arenas_ld.admin.run_settings.tier_health_hidden": "Картка складності: здоров'я мобів приховано",
   "gui.arenas_ld.admin.run_settings.tier_health_hide": "Приховати",
   "gui.arenas_ld.admin.run_settings.tier_health_show": "Показати",
-  "gui.arenas_ld.admin.run_settings.tier_health_hint": "Лобі показує множник здоров'я кожного рівня складності. Приховайте його, якщо спавнери цієї активності не мають рядка max_health: тоді множник нічого не змінює.",
+  "gui.arenas_ld.admin.run_settings.tier_health_hint": "Лобі показує множник здоров'я кожного рівня складності. Приховайте його, якщо гравцям не варто його бачити: здоров'я мобів множиться в будь-якому разі.",
   "message.arenas_ld.admin.run_settings_tier_health_shown": "Картка складності: множник здоров'я мобів показано",
   "message.arenas_ld.admin.run_settings_tier_health_hidden": "Картка складності: множник здоров'я мобів приховано",
   "message.arenas_ld.briefing.title": "Як працює забіг:",

@@ -315,7 +315,7 @@ public final class MediumAuditGameTests {
     // ── helpers ─────────────────────────────────────────────────────────────
 
     /** An arena run on an empty spawner for {@code owner} (and {@code member}, when given); returns the run. */
-    private static ArenaRun startArena(GameTestHelper helper, ArenaControllerBlockEntity controller, BlockPos spawnerRel,
+    static ArenaRun startArena(GameTestHelper helper, ArenaControllerBlockEntity controller, BlockPos spawnerRel,
                                        ServerPlayer owner, @org.jetbrains.annotations.Nullable ServerPlayer member,
                                        String idPrefix) {
         ServerLevel level = helper.getLevel();
@@ -340,7 +340,7 @@ public final class MediumAuditGameTests {
         return dx * dx + dz * dz;
     }
 
-    private static String testId(String prefix) {
+    static String testId(String prefix) {
         return ResourceLocation.fromNamespaceAndPath("arenas_ld", prefix + UUID.randomUUID().toString().substring(0, 8))
             .toString();
     }
@@ -356,7 +356,7 @@ public final class MediumAuditGameTests {
     }
 
     /** As above; {@code onTimeout} cleans up before the test fails. */
-    private static void whenTrue(GameTestHelper helper, int ticks, BooleanSupplier ready, Supplier<String> what,
+    static void whenTrue(GameTestHelper helper, int ticks, BooleanSupplier ready, Supplier<String> what,
                                  Runnable onTimeout, Runnable then) {
         if (ready.getAsBoolean()) {
             then.run();

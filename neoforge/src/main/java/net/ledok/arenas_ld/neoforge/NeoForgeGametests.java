@@ -795,6 +795,22 @@ public final class NeoForgeGametests {
         net.ledok.arenas_ld.gametest.MediumAuditGameTests.arenaMobLeash(helper, NeoForgeGametests::acceptModPayloads);
     }
 
+    // Health multipliers without a max-health row (HealthScalingGameTests).
+    @GameTest(template = "empty")
+    public static void healthScalingDungeonMobs(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HealthScalingGameTests.dungeonMobs(helper);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 200)
+    public static void healthScalingRaidBoss(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HealthScalingGameTests.raidBoss(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 1200)
+    public static void healthScalingArenaMobs(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HealthScalingGameTests.arenaMobs(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
     // Low audit fixes L1, L4, L5, L7 for dungeons (LowAuditDungeonGameTests).
     @GameTest(template = "empty")
     public static void auditL1DungeonStraySweep(GameTestHelper helper) {

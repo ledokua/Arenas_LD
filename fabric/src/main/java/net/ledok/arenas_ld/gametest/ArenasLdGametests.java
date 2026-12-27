@@ -813,6 +813,22 @@ public final class ArenasLdGametests implements FabricGameTest {
         net.ledok.arenas_ld.gametest.MediumAuditGameTests.arenaMobLeash(helper, ArenasLdGametests::acceptModPayloads);
     }
 
+    // Health multipliers without a max-health row (HealthScalingGameTests).
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void healthScalingDungeonMobs(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HealthScalingGameTests.dungeonMobs(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void healthScalingRaidBoss(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HealthScalingGameTests.raidBoss(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 1200)
+    public void healthScalingArenaMobs(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HealthScalingGameTests.arenaMobs(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
     // Low audit fixes L1, L4, L5, L7 for dungeons (LowAuditDungeonGameTests).
     @GameTest(template = EMPTY_STRUCTURE)
     public void auditL1DungeonStraySweep(GameTestHelper helper) {

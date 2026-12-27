@@ -600,8 +600,7 @@ public final class ArenaRunLifecycle {
         net.ledok.arenas_ld.util.RunSplits.markRoot(living, mobData.splitStrength);
         // For its minions: the wave scaling that reached its own health and attack damage (arenas
         // don't scale damage to players separately).
-        net.ledok.arenas_ld.util.RunMinions.recordScale(living, spawner,
-            EntityEquipmentHelper.setsMaxHealth(mobData.attributes) ? scaleFactor : 1.0,
+        net.ledok.arenas_ld.util.RunMinions.recordScale(living, spawner, scaleFactor,
             EntityEquipmentHelper.setsAttackDamage(mobData.attributes) ? scaleFactor : 1.0);
         BlockPos origin = run.spawnerPos();
         boolean placed = placeInArena(world, spawner, origin, living, isBoss);
@@ -630,6 +629,10 @@ public final class ArenaRunLifecycle {
                 double value = Math.min(attr.value() * scaleFactor, attr.maxValue());
                 instance.setBaseValue(value);
             });
+        }
+        // Without a max-health row the mob's own health grows the same way (4.62.5).
+        if (!EntityEquipmentHelper.setsMaxHealth(mobData.attributes)) {
+            EntityEquipmentHelper.scaleMaxHealth(living, scaleFactor);
         }
     }
 

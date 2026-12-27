@@ -357,11 +357,10 @@ public final class RaidRunLifecycle {
         markRaidBoss(livingBoss, world, run.spawnerPos());
         net.ledok.arenas_ld.stats.RunStats.markBoss(livingBoss);
         net.ledok.arenas_ld.util.RunSplits.markRoot(livingBoss, entityDefinition.splitStrength());
-        // For its minions: what reached its own health. Damage to raid players is already
-        // multiplied by the tier for every source, so minions get no attack-damage factor.
-        double minionHealth = EntityEquipmentHelper.setsMaxHealth(entityDefinition.attributes())
-            ? healthMult * perPlayerMult : 1.0;
-        net.ledok.arenas_ld.util.RunMinions.recordScale(livingBoss, spawner.scaleMinions() ? minionHealth : 1.0, 1.0);
+        // Its minions get its health scaling. Damage to raid players is already multiplied by the tier for every
+        // source, so minions get no attack-damage factor.
+        net.ledok.arenas_ld.util.RunMinions.recordScale(livingBoss,
+            spawner.scaleMinions() ? healthMult * perPlayerMult : 1.0, 1.0);
         String groupId = spawner.groupId();
         String teamName = groupId == null || groupId.isBlank() ? "arenas_ld" : groupId;
         Scoreboard scoreboard = world.getScoreboard();

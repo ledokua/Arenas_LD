@@ -1348,7 +1348,7 @@
   "gui.arenas_ld.admin.run_settings.tier_health_hidden": "Difficulty card: mob health hidden",
   "gui.arenas_ld.admin.run_settings.tier_health_hide": "Hide",
   "gui.arenas_ld.admin.run_settings.tier_health_show": "Show",
-  "gui.arenas_ld.admin.run_settings.tier_health_hint": "The lobby shows each tier's health multiplier. Hide it when this activity's spawners have no max_health row: the multiplier scales nothing there.",
+  "gui.arenas_ld.admin.run_settings.tier_health_hint": "The lobby shows each tier's health multiplier. Hide it if players shouldn't see it; mob health is scaled either way.",
   "message.arenas_ld.admin.run_settings_tier_health_shown": "Difficulty card: mob health multiplier shown",
   "message.arenas_ld.admin.run_settings_tier_health_hidden": "Difficulty card: mob health multiplier hidden",
   "message.arenas_ld.briefing.title": "How runs work:",
