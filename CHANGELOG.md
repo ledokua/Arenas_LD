@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.62.6
+
+"Leave" in a hub leaves the lobby from any dimension. **Server only**; no wire format changed. Includes 4.62.5.
+
+- Fixed: with the lobby shown in a hub (Eden_LD), **Leave** went back to the list but the player stayed in the lobby, with
+  no message, unless they stood in the controller's own dimension with its chunk loaded. Dungeons, raids and arenas. The
+  screen closes right behind the "leave" packet, and the server then looked for the controller in the player's dimension
+  only. It now leaves the player's own lobby at that controller, wherever the player is.
+
 ## 4.62.5
 
 Health multipliers also work for spawners without a max-health row (LeDok 2026-12-27). Server side; no wire format

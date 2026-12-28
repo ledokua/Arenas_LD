@@ -123,6 +123,37 @@ public final class LobbyScreens {
         if (!ACTIONS.tryAcquire(player.getUUID(), player.server.getTickCount())) {
             return null;
         }
+        return shownController(player, pos, type);
+    }
+
+    /**
+     * The controller a "leave lobby" packet means: the one at {@code pos} holding the player's lobby, in any dimension,
+     * also when its screen is closed already. A hub closes the screen right behind the packet ({@code LobbyView.leave}),
+     * and on Fabric the packet's body runs after that close ({@code ArenasNetwork.ServerContext.execute}); before
+     * 4.62.6 / 4.63.6 a player in another dimension than the controller then stayed in the lobby without a word.
+     */
+    public static <T extends BlockEntity> @Nullable T controllerToLeave(ServerPlayer player, BlockPos pos, Class<T> type) {
+        if (!ACTIONS.tryAcquire(player.getUUID(), player.server.getTickCount())) {
+            return null;
+        }
+        T shown = shownController(player, pos, type);
+        if (shown instanceof ActivityHost host && holdsLobbyOf(host, player)) {
+            return shown;
+        }
+        for (ActivityHost host : LobbyMembership.liveHosts(player.server)) {
+            BlockEntity be = host.asBlockEntity();
+            if (type.isInstance(be) && pos.equals(be.getBlockPos()) && holdsLobbyOf(host, player)) {
+                return type.cast(be);
+            }
+        }
+        return shown;
+    }
+
+    private static boolean holdsLobbyOf(ActivityHost host, ServerPlayer player) {
+        return host.getLobbies().stream().anyMatch(lobby -> lobby.isMember(player.getUUID()));
+    }
+
+    private static <T extends BlockEntity> @Nullable T shownController(ServerPlayer player, BlockPos pos, Class<T> type) {
         if (player.containerMenu instanceof LobbyMenuBase menu && menu.boundDimension() != null
             && pos.equals(menu.lobbyPos())) {
             // The open screen decides; never fall through to the same position in another dimension.

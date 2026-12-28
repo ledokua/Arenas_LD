@@ -2,20 +2,34 @@ package net.ledok.arenas_ld.gametest;
 
 import net.ledok.arenas_ld.activity.ActivityHost;
 import net.ledok.arenas_ld.activity.ActivityRegistry;
+import net.ledok.arenas_ld.activity.LobbyMenuBase;
+import net.ledok.arenas_ld.activity.LobbyScreens;
 import net.ledok.arenas_ld.arena.blockentity.ArenaControllerBlockEntity;
+import net.ledok.arenas_ld.arena.packet.ArenaLobbyActionPayload;
 import net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity;
 import net.ledok.arenas_ld.dungeon.lobby.Lobby;
 import net.ledok.arenas_ld.dungeon.lobby.LobbyStatus;
+import net.ledok.arenas_ld.dungeon.packet.LeaveLobbyPayload;
+import net.ledok.arenas_ld.platform.ArenasNetwork;
 import net.ledok.arenas_ld.raid.blockentity.RaidControllerBlockEntity;
+import net.ledok.arenas_ld.raid.packet.RaidLeaveLobbyPayload;
 import net.ledok.arenas_ld.registry.BlockRegistry;
 import net.ledok.arenas_ld.util.BusyStateCompat;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.TickTask;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -249,6 +263,82 @@ public final class LobbyCleanupGameTests {
             }
             helper.succeed();
         });
+    }
+
+    /**
+     * 4.62.6 / 4.63.6: "Leave" works from another dimension when the screen closes right behind it, as in a hub. Replays the
+     * server's order on Fabric: the leave packet's task, the close packet's task, then the leave packet's body.
+     */
+    public static void leaveAsTheScreenCloses(GameTestHelper helper, Consumer<ServerPlayer> moddedClient) {
+        BlockPos dungeonRel = new BlockPos(1, 1, 1);
+        BlockPos raidRel = new BlockPos(3, 1, 1);
+        BlockPos arenaRel = new BlockPos(5, 1, 1);
+        helper.setBlock(dungeonRel, BlockRegistry.DUNGEON_CONTROLLER_BLOCK);
+        helper.setBlock(raidRel, BlockRegistry.RAID_CONTROLLER_BLOCK);
+        helper.setBlock(arenaRel, BlockRegistry.ARENA_CONTROLLER_BLOCK);
+        helper.runAfterDelay(3, () -> {
+            BlockPos dungeonPos = helper.absolutePos(dungeonRel);
+            BlockPos raidPos = helper.absolutePos(raidRel);
+            BlockPos arenaPos = helper.absolutePos(arenaRel);
+            Map<ActivityHost, CustomPacketPayload> leaves = new LinkedHashMap<>();
+            leaves.put(helper.<DungeonControllerBlockEntity>getBlockEntity(dungeonRel), new LeaveLobbyPayload(dungeonPos));
+            leaves.put(helper.<RaidControllerBlockEntity>getBlockEntity(raidRel), new RaidLeaveLobbyPayload(raidPos));
+            leaves.put(helper.<ArenaControllerBlockEntity>getBlockEntity(arenaRel), new ArenaLobbyActionPayload(arenaPos, "leave"));
+            leaves.forEach((host, leave) -> {
+                String n = host.activityType() + ": ";
+                ResourceLocation id = ResourceLocation.fromNamespaceAndPath("arenas_ld",
+                    "gt_lobby_leave_" + UUID.randomUUID().toString().substring(0, 8));
+                helper.assertTrue(ActivityRegistry.changeId(host, id.toString()) == null, n + "test id set");
+                ServerPlayer owner = helper.makeMockServerPlayerInLevel();
+                ServerPlayer guest = helper.makeMockServerPlayerInLevel();
+                moddedClient.accept(owner);
+                moddedClient.accept(guest);
+                ServerLevel home = owner.serverLevel();
+                ServerLevel nether = owner.server.getLevel(Level.NETHER);
+                try {
+                    helper.assertTrue(host.createLobbyFor(owner), n + "the owner makes a lobby");
+                    UUID lobbyId = lobbyOf(host, owner.getUUID()).lobbyId();
+                    helper.assertTrue(host.joinLobby(guest, lobbyId), n + "the guest joins");
+                    owner.setServerLevel(nether);
+                    guest.setServerLevel(nether);
+
+                    helper.assertTrue(LobbyScreens.open(owner, host.asBlockEntity(), true), n + "the owner's screen opens");
+                    helper.assertTrue(owner.containerMenu instanceof LobbyMenuBase, n + "it is the lobby screen");
+                    leaveThenClose(owner, leave);
+                    helper.assertTrue(owner.containerMenu == owner.inventoryMenu, n + "the screen is closed");
+                    helper.assertTrue(lobbyOf(host, owner.getUUID()) == null, n + "the owner left from another dimension");
+                    Lobby left = lobbyOf(host, guest.getUUID());
+                    helper.assertTrue(left != null && left.lobbyId().equals(lobbyId) && left.isOwner(guest.getUUID()),
+                        n + "the guest keeps the lobby and owns it now");
+
+                    // Someone who is in no lobby changes nothing with the same packet.
+                    ArenasNetwork.dispatchServer(leave, owner);
+                    helper.assertTrue(lobbyOf(host, guest.getUUID()) != null, n + "a stranger's leave touches nobody");
+
+                    helper.assertTrue(LobbyScreens.open(guest, host.asBlockEntity(), true), n + "the guest's screen opens");
+                    leaveThenClose(guest, leave);
+                    helper.assertTrue(host.getLobbies().isEmpty(), n + "the last one out closes the lobby");
+                } finally {
+                    owner.setServerLevel(home);
+                    guest.setServerLevel(home);
+                    host.leaveLobby(guest.getUUID());
+                    host.leaveLobby(owner.getUUID());
+                    owner.server.getPlayerList().remove(guest);
+                    owner.server.getPlayerList().remove(owner);
+                }
+            });
+            helper.succeed();
+        });
+    }
+
+    /** Both packets wait as server tasks, as when a client sends them together; returns when the last body has run. */
+    private static void leaveThenClose(ServerPlayer player, CustomPacketPayload leave) {
+        MinecraftServer server = player.server;
+        AtomicBoolean done = new AtomicBoolean();
+        server.tell(new TickTask(0, () -> ArenasNetwork.dispatchServer(leave, player)));
+        server.tell(new TickTask(0, player::doCloseContainer));
+        server.tell(new TickTask(0, () -> server.execute(() -> done.set(true))));
+        server.managedBlock(done::get);
     }
 
     private static Lobby lobbyOf(ActivityHost host, UUID member) {

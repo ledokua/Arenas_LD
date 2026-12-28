@@ -744,6 +744,11 @@ public final class NeoForgeGametests {
     }
 
     @GameTest(template = "empty")
+    public static void lobbyLeaveAsScreenCloses(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyCleanupGameTests.leaveAsTheScreenCloses(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty")
     public static void lobbyBusyRefused(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.LobbyCleanupGameTests.busyPlayersRefused(helper, NeoForgeGametests::acceptModPayloads);
     }

@@ -76,7 +76,8 @@ public final class RaidPacketHandlers {
         ArenasNetwork.registerServerReceiver(RaidLeaveLobbyPayload.TYPE, (payload, context) ->
             context.execute(() -> {
                 ServerPlayer player = context.player();
-                RaidControllerBlockEntity controller = findController(player, payload.blockPos());
+                RaidControllerBlockEntity controller = net.ledok.arenas_ld.activity.LobbyScreens.controllerToLeave(
+                    player, payload.blockPos(), RaidControllerBlockEntity.class);
                 if (controller == null) return;
                 controller.leaveLobby(player);
                 broadcastRaidControllerSnapshot(player, controller);
