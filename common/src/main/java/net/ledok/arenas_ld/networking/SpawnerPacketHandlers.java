@@ -598,7 +598,7 @@ public final class SpawnerPacketHandlers {
         ArenasNetwork.registerServerReceiver(LeaveLobbyPayload.TYPE, (payload, context) -> {
             context.execute(() -> {
                 ServerPlayer player = context.player();
-                var controller = net.ledok.arenas_ld.activity.LobbyScreens.controller(player, payload.blockPos(),
+                var controller = net.ledok.arenas_ld.activity.LobbyScreens.controllerToLeave(player, payload.blockPos(),
                     net.ledok.arenas_ld.dungeon.blockentity.DungeonControllerBlockEntity.class);
                 if (controller != null) {
                     Level world = controller.getLevel();

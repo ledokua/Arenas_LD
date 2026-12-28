@@ -46,7 +46,10 @@ public final class ArenaPacketHandlers {
         ArenasNetwork.registerServerReceiver(ArenaLobbyActionPayload.TYPE, (payload, context) ->
             context.execute(() -> {
                 ServerPlayer player = context.player();
-                ArenaControllerBlockEntity c = findController(player, payload.controllerPos());
+                ArenaControllerBlockEntity c = "leave".equals(payload.action())
+                    ? net.ledok.arenas_ld.activity.LobbyScreens.controllerToLeave(player, payload.controllerPos(),
+                        ArenaControllerBlockEntity.class)
+                    : findController(player, payload.controllerPos());
                 if (c == null) return;
                 switch (payload.action()) {
                     case "create" -> {

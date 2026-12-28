@@ -783,6 +783,11 @@ public final class ArenasLdGametests implements FabricGameTest {
     }
 
     @GameTest(template = EMPTY_STRUCTURE)
+    public void lobbyLeaveAsScreenCloses(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyCleanupGameTests.leaveAsTheScreenCloses(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
     public void lobbyBusyRefused(GameTestHelper helper) {
         net.ledok.arenas_ld.gametest.LobbyCleanupGameTests.busyPlayersRefused(helper, ArenasLdGametests::acceptModPayloads);
     }
