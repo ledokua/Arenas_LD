@@ -107,8 +107,11 @@ public final class FileDungeonRunGameTests {
             var refillBefore = net.ledok.arenas_ld.util.RescueCompat.replaceRefillForTest(p -> {
                 if (p == player) refills[0]++;
             });
+            java.util.List<String> told = new java.util.ArrayList<>(); // and what its effects hear
+            var effectsBefore = net.ledok.arenas_ld.util.RescueCompat.replaceEffectsForTest(RescueHookGameTests.listener(player, told));
             Runnable cleanup = () -> {
                 net.ledok.arenas_ld.util.RescueCompat.replaceRefillForTest(refillBefore);
+                net.ledok.arenas_ld.util.RescueCompat.replaceEffectsForTest(effectsBefore);
                 DungeonRunLifecycle.exitEarly(level.getServer(), player);
                 level.getServer().getPlayerList().remove(player);
                 DungeonFiles.setForTest(before);
@@ -162,6 +165,7 @@ public final class FileDungeonRunGameTests {
                             whenTrue(helper, cleanup, 60, () -> run.outcome() == DungeonOutcome.WIN,
                                 () -> "the run is won: " + run.outcome(), () -> {
                                 check(helper, cleanup, refills[0] == 1, "only once: " + refills[0]);
+                                check(helper, cleanup, told.equals(java.util.List.of("run_over")), "the effects hear of the win: " + told);
                                 cleanup.run();
                                 helper.succeed();
                             });

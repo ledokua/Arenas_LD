@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.62.7
+
+Prisms_LD's own effects hear of deaths and run ends (ordered 2027-01-01). **Server only**; no wire format changed. Without
+Prisms_LD, or before its 0.5.0, nothing changes. The same as 4.63.7, on 4.62.6.
+
+- **A death in a run** (dungeon, raid or arena: downed, one life, hardcore) ends the effects that end by a death, such as
+  Unstoppable. Runs stop Minecraft's own death, so Prisms_LD never heard of it and the effects ran on. Not on the ground,
+  where the party can still help, and not for a lethal hit after the fight.
+- **The end of a run** ends them too: at once when a dungeon is won or lost, and for everyone on the way home.
+- Both are told through `EffectsApi.happened`, by reflection (`RescueCompat.died`, `RescueCompat.runOver`).
+
 ## 4.62.6
 
 "Leave" in a hub leaves the lobby from any dimension. **Server only**; no wire format changed. Includes 4.62.5.

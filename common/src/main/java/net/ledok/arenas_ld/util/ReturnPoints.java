@@ -39,6 +39,7 @@ public final class ReturnPoints {
             // The 8-argument teleport also holds the destination chunk loaded for the arrival (POST_TELEPORT ticket).
             player.teleportTo(target, rp.pos().x(), rp.pos().y(), rp.pos().z(), java.util.Set.of(), rp.yaw(), rp.pitch());
         }
+        RescueCompat.runOver(player); // Prisms_LD's own effects; before the healing, one may lower the max health
         player.setHealth(player.getMaxHealth());
         player.removeAllEffects();
         RescueCompat.refillRelics(player); // relic charges too (LeDok 2026-12-24: at the start, the boss fight and the end)

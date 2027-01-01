@@ -1952,6 +1952,7 @@ public final class DungeonRunLifecycle {
             ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
             if (player != null) {
                 player.removeAllEffects();
+                net.ledok.arenas_ld.util.RescueCompat.runOver(player); // Prisms_LD's own effects
             }
         }
     }

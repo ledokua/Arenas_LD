@@ -94,6 +94,8 @@ public final class LivingEntityHooks {
             }
             return true;
         }
+        // A real death (down, one life or hardcore), which Minecraft never sees. Not after the fight: then they only stand up.
+        if (fighting) RescueCompat.died(player);
         switch (ref) {
             case RunIndex.DungeonRef dungeon -> handleDungeonPlayerDown(player, dungeon.run());
             case RunIndex.RaidRef raid -> {

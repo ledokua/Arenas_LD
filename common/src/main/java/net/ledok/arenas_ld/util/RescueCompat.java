@@ -16,6 +16,9 @@ import java.util.UUID;
  *
  * <p>And its relics module: helping someone up costs a relic charge, and all charges come back at a dungeon's boss room
  * and on the way home ({@link #refillRelics}). At the start of a run that mod gives them back itself. Server thread only.
+ *
+ * <p>And its own effects (Rampage, Unstoppable): a run stops Minecraft's death, so it tells them of one
+ * ({@link #died}) and of its end ({@link #runOver}). A new attempt that mod sees itself.
  */
 public final class RescueCompat {
     /** What runs need from the module; a game test puts its own in ({@link #replaceForTest}). */
@@ -48,6 +51,8 @@ public final class RescueCompat {
     private static Rescue rescue = find();
     /** {@code RelicService.refill}; null without the relics module. */
     private static java.util.function.@Nullable Consumer<ServerPlayer> refill = findRefill();
+    /** {@code EffectsApi.happened}; null without the effects module (Prisms_LD before 0.5.0). */
+    private static java.util.function.@Nullable BiConsumer<ServerPlayer, String> effects = findEffects();
 
     private RescueCompat() {
     }
@@ -98,6 +103,23 @@ public final class RescueCompat {
             };
         } catch (ReflectiveOperationException | LinkageError e) {
             return null; // not installed, or a version without the relics module
+        }
+    }
+
+    private static java.util.function.@Nullable BiConsumer<ServerPlayer, String> findEffects() {
+        try {
+            Method method = Class.forName("net.ledok.effects_ld.api.EffectsApi").getMethod("happened", ServerPlayer.class, String.class);
+            return (player, what) -> {
+                try {
+                    method.invoke(null, player, what);
+                } catch (ReflectiveOperationException | RuntimeException e) {
+                    ArenasLdMod.LOGGER.error("Prisms_LD's effects module failed ({}): its effects outlast deaths in runs and run ends until "
+                        + "the next restart", what, e);
+                    effects = null;
+                }
+            };
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return null; // not installed, or a version without the effects module
         }
     }
 
@@ -159,6 +181,24 @@ public final class RescueCompat {
     /** All of the player's relic charges come back. */
     public static void refillRelics(ServerPlayer player) {
         if (refill != null) refill.accept(player);
+    }
+
+    /** The run takes the player's death: their Prisms_LD effects that end by one end now. */
+    public static void died(ServerPlayer player) {
+        if (effects != null) effects.accept(player, "death");
+    }
+
+    /** The run is over for the player: the same for what ends by that. Harmless when told twice. */
+    public static void runOver(ServerPlayer player) {
+        if (effects != null) effects.accept(player, "run_over");
+    }
+
+    /** For game tests; returns what was there, to put back. */
+    public static java.util.function.@Nullable BiConsumer<ServerPlayer, String> replaceEffectsForTest(
+            java.util.function.@Nullable BiConsumer<ServerPlayer, String> other) {
+        java.util.function.BiConsumer<ServerPlayer, String> before = effects;
+        effects = other;
+        return before;
     }
 
     /** For game tests; returns what was there, to put back. */
