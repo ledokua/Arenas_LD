@@ -102,12 +102,13 @@ public final class EconomyCompat {
         }
         Object instance = managerInstance();
         if (instance == null) {
+            ArenasLdMod.LOGGER.warn("[Arenas] Economy_LD isn't ready; {} ({}) for {} was not delivered", amount, reason, playerUuid);
             return;
         }
         try {
-            watch("give", playerUuid, GIVE.invoke(instance, playerUuid, username, amount)); // 4.61.0 (audit M16)
+            watch("give " + amount, playerUuid, GIVE.invoke(instance, playerUuid, username, amount)); // 4.61.0 (audit M16)
         } catch (Throwable t) {
-            logFailure("give", playerUuid, t);
+            logFailure("give " + amount, playerUuid, t);
         }
     }
 
@@ -123,12 +124,13 @@ public final class EconomyCompat {
         if (GIVE_LOGGED != null && username != null && !username.isBlank()) {
             Object instance = managerInstance();
             if (instance == null) {
+                ArenasLdMod.LOGGER.warn("[Arenas] Economy_LD isn't ready; {} ({}) for {} was not delivered", amount, reason, playerUuid);
                 return;
             }
             try {
-                watch("give", playerUuid, GIVE_LOGGED.invoke(instance, playerUuid, username, amount, reason, note));
+                watch("give " + amount, playerUuid, GIVE_LOGGED.invoke(instance, playerUuid, username, amount, reason, note));
             } catch (Throwable t) {
-                logFailure("give", playerUuid, t);
+                logFailure("give " + amount, playerUuid, t);
             }
             return;
         }

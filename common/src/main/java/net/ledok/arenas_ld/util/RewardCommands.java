@@ -196,7 +196,7 @@ public final class RewardCommands {
             commands.performCommand(parsed, command);
         } catch (CommandSyntaxException e) {
             ArenasLdMod.LOGGER.warn("Reward command '{}' is invalid: {}", command, e.getMessage());
-        } catch (Exception e) {
+        } catch (Exception | LinkageError e) {
             ArenasLdMod.LOGGER.error("Reward command '{}' failed", command, e);
         }
     }

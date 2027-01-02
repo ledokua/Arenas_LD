@@ -1,5 +1,6 @@
 package net.ledok.arenas_ld.gametest;
 
+import net.ledok.arenas_ld.dungeon.run.RunParticipant;
 import net.ledok.arenas_ld.activity.ActivityRegistry;
 import net.ledok.arenas_ld.activity.InstanceKey;
 import net.ledok.arenas_ld.api.ArenasApi;
@@ -213,6 +214,10 @@ public final class RaidFileGameTests {
                     ArenasApi.promptPressed(player, shown.getFirst().id());
                     helper.assertTrue(run.startButton() == RaidRun.START_COUNTDOWN, "the press starts the countdown");
                     helper.assertTrue(!RaidRunLifecycle.pressStart(player), "a second press does nothing");
+                    // Audit 2027-01-02, L14: deaths before the press took time off, and one member has left.
+                    set(run, "setTimerTicks", int.class, 100);
+                    set(run, "addParticipant", RunParticipant.class, new RunParticipant(UUID.randomUUID(), "left",
+                        RunParticipant.ParticipantStatus.REMOVED, 0L, 0));
                 } catch (RuntimeException e) {
                     cleanup.run();
                     throw e;
@@ -225,6 +230,11 @@ public final class RaidFileGameTests {
                         helper.assertTrue(boss != null && boss.getType() == EntityType.SNOW_GOLEM
                             && boss.blockPosition().equals(anchor.offset(0, 0, 3)), "the file's boss at its spot: " + boss);
                         helper.assertTrue(controller.getActiveRuns().get(key) == run, "the raid goes on");
+                        helper.assertTrue(run.timerTicks() > run.resolvedTierConfig().raidTimeSeconds() * 20 - 100,
+                            "the full time from the press on: " + run.timerTicks());
+                        double alone = 4.0 * run.resolvedTierConfig().healthMultiplier();
+                        helper.assertTrue(Math.abs(((net.minecraft.world.entity.LivingEntity) boss).getMaxHealth() - alone) < 0.01,
+                            "the boss is made for one player: " + ((net.minecraft.world.entity.LivingEntity) boss).getMaxHealth());
                     } finally {
                         cleanup.run();
                     }
@@ -277,6 +287,7 @@ public final class RaidFileGameTests {
                 var ops = level.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE);
                 RaidRun loaded = RaidRun.CODEC.parse(ops, RaidRun.CODEC.encodeStart(ops, run).getOrThrow()).getOrThrow();
                 helper.assertTrue(loaded.startWaitTicks() == limit - 15, "the time waited is saved: " + loaded.startWaitTicks());
+                helper.assertTrue(loaded.ownerName().equals(player.getScoreboardName()), "and who started it: " + loaded.ownerName());
             } catch (RuntimeException e) {
                 cleanup.run();
                 throw e;
@@ -420,5 +431,15 @@ public final class RaidFileGameTests {
 
     private static void click(ServerPlayer player, ServerLevel level, net.minecraft.world.item.ItemStack stack, BlockPos pos) {
         net.ledok.arenas_ld.dungeon.file.DungeonFileTool.click(player, level, pos, stack, data(stack));
+    }
+
+    private static void set(RaidRun run, String name, Class<?> type, Object value) {
+        try {
+            var method = RaidRun.class.getDeclaredMethod(name, type);
+            method.setAccessible(true); // package-private: the run lifecycle calls these itself
+            method.invoke(run, value);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(name, e);
+        }
     }
 }

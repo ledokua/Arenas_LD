@@ -87,7 +87,7 @@ public final class ArenasEvents {
             // cleanup, leaking state into the next singleplayer world).
             try {
                 listener.accept(server);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | LinkageError e) {
                 net.ledok.arenas_ld.ArenasLdMod.LOGGER.error("[Arenas] Server event listener failed", e);
             }
         }
@@ -101,7 +101,7 @@ public final class ArenasEvents {
             // timer) nor escape into vanilla's login/logout code.
             try {
                 listener.accept(player, server);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | LinkageError e) {
                 net.ledok.arenas_ld.ArenasLdMod.LOGGER.error("[Arenas] Player event listener failed for {}",
                     player.getGameProfile().getName(), e);
             }

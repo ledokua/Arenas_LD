@@ -844,6 +844,115 @@ public final class NeoForgeGametests {
         net.ledok.arenas_ld.gametest.RaidFileGameTests.startWaitRunsOut(helper);
     }
 
+    // 4.62.8: nobody teleports into a chunk that is still loading (HomeChunksGameTests).
+    @GameTest(template = "empty", timeoutTicks = 450)
+    public static void homeChunksRaid(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HomeChunksGameTests.raid(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 150)
+    public static void homeChunksArena(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HomeChunksGameTests.arena(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 150)
+    public static void homeChunksDungeon(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HomeChunksGameTests.dungeon(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 450)
+    public static void homeChunksRunOut(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HomeChunksGameTests.ticketsRunOut(helper);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 200)
+    public static void startWaitsForEntrance(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HomeChunksGameTests.startWaitsForTheEntrance(helper);
+    }
+
+    // 4.62.8: a payout that fails on the way pays nobody twice (PayoutFailureGameTests).
+    @GameTest(template = "empty")
+    public static void payoutFailureDungeon(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PayoutFailureGameTests.dungeonWin(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty")
+    public static void payoutFailureRoom(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PayoutFailureGameTests.roomReward(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty")
+    public static void payoutFailureRaid(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PayoutFailureGameTests.raidWin(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty")
+    public static void payoutFailureArena(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PayoutFailureGameTests.arenaEnd(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    // 4.62.8: ways home, dead members at the start, ends of arenas and raids (RunEndGameTests).
+    @GameTest(template = "empty")
+    public static void runEndHomeSaved(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunEndGameTests.homeIsSaved(helper);
+    }
+
+    @GameTest(template = "empty")
+    public static void runEndOneStuck(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunEndGameTests.oneStuckPlayer(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty")
+    public static void runEndHomeGone(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunEndGameTests.homeDimensionGone(helper);
+    }
+
+    @GameTest(template = "empty")
+    public static void runEndDeadMember(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunEndGameTests.deadMember(helper);
+    }
+
+    @GameTest(template = "empty")
+    public static void runEndArenaRecords(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunEndGameTests.arenaRecords(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = "empty")
+    public static void runEndArenaRevive(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunEndGameTests.arenaRevive(helper);
+    }
+
+    @GameTest(template = "empty")
+    public static void runEndRaidDowned(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunEndGameTests.raidDowned(helper, NeoForgeGametests::acceptModPayloads);
+    }
+
+    // 4.62.8: lobbies with offline members, the dungeon queue, two guards (LobbyOfflineGameTests).
+    @GameTest(template = "empty")
+    public static void lobbyOfflineOwner(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyOfflineGameTests.offlineOwner(helper);
+    }
+
+    @GameTest(template = "empty")
+    public static void lobbyLeaveDungeonQueue(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyOfflineGameTests.leaveDungeonQueue(helper);
+    }
+
+    @GameTest(template = "empty")
+    public static void settingsScreenValues(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyOfflineGameTests.screenValuesAllowed(helper);
+    }
+
+    @GameTest(template = "empty")
+    public static void configNullEntries(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyOfflineGameTests.configNullEntries(helper);
+    }
+
+    @GameTest(template = "empty")
+    public static void promptProviderFails(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyOfflineGameTests.failingPromptProvider(helper);
+    }
+
     // 4.62.3: Prisms_LD's rescue module in runs (RescueHookGameTests).
     @GameTest(template = "empty", timeoutTicks = 100)
     public static void rescueHookRaid(GameTestHelper helper) {

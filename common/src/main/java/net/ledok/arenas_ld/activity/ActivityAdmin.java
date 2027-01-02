@@ -102,7 +102,9 @@ public final class ActivityAdmin {
         if (host == null) {
             return unknown(id);
         }
+        AdminLog.touchFromCommand("api", host.asBlockEntity()); // logged like the admin screen's (a restore touched it already)
         host.setActivityName(trimmed);
+        SettingsSnapshots.changed(host.asBlockEntity());
         // The setter refreshes the index only once the controller has ticked; an equal entry fires nothing.
         ActivityRegistry.refresh(host);
         host.syncViewers();

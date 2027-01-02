@@ -38,10 +38,19 @@ public final class InviteCandidates {
         }
         try {
             return filter.test(viewer, candidate);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             ArenasLdMod.LOGGER.warn("[Arenas] The player visibility filter failed; it is dropped", e);
             visibility = null;
             return true;
+        }
+    }
+
+    private static final java.util.Set<String> FAILED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Asked for every player in a list: one line per kind of failure, not one per player. */
+    private static void logOnce(String what, Throwable e) {
+        if (FAILED.add(what + " " + e.getClass().getName())) {
+            ArenasLdMod.LOGGER.warn("[Arenas] The player {} failed (logged once)", what, e);
         }
     }
 
@@ -130,9 +139,8 @@ public final class InviteCandidates {
         try {
             ArenasApi.PlayerRelation relation = provider.relation(viewer, other);
             return relation == null ? ArenasApi.PlayerRelation.NONE : relation;
-        } catch (RuntimeException e) {
-            ArenasLdMod.LOGGER.warn("[Arenas] The player relations provider failed", e);
-            relations = null; // once: don't flood the log for every player
+        } catch (RuntimeException | LinkageError e) {
+            logOnce("relations provider", e);
             return ArenasApi.PlayerRelation.NONE;
         }
     }

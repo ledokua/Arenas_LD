@@ -196,9 +196,15 @@ public final class RaidRunLifecycle {
             holdChunks(world, run);
             RunChunkTickets.markRestored(world.getServer(), chunkOwner(run));
         }
+        net.ledok.arenas_ld.util.HomeChunks.tick(world.getServer(), run.returnPoints());
         switch (run.phase()) {
             case STARTING -> run.setPhase(RaidPhase.RUNNING);
             case RUNNING -> {
+                if (!undecided(run)) {
+                    // Won or lost, but its end failed on the way (a save from before 4.62.8): close it, without paying again.
+                    enterClosing(world, controller, run);
+                    return;
+                }
                 if (sourceFor(world, run) == null) {
                     // Audit L9: the Raid Boss Spawner was broken mid-run. With it went the entrance and the respawn
                     // points, so downed players could never come back (they stayed free spectators): end the raid, as
@@ -288,16 +294,23 @@ public final class RaidRunLifecycle {
         ServerLevel entranceWorld = world.getServer().getLevel(spawner.entranceDimension());
         BlockPos absoluteEntrance = spawner.entrance();
         for (ServerPlayer player : players) {
-            net.ledok.arenas_ld.util.RunPlayerSafety.secure(player);
-            player.setGameMode(GameType.ADVENTURE);
-            player.setHealth(player.getMaxHealth());
-            if (entranceWorld != null) {
-                player.teleportTo(entranceWorld,
-                    absoluteEntrance.getX() + 0.5, absoluteEntrance.getY(), absoluteEntrance.getZ() + 0.5,
-                    player.getYRot(), player.getXRot());
+            try {
+                net.ledok.arenas_ld.util.RunPlayerSafety.secure(player);
+                player.setGameMode(GameType.ADVENTURE);
+                player.setHealth(player.getMaxHealth());
+                if (entranceWorld != null) {
+                    player.teleportTo(entranceWorld,
+                        absoluteEntrance.getX() + 0.5, absoluteEntrance.getY(), absoluteEntrance.getZ() + 0.5,
+                        player.getYRot(), player.getXRot());
+                }
+            } catch (RuntimeException | LinkageError e) {
+                // As dungeons do: one failed teleport must not stop the start half-way for the others.
+                ArenasLdMod.LOGGER.error("Failed to teleport {} into the raid at {}; relogging will pull them back into the run",
+                    player.getGameProfile().getName(), run.spawnerPos(), e);
             }
             addToPartyTeam(world, run, player);
         }
+        net.ledok.arenas_ld.util.HomeChunks.keep(world.getServer(), run.returnPoints());
         // Their spell summons left here by an earlier run go; this run's own and real pets stay.
         net.ledok.arenas_ld.util.RunLeftovers.startSweep(leftoversKey, players);
         // First runs only: the details key, /exit forfeits, the death penalty, hardcore.
@@ -426,6 +439,18 @@ public final class RaidRunLifecycle {
         }
     }
 
+    /** With one life each: nobody still in the raid stands, and nobody down will respawn. */
+    private static boolean partyOut(ServerLevel world, RaidRun run) {
+        // Only participants still in the run count: a hardcore-dead player is REMOVED but may still be online (and alive,
+        // back in survival), so they must not keep the run alive.
+        boolean anyFighting = run.participants().values().stream().anyMatch(participant -> {
+            if (participant.status() == ParticipantStatus.REMOVED) return false;
+            ServerPlayer player = world.getServer().getPlayerList().getPlayer(participant.playerUuid());
+            return player != null && player.isAlive() && !player.isSpectator();
+        });
+        return !anyFighting && run.downedPlayers().values().stream().allMatch(DownedPlayer::isOut);
+    }
+
     /**
      * Before the boss: the party is in, the raid timer doesn't run. Waiting: once a second every active member sees START
      * (or one chat line) and the time left to press it ({@link #tickStartWait}); counting down: titles 3, 2, 1, then the
@@ -440,6 +465,10 @@ public final class RaidRunLifecycle {
             handleLoss(world, controller, run, "All players left before the boss.");
             return;
         }
+        if (run.oneLife() && !run.downedPlayers().isEmpty() && partyOut(world, run)) {
+            handleLoss(world, controller, run, "All players eliminated before the boss."); // nobody left to press START
+            return;
+        }
         if (run.startButton() == RaidRun.START_COUNTDOWN) {
             int left = run.startCountdown() - 1;
             run.setStartCountdown(left);
@@ -452,7 +481,7 @@ public final class RaidRunLifecycle {
                 return;
             }
             RaidSource spawner = sourceFor(world, run);
-            Entity boss = spawner == null ? null : spawnBoss(world, run, spawner, run.participants().size(),
+            Entity boss = spawner == null ? null : spawnBoss(world, run, spawner, run.finishPartySize(),
                 Component.literal(run.ownerName()));
             if (boss == null) {
                 handleLoss(world, controller, run, "The boss could not spawn after START.");
@@ -461,6 +490,7 @@ public final class RaidRunLifecycle {
             run.setStartButton(RaidRun.START_NONE);
             run.setBossSpawnTick(world.getGameTime()); // 4.61.0 (audit M7): the board's time starts here
             int raidTimeTicks = Math.max(0, run.resolvedTierConfig().raidTimeSeconds() * 20);
+            run.setTimerTicks(raidTimeTicks); // in full: a death while waiting for START took time off it
             if (raidTimeTicks > 0) {
                 RunHudSync.send(world, hudTargets(run), raidHudPayload(run, 100));
             } else {
@@ -681,17 +711,9 @@ public final class RaidRunLifecycle {
         tickDownedPlayers(world, controller, run);
         tickDisconnectedPlayers(world, controller, run);
 
-        if (oneLife) {
-            // Only participants still in the run count — a hardcore-dead player is REMOVED but may
-            // still be online (and alive, back in survival), so they must not keep the run alive.
-            boolean anyFighting = participantIds.stream().anyMatch(id -> {
-                RunParticipant participant = run.participants().get(id);
-                if (participant == null || participant.status() == ParticipantStatus.REMOVED) return false;
-                ServerPlayer player = world.getServer().getPlayerList().getPlayer(id);
-                return player != null && player.isAlive() && !player.isSpectator();
-            });
-            // Downed players who will respawn keep it going; hardcore deaths are out for good.
-            if (!anyFighting && downed.values().stream().allMatch(DownedPlayer::isOut)) {
+        // Out for good counts also when one life was switched off since (Prisms_LD failing in the middle of a run).
+        if (oneLife || downed.values().stream().anyMatch(DownedPlayer::isOut)) {
+            if (partyOut(world, run)) {
                 bossEntity.discard();
                 handleLoss(world, controller, run, "All players eliminated.");
                 return;
@@ -735,8 +757,11 @@ public final class RaidRunLifecycle {
         // then the tier's reward commands (offline winners get their per-player commands on their next join).
         Set<UUID> rewardIds = run.lootEligibleUuids();
         net.ledok.arenas_ld.rewards.CompletionPayout.Win win = completionWin(world, controller, run);
-        net.ledok.arenas_ld.rewards.CompletionPayout.payWinners(win, rewardIds, null);
-        net.ledok.arenas_ld.rewards.CompletionPayout.runCommands(win, rewardIds);
+        // Every step on its own (audit 2027-01-02, H1): whatever fails, the raid reaches its exit timer below.
+        net.ledok.arenas_ld.util.Payouts.step("The raid's completion reward", () ->
+            net.ledok.arenas_ld.rewards.CompletionPayout.payWinners(win, rewardIds, null));
+        net.ledok.arenas_ld.util.Payouts.step("The raid's reward commands", () ->
+            net.ledok.arenas_ld.rewards.CompletionPayout.runCommands(win, rewardIds));
 
         // Before enterClosing: with no close timer it finalizes and releases the run right away.
         fireRunResult(world, controller, run, ArenasApi.Outcome.WIN);
@@ -1336,7 +1361,9 @@ public final class RaidRunLifecycle {
             }
             player.setDeltaMovement(0, 0, 0);
             DownedPlayer ticked = downed.tick();
-            if (ticked.isReadyToRespawn() && clockFires && respawnAtEntrance(world, run, player)) {
+            // Just back (their mark goes when they are put back into the raid, this tick or the next): not before that.
+            boolean back = !run.disconnectedAt().containsKey(uuid);
+            if (ticked.isReadyToRespawn() && clockFires && back && respawnAtEntrance(world, run, player)) {
                 run.clearDowned(uuid);
             } else {
                 run.setDowned(ticked);
@@ -1582,6 +1609,13 @@ public final class RaidRunLifecycle {
             net.ledok.arenas_ld.util.RunPreparation.square(chunks, spawner.entranceDimension(), spawner.entrance(), radius);
         }
         return chunks;
+    }
+
+    /** Where the party of a raid on this instance arrives ({@link net.ledok.arenas_ld.util.RunPreparation.Hooks#arrival}). */
+    public static Set<net.ledok.arenas_ld.util.RunPreparation.HeldChunk> arrivalChunks(ServerLevel spawnerLevel, BlockPos spawnerPos) {
+        RaidSource spawner = RaidSource.of(spawnerLevel, spawnerPos);
+        return spawner == null ? Set.of()
+            : net.ledok.arenas_ld.util.RunPreparation.arrivalAt(spawner.entranceDimension(), spawner.entrance());
     }
 
     /** Every chunk the box touches, at most {@link #MAX_ARENA_PRELOAD_RADIUS} chunks each way from its center. */

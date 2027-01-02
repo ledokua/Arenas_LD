@@ -31,7 +31,7 @@ public final class RaidRun {
     private RaidPhase phase;
     private RaidOutcome outcome;
     private final UUID lobbyId;
-    private final String ownerName;
+    private String ownerName;
     private final DifficultyTier tier;
     private final RaidTierConfig resolvedTierConfig;
     private final boolean hardcoreEnabled;
@@ -364,10 +364,12 @@ public final class RaidRun {
             Codec.INT.optionalFieldOf("startButton", 0).forGetter(RaidRun::startButton),
             Codec.INT.optionalFieldOf("startCountdown", 0).forGetter(RaidRun::startCountdown),
             Codec.LONG.optionalFieldOf("winTick", -1L).forGetter(RaidRun::winTick),
+            Codec.STRING.optionalFieldOf("ownerName", "").forGetter(RaidRun::ownerName),
             Codec.LONG.optionalFieldOf("bossSpawnTick", -1L).forGetter(RaidRun::bossSpawnTick),
             Codec.INT.optionalFieldOf("startWaitTicks", 0).forGetter(RaidRun::startWaitTicks)
         ).apply(instance, (run, bossLastPos, runStats, bossParts, bossSplit, bossPosUnseen, startButton, startCountdown,
-                           winTick, bossSpawnTick, startWaitTicks) -> {
+                           winTick, ownerName, bossSpawnTick, startWaitTicks) -> {
+            run.ownerName = ownerName;
             run.startButton = startButton;
             run.startWaitTicks = startWaitTicks;
             run.winTick = winTick;

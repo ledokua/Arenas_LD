@@ -84,6 +84,7 @@ public final class InvitePicker {
             return;
         }
         picker.entries = payload.entries();
+        picker.sent.clear(); // the list knows who is invited; one refused, declined or expired can be asked again
         picker.fill();
     }
 

@@ -195,6 +195,15 @@ public final class BulkEditGameTests {
                     "the unticked values stay each room's own: " + nowA + " / " + nowB);
                 helper.assertTrue(foreign.getObjective().maxAliveMobs() == 0, "the foreign room is untouched");
 
+                // Audit 2027-01-02, M2: "Auto start" alone is a change too.
+                SetupPayloads.BulkPlan auto = preview(helper, builder, boss, List.of(a.getBlockPos(), b.getBlockPos()),
+                    new BulkOp.SetObjective(BulkOp.F_AUTO_START, new RoomObjectiveConfig(RoomObjectiveConfig.Type.KILL_ALL, 5, 5,
+                        "", false, Optional.empty(), List.of(), 0, Optional.empty(), Optional.empty(), 0, true)));
+                helper.assertTrue(auto.totalRows() == 2, "two rooms get auto start: " + rows(auto));
+                apply(builder, auto.token());
+                helper.assertTrue(a.getObjective().autoStart() && b.getObjective().autoStart() && !c.getObjective().autoStart(),
+                    "auto start set in the two picked rooms");
+
                 // Refusals: no preview, the reason on the action bar.
                 record Case(BulkOp op, List<BlockPos> rooms, String key) {
                 }

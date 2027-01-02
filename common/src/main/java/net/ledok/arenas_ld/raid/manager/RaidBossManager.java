@@ -1,11 +1,7 @@
 package net.ledok.arenas_ld.raid.manager;
 
-import net.ledok.arenas_ld.dungeon.run.PlayerReturnPoint;
 import net.ledok.arenas_ld.raid.run.RaidRunLifecycle;
-import net.ledok.arenas_ld.util.PendingRestoreStore;
 import net.ledok.arenas_ld.util.RunIndex;
-import net.minecraft.ChatFormatting;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.util.UUID;
@@ -49,19 +45,12 @@ public class RaidBossManager {
 
     /**
      * Ejects a player who was removed from a raid (forfeited past grace, or offline when the run
-     * ended) on their next login, using the persisted {@link PendingRestoreStore}.
+     * ended) on their next login, using the persisted {@link net.ledok.arenas_ld.util.PendingRestoreStore}.
      */
     public void handlePostBattleReconnect(ServerPlayer player) {
         if (player == null) {
             return;
         }
-        PlayerReturnPoint rp = PendingRestoreStore.get(player.server).take(player.getUUID());
-        if (rp == null) {
-            return;
-        }
-        // A pending restore from any run (the store is shared, so the line is mode-neutral): sent home with every effect wiped.
-        net.ledok.arenas_ld.util.ReturnPoints.apply(player.server, player, rp);
-        player.sendSystemMessage(Component.translatable("message.arenas_ld.sent_home_while_away")
-            .withStyle(ChatFormatting.YELLOW));
+        net.ledok.arenas_ld.util.ReturnPoints.applyPending(player.server, player);
     }
 }

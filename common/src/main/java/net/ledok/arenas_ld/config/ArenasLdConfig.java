@@ -370,6 +370,16 @@ public class ArenasLdConfig {
         if (reward_events == null) {
             reward_events = new ArrayList<>();
         }
+        // A null in a list (a comma too many: ["a", ]) threw where the list is read: in payouts, or on every right-click.
+        dropNulls("run_item_blacklist", run_item_blacklist);
+        dropNulls("run_effect_blacklist", run_effect_blacklist);
+        dropNulls("run_breakable_blocks", run_breakable_blocks);
+        dropNulls("run_blocked_use_blocks", run_blocked_use_blocks);
+        dropNulls("reward_events", reward_events);
+        activity_modifiers.values().removeIf(java.util.Objects::isNull);
+        activity_modifiers.forEach((activity, ids) -> dropNulls("activity_modifiers." + activity, ids));
+        run_modifiers.values().removeIf(java.util.Objects::isNull);
+        run_modifiers.forEach((id, def) -> dropNulls("run_modifiers." + id + ".modifiers", def.modifiers));
         if (party_size_rewards == null) {
             party_size_rewards = new java.util.LinkedHashMap<>();
         }
@@ -393,6 +403,12 @@ public class ArenasLdConfig {
         }
         if (rental_spell_tiers == null) {
             rental_spell_tiers = new ArrayList<>();
+        }
+    }
+
+    private static void dropNulls(String key, List<?> list) {
+        if (list != null && list.removeIf(java.util.Objects::isNull)) {
+            ArenasLdMod.LOGGER.warn("[Arenas] {} in the config has an empty entry (a comma too many?); ignored", key);
         }
     }
 

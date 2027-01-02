@@ -416,6 +416,7 @@ public class RaidControllerAdminScreen extends FitCanvasHandledScreen<RaidContro
             case "id" -> Component.translatable("gui.arenas_ld.admin.activity_id");
             case "commands" -> Component.translatable("gui.arenas_ld.admin.reward_commands");
             case "enabled" -> Component.translatable("gui.arenas_ld.dungeon_controller_admin.ui.tier.availability");
+            case "level" -> Component.translatable("gui.arenas_ld.dungeon_controller_admin.ui.tier.run_level");
             case "respawn_time" -> Component.translatable("gui.arenas_ld.raid_controller_admin.ui.general.respawn_time");
             case "regen" -> Component.translatable("gui.arenas_ld.raid_controller_admin.ui.tier.regen");
             case "hp_scale" -> Component.translatable("gui.arenas_ld.raid_controller_admin.ui.tier.hp_scale_per_player");
@@ -1122,7 +1123,8 @@ public class RaidControllerAdminScreen extends FitCanvasHandledScreen<RaidContro
         if (Math.abs(value - Math.rint(value)) < 0.0001D) {
             return Integer.toString((int) Math.rint(value));
         }
-        return String.format(Locale.ROOT, "%.2f", value);
+        // Up to 4 decimals: with 2, saving another field turned 1.125 into 1.13.
+        return java.math.BigDecimal.valueOf(value).setScale(4, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
 
     private void applyGeneral() {

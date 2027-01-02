@@ -91,7 +91,7 @@ public final class RewardDelivery {
                 }
             }
             return rolled;
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             ArenasLdMod.LOGGER.error("Rolling reward loot table {} for {} failed; they get nothing from it",
                 lootTableId, player != null ? player.getGameProfile().getName() : "an offline player", e);
             return List.of();
@@ -230,6 +230,9 @@ public final class RewardDelivery {
         return EconomyCompat.isAvailable() ? Math.max(0L, amount) : 0L;
     }
 
+    /** Game tests only: the players whose payout fails right after they were paid. */
+    public static volatile java.util.function.@org.jetbrains.annotations.Nullable Predicate<ServerPlayer> failForTest;
+
     /** Sends the loot-reveal popup for what this player just received. Skips fully empty rewards. */
     public static void notify(ServerPlayer player, LootRewardPayload.Source source,
                               List<LootRewardPayload.Entry> items, long currency, int skillXp) {
@@ -241,6 +244,10 @@ public final class RewardDelivery {
     public static void notify(ServerPlayer player, LootRewardPayload.Source source,
                               List<LootRewardPayload.Entry> items, List<MobEffectInstance> effects,
                               long currency, int skillXp) {
+        java.util.function.Predicate<ServerPlayer> fail = failForTest;
+        if (fail != null && fail.test(player)) {
+            throw new AbstractMethodError("game test: a payout that fails after it paid");
+        }
         if (items.isEmpty() && effects.isEmpty() && currency <= 0L && skillXp <= 0) {
             return;
         }

@@ -64,15 +64,23 @@ public class PuffishSkillsCompat {
      * Adds experience to the configured skill tree for a specific player.
      * @param player The player to grant experience to.
      * @param amount The amount of experience to add.
+     * @return whether it went through; a failure (often another mod's hook on XP or level-ups) is logged
      */
-    public static void addExperience(ServerPlayer player, int amount) {
-        // Find the skill tree using the ID from your config file.
-        Optional<Category> skillTree = SkillsAPI.getCategory(ResourceLocation.tryParse(net.ledok.arenas_ld.config.ArenasLdConfig.getInstance().puffish_skills_tree_id));
+    public static boolean addExperience(ServerPlayer player, int amount) {
+        try {
+            // Find the skill tree using the ID from your config file.
+            Optional<Category> skillTree = SkillsAPI.getCategory(ResourceLocation.tryParse(net.ledok.arenas_ld.config.ArenasLdConfig.getInstance().puffish_skills_tree_id));
 
-        // If the category exists, get its experience handler and add the experience.
-        skillTree.ifPresent(category -> {
-            Optional<Experience> experienceHandler = category.getExperience();
-            experienceHandler.ifPresent(exp -> exp.addTotal(player, amount));
-        });
+            // If the category exists, get its experience handler and add the experience.
+            skillTree.ifPresent(category -> {
+                Optional<Experience> experienceHandler = category.getExperience();
+                experienceHandler.ifPresent(exp -> exp.addTotal(player, amount));
+            });
+            return true;
+        } catch (RuntimeException | LinkageError e) {
+            net.ledok.arenas_ld.ArenasLdMod.LOGGER.error("[Arenas] Giving {} skill XP to {} failed", amount,
+                player.getGameProfile().getName(), e);
+            return false;
+        }
     }
 }

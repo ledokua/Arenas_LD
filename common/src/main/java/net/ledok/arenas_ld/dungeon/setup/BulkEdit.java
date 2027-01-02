@@ -312,6 +312,7 @@ public final class BulkEdit {
         roomChanged |= row(rows, totals, room, self, "protect_mob", text(a.protectMobId()), text(b.protectMobId()));
         roomChanged |= row(rows, totals, room, self, "entry", num(a.entryPercent()), num(b.entryPercent()));
         roomChanged |= row(rows, totals, room, self, "mob_cap", num(a.maxAliveMobs()), num(b.maxAliveMobs()));
+        roomChanged |= row(rows, totals, room, self, "auto_start", onOff(a.autoStart()), onOff(b.autoStart()));
         if (!Objects.equals(was.reward(), now.reward())) {
             roomChanged |= row(rows, totals, room, self, "reward", reward(was.reward()), reward(now.reward()), true);
         }
@@ -373,6 +374,10 @@ public final class BulkEdit {
 
     private static Component text(String value) {
         return value == null || value.isBlank() ? Component.literal("—") : Component.literal(value);
+    }
+
+    private static Component onOff(boolean value) {
+        return Component.translatable(value ? "options.on" : "options.off");
     }
 
     private static Component num(long value) {

@@ -428,6 +428,7 @@ public class DungeonControllerAdminScreen extends FitCanvasHandledScreen<Dungeon
             case "commands" -> Component.translatable("gui.arenas_ld.admin.reward_commands");
             case "enabled" -> Component.translatable("gui.arenas_ld.dungeon_controller_admin.ui.tier.availability");
             case "loot" -> Component.translatable("gui.arenas_ld.dungeon_controller_admin.ui.tier.loot");
+            case "level" -> Component.translatable("gui.arenas_ld.dungeon_controller_admin.ui.tier.run_level");
             default -> Component.translatable("gui.arenas_ld.dungeon_controller_admin.ui." + section + "." + field);
         };
     }
@@ -1137,7 +1138,8 @@ public class DungeonControllerAdminScreen extends FitCanvasHandledScreen<Dungeon
         if (Math.abs(value - Math.rint(value)) < 0.0001D) {
             return Integer.toString((int) Math.rint(value));
         }
-        return String.format(java.util.Locale.ROOT, "%.2f", value);
+        // Up to 4 decimals: with 2, saving another field turned 1.125 into 1.13.
+        return java.math.BigDecimal.valueOf(value).setScale(4, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
 
     private void applyGeneral() {

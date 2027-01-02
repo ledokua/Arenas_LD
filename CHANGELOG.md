@@ -1,5 +1,54 @@
 # Changelog
 
+## 4.62.8
+
+Teleports wait for their destination, and the fixes of the review of 2027-01-02. Mostly **server side**; no wire format
+changed, old clients can join (a few new chat texts carry fallbacks). The same as 4.63.8 without its
+two arena changes (pay in hardcore, coming back).
+
+**Teleports**
+
+- **The way home stays loaded during a run** (the few chunks around the spot each player came from), so the end of a dungeon,
+  raid or arena no longer waits for that area to load while the server stands still.
+- **A run starts when its entrance is loaded**, at most 5 s later than before. The log says when it waited, and warns when it
+  started without.
+- A player whose way home fails is kept for their next login; the others go home as usual. Before, the whole party stayed.
+- A way home into a dimension that is gone leads to the world spawn.
+- Who was sent home is saved at once, so a server crash right after a run doesn't put them back into the instance.
+
+**Runs and rewards**
+
+- Rewards are paid once per player and the run always ends, also when another mod or a loot table fails on the way. The log
+  then names the player and what they may have missed, currency with its amount.
+- First-clear and weekly rewards are only used up when something came out.
+- No start while a member is on the death screen ("Can't start: ... is on the death screen").
+- Arenas: the wave reached counts for the leaderboard and the player's best also after **Exit Now**. An arena everyone has
+  left closes at once. Players who are offline between two waves stay down instead of counting for the next wave.
+- Raids with a START button: the boss is made for the players who are still there, the time limit starts in full with the
+  boss, and a raid with one life each ends when everybody is out before START. The owner's name survives a restart.
+- Raids: nobody is respawned before they are fully back after a disconnect.
+- The countdown of a SURVIVE room survives a restart (to about 10 s).
+
+**Lobbies**
+
+- Dungeons: a member who stays offline past the timeout leaves the lobby, as in raids and arenas; before, only a lobby with
+  nobody online was closed, and an offline owner blocked it. Everywhere a leaving owner hands over to someone online.
+- Dungeons: who takes back "ready" takes the lobby out of the queue. One reminder that it is your turn instead of one every
+  20 s (raids too).
+- Accepting an invite says why it didn't work: expired, full, or already started.
+- The invite picker offers a player again after they refused or let the invite run out.
+- The waiting time in the queue message is translated.
+
+**Setup**
+
+- Bulk edit: a change of **Auto start** alone is found and applied.
+- `/arenasld activity restore` takes every value the admin screens can save (a multiplier of 0, a raid without a time
+  limit), and drops a controller's broken save also when its settings already match.
+- `instance accept_loaded` and renames through the API are in the admin log and the snapshot.
+- Tier multipliers keep up to 4 decimals in the admin screens (2 before).
+- An empty entry in a config list (`["a", ]`) is ignored with a warning.
+- Config copies of dungeon and raid files are written in one step.
+
 ## 4.62.7
 
 Prisms_LD's own effects hear of deaths and run ends (ordered 2027-01-01). **Server only**; no wire format changed. Without

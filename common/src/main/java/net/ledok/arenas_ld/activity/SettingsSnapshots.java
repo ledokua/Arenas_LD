@@ -432,16 +432,18 @@ public final class SettingsSnapshots {
             .append(Component.translatable("message.arenas_ld.admin.restore.age", age(savedAt))).append(")");
 
         // Checked before anything changes, so a bad file never leaves the id or name half restored.
-        SettingsPreset.Plan preview = SettingsPreset.plan(server, host, settings, actor);
+        SettingsPreset.Plan preview = SettingsCommands.restoring(() -> SettingsPreset.plan(server, host, settings, actor));
         if (!preview.problems().isEmpty()) {
             source.sendFailure(Component.translatable("message.arenas_ld.admin.preset.problems", preview.problems().size()));
             preview.problems().forEach(p -> source.sendFailure(Component.literal("  ").append(p)));
             return 0;
         }
 
+        // A save that failed to load is still kept, and every save writes that one: also work to do when the rest matches.
+        boolean broken = host.settingsLoadFailed();
         if (!confirm) {
             SettingsPreset.Plan plan = preview;
-            int total = plan.steps().size() + missing.size() + (idChange ? 1 : 0) + (nameChange ? 1 : 0);
+            int total = plan.steps().size() + missing.size() + (idChange ? 1 : 0) + (nameChange ? 1 : 0) + (broken ? 1 : 0);
             source.sendSuccess(() -> Component.translatable("message.arenas_ld.admin.restore.header", id.toString(), which,
                 shownTime, targetWhere, total).withStyle(ChatFormatting.GOLD), false);
             source.sendSuccess(() -> Component.translatable("message.arenas_ld.admin.restore.files",
@@ -455,6 +457,10 @@ public final class SettingsSnapshots {
             }
             plan.steps().forEach(step -> change(source, step.path(), step.before(), step.after()));
             missing.forEach(link -> change(source, "instance", "-", link.where()));
+            if (broken) {
+                source.sendSuccess(() -> Component.literal("  ").append(Component.translatable(
+                    "message.arenas_ld.admin.restore.broken_save")).withStyle(ChatFormatting.YELLOW), false);
+            }
             skipped.forEach(line -> source.sendSuccess(() -> Component.literal("  ").append(line)
                 .withStyle(ChatFormatting.YELLOW), false));
             if (total == 0) {
@@ -472,7 +478,7 @@ public final class SettingsSnapshots {
             return total;
         }
 
-        if (preview.steps().isEmpty() && missing.isEmpty() && !idChange && !nameChange) {
+        if (preview.steps().isEmpty() && missing.isEmpty() && !idChange && !nameChange && !broken) {
             source.sendSuccess(() -> Component.translatable("message.arenas_ld.admin.restore.nothing", targetWhere,
                 id.toString()), false);
             return 0;
@@ -495,7 +501,7 @@ public final class SettingsSnapshots {
         // burst would diff each of them into the admin log a second time.
         AdminLog.flush(be);
         // Planned again now: the settings steps find the controller by its (possibly just restored) id.
-        SettingsPreset.Plan plan = SettingsPreset.plan(server, host, settings, actor);
+        SettingsPreset.Plan plan = SettingsCommands.restoring(() -> SettingsPreset.plan(server, host, settings, actor));
         List<SettingsPreset.Step> steps = new ArrayList<>(plan.steps());
         for (Link link : missing) {
             steps.add(new SettingsPreset.Step("instance", "-", link.where(), () -> {
@@ -503,8 +509,8 @@ public final class SettingsSnapshots {
                 return addInstance(host, link);
             }));
         }
-        SettingsPreset.Applied applied = SettingsPreset.apply(server, new SettingsPreset.Plan(id, steps, plan.problems()),
-            actor, "restore", which.getString(), time);
+        SettingsPreset.Applied applied = SettingsCommands.restoring(() -> SettingsPreset.apply(server,
+            new SettingsPreset.Plan(id, steps, plan.problems()), actor, "restore", which.getString(), time));
         done += applied.applied();
         host.clearSettingsLoadFailed(); // what it holds now is the restored settings: snapshot it again
         ActivityRegistry.refresh(host);
