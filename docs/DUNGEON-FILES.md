@@ -242,7 +242,7 @@ walks into one of its **trigger** boxes. Every other room is a transit area: it 
 |---|---|---|
 | `progression` | top | `"doors"` (the default, left out of the file) or `"proximity"`. |
 | `encounters` | top | The encounter rooms in the order they are fought; the last is `finalRoom`. The start room is the entrance, not an encounter, and needs no spawns. Required for proximity. |
-| `proximity` | top | The activation policy, every field optional: `warningTicks` (60: the warning before the spawn), `checkInterval` (5: ticks between presence checks), `minPlayers` (1: eligible players inside needed), `retryTicks` (40: the wait after a blocked spawn), `maxRetries` (5: blocked spawns in a row before the run ends). |
+| `proximity` | top | The activation policy, every field optional: `warningTicks` (60: the warning before the spawn), `checkInterval` (5: ticks between presence checks), `minPlayers` (1: eligible players inside needed; 4.63.8: never more than the players still standing), `retryTicks` (40: the wait after a blocked spawn), `maxRetries` (5: blocked spawns in a row before the run ends). |
 | `triggers` | room | Boxes, two corner blocks each (inclusive, either order, relative to the anchor), tested against a player's **feet** block. Required for every encounter, at most 128 blocks a side, and two encounters' triggers may not overlap. |
 | `alternatives` | spawn | Backup mob spots, relative to `at`: used when a mob's own spot is blocked. Each alternative takes one mob. |
 | `testNoPayout` | top | `true`: a test run that pays nothing (see below). Works for doors files too. |

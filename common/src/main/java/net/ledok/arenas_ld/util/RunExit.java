@@ -125,7 +125,7 @@ public final class RunExit {
         String name = participant != null ? participant.playerName() : uuid.toString().substring(0, 8);
         PlayerReturnPoint rp = run.returnPoint(uuid);
         if (rp != null) {
-            PendingRestoreStore.get(server).put(uuid, rp);
+            PendingRestoreStore.keep(server, uuid, rp);
             run.forgetReturnPoint(uuid);
         }
         DownedSpectators.forget(uuid);

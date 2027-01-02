@@ -120,6 +120,8 @@ public class RaidControllerBlockEntity extends BlockEntity
     /** While an instance is free: which queued lobby currently holds priority, and since when (tick). Transient. */
     private UUID priorityFrontLobby = null;
     private long priorityFrontSinceTick = -1L;
+    /** The front lobby was reminded that it is its turn. Transient. */
+    private boolean frontReminded;
     /** All pending invites across all lobbies. */
     private final List<PendingInvite> pendingInvites = new ArrayList<>();
     /** All pending join requests across all lobbies. */
@@ -804,7 +806,7 @@ public class RaidControllerBlockEntity extends BlockEntity
             if (lobby.members().size() <= 1) {
                 disbandLobby(lobby);
             } else {
-                UUID newOwner = lobby.members().stream().filter(m -> !m.equals(uuid)).findFirst().orElse(uuid);
+                UUID newOwner = net.ledok.arenas_ld.activity.LobbyOffline.nextOwner(level instanceof ServerLevel sl ? sl.getServer() : null, lobby, uuid);
                 replaceLobby(withReadiness(lobby.withMemberRemoved(uuid).withOwner(newOwner)));
             }
         } else {
@@ -1112,10 +1114,7 @@ public class RaidControllerBlockEntity extends BlockEntity
                 // Only owner left → disband
                 disbandLobby(lobby);
             } else {
-                // Transfer to first other member
-                UUID newOwner = lobby.members().stream()
-                    .filter(m -> !m.equals(uuid))
-                    .findFirst().orElse(uuid);
+                UUID newOwner = net.ledok.arenas_ld.activity.LobbyOffline.nextOwner(player.server, lobby, uuid);
                 Lobby updated = withReadiness(lobby.withMemberRemoved(uuid).withOwner(newOwner));
                 replaceLobby(updated);
                 notifyLobbyMembers(updated, Component.translatable("message.arenas_ld.lobby_owner_transferred"));
@@ -1182,12 +1181,21 @@ public class RaidControllerBlockEntity extends BlockEntity
         if (lobby == null || lobby.status() == net.ledok.arenas_ld.dungeon.lobby.LobbyStatus.IN_RUN) {
             pendingInvites.remove(invite);
             markDirtyAndSync();
+            player.sendSystemMessage(Component.translatableWithFallback("message.arenas_ld.lobby.full_or_started",
+                "That lobby is full or its run has started."));
             return false;
         }
-        if (lobby.isMember(uuid) || lobby.isFull(getMaxPartySize())) return false;
+        if (lobby.isMember(uuid)) return false;
+        if (lobby.isFull(getMaxPartySize())) {
+            player.sendSystemMessage(Component.translatableWithFallback("message.arenas_ld.lobby.full_or_started",
+                "That lobby is full or its run has started."));
+            return false;
+        }
         if ((level != null ? level.getGameTime() : Long.MAX_VALUE) > invite.expiresAtTick()) {
             pendingInvites.remove(invite);
             markDirtyAndSync();
+            player.sendSystemMessage(Component.translatableWithFallback("message.arenas_ld.invite_expired_or_not_found",
+                "That invite has expired or no longer exists."));
             return false;
         }
         if (!net.ledok.arenas_ld.activity.EntryGates.allow(player, this, lobby.selectedTier())) return false;
@@ -1531,6 +1539,10 @@ public class RaidControllerBlockEntity extends BlockEntity
                     "Can't start: %s is offline.", name).withStyle(net.minecraft.ChatFormatting.RED);
             }
         }
+        Component dead = net.ledok.arenas_ld.util.RunPreparation.deadMember(server, lobby);
+        if (dead != null) {
+            return dead.copy().withStyle(net.minecraft.ChatFormatting.RED);
+        }
         // A member who got busy elsewhere after joining (a duel, the tutorial) would be teleported out of it.
         String busy = busyMember(lobby);
         if (busy != null) {
@@ -1577,6 +1589,16 @@ public class RaidControllerBlockEntity extends BlockEntity
                 @Override
                 public java.util.Collection<UUID> members() {
                     return party;
+                }
+
+                @Override
+                public String activity() {
+                    return String.valueOf(RaidControllerBlockEntity.this.activityId());
+                }
+
+                @Override
+                public java.util.Set<net.ledok.arenas_ld.util.RunPreparation.HeldChunk> arrival() {
+                    return RaidRunLifecycle.arrivalChunks(spawnerLevel, reserved.spawnerPos());
                 }
 
                 @Override
@@ -1777,36 +1799,18 @@ public class RaidControllerBlockEntity extends BlockEntity
 
         // Clean offline members
         List<UUID> toDisband = new ArrayList<>();
-        for (Lobby lobby : lobbies) {
+        for (Lobby lobby : List.copyOf(lobbies)) {
             if (lobby.status() == net.ledok.arenas_ld.dungeon.lobby.LobbyStatus.IN_RUN) {
-                offlineSinceTick.keySet().removeIf(uuid -> lobby.isMember(uuid));
+                offlineSinceTick.keySet().removeIf(lobby::isMember);
                 continue;
             }
-            for (UUID memberUuid : new ArrayList<>(lobby.members())) {
-                boolean online = serverLevel.getServer().getPlayerList().getPlayer(memberUuid) != null;
-                if (online) {
-                    offlineSinceTick.remove(memberUuid);
-                    continue;
-                }
-                long since = offlineSinceTick.computeIfAbsent(memberUuid, id -> now);
-                if (now - since >= lobbyOfflineTimeoutTicks) {
-                    if (lobby.isOwner(memberUuid)) {
-                        if (lobby.members().size() <= 1) {
-                            toDisband.add(lobby.lobbyId());
-                        } else {
-                            UUID newOwner = lobby.members().stream()
-                                .filter(m -> !m.equals(memberUuid))
-                                .findFirst().orElse(memberUuid);
-                            Lobby updated = lobby.withMemberRemoved(memberUuid).withOwner(newOwner);
-                            replaceLobby(updated);
-                        }
-                    } else {
-                        Lobby updated = lobby.withMemberRemoved(memberUuid);
-                        replaceLobby(updated);
-                    }
-                    offlineSinceTick.remove(memberUuid);
-                    changed = true;
-                }
+            Lobby left = net.ledok.arenas_ld.activity.LobbyOffline.dropTimedOut(serverLevel.getServer(), lobby,
+                offlineSinceTick, now, lobbyOfflineTimeoutTicks);
+            if (left == null) {
+                toDisband.add(lobby.lobbyId());
+            } else if (left != lobby) {
+                replaceLobby(withReadiness(left));
+                changed = true;
             }
         }
 
@@ -1896,6 +1900,7 @@ public class RaidControllerBlockEntity extends BlockEntity
         if (!front.equals(priorityFrontLobby)) {
             priorityFrontLobby = front;
             priorityFrontSinceTick = now;
+            frontReminded = false;
             notifyFrontOfQueue();
             return;
         }
@@ -1916,7 +1921,10 @@ public class RaidControllerBlockEntity extends BlockEntity
             broadcastPlayerSnapshots();
         } else {
             priorityFrontSinceTick = now;
-            notifyFrontOfQueue();
+            if (!frontReminded) { // once, then it keeps its turn in silence
+                frontReminded = true;
+                notifyFrontOfQueue();
+            }
         }
     }
 
@@ -2145,13 +2153,15 @@ public class RaidControllerBlockEntity extends BlockEntity
         return null;
     }
 
-    private static String formatDuration(int totalSeconds) {
+    private static Component formatDuration(int totalSeconds) {
         if (totalSeconds <= 0) {
-            return "soon";
+            return Component.translatableWithFallback("message.arenas_ld.duration.soon", "soon");
         }
         int minutes = totalSeconds / 60;
         int seconds = totalSeconds % 60;
-        return minutes > 0 ? (minutes + "m " + seconds + "s") : (seconds + "s");
+        return minutes > 0
+            ? Component.translatableWithFallback("message.arenas_ld.duration.minutes", "%s m %s s", minutes, seconds)
+            : Component.translatableWithFallback("message.arenas_ld.duration.seconds", "%s s", seconds);
     }
 
     private List<ServerPlayer> resolveOnlinePlayers(Lobby lobby, net.minecraft.server.MinecraftServer server) {

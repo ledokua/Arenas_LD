@@ -120,6 +120,8 @@ public class DungeonControllerBlockEntity extends BlockEntity
     /** While an instance is free: which queued lobby currently holds priority, and since when (server tick). Transient. */
     private UUID priorityFrontLobby = null;
     private long priorityFrontSinceTick = -1L;
+    /** The front lobby was reminded that it is its turn. Transient. */
+    private boolean frontReminded;
     /** Whether this controller's own chunk is force-loaded so it keeps ticking unattended. Transient. */
     private transient boolean chunkForceLoaded = false;
     /** Audit L22: when this controller's chunk is marked unsaved for its runs. */
@@ -875,23 +877,37 @@ public class DungeonControllerBlockEntity extends BlockEntity
     }
 
     public boolean acceptInvite(ServerPlayer invitee, UUID lobbyId) {
-        if (BusyStateCompat.isBusy(invitee.getUUID())) return false;
+        if (BusyStateCompat.isBusy(invitee.getUUID())) {
+            invitee.sendSystemMessage(Component.translatable("message.arenas_ld.already_in_party").withStyle(net.minecraft.ChatFormatting.RED));
+            return false;
+        }
         long now = invitee.serverLevel().getGameTime();
         Optional<PendingInvite> inviteOpt = findInvite(lobbyId, invitee.getUUID());
-        if (inviteOpt.isEmpty()) return false;
+        if (inviteOpt.isEmpty()) {
+            invitee.sendSystemMessage(Component.translatableWithFallback("message.arenas_ld.invite_expired_or_not_found",
+                "That invite has expired or no longer exists."));
+            return false;
+        }
         PendingInvite invite = inviteOpt.get();
         if (invite.expiresAtTick() < now) {
             removeInvite(lobbyId, invitee.getUUID());
+            invitee.sendSystemMessage(Component.translatableWithFallback("message.arenas_ld.invite_expired_or_not_found",
+                "That invite has expired or no longer exists."));
             return false;
         }
         Optional<Lobby> lobbyOpt = findLobbyById(lobbyId);
         if (lobbyOpt.isEmpty()) {
             removeInvite(lobbyId, invitee.getUUID());
+            invitee.sendSystemMessage(Component.translatableWithFallback("message.arenas_ld.invite_expired_or_not_found",
+                "That invite has expired or no longer exists."));
             return false;
         }
         Lobby lobby = lobbyOpt.get();
-        if (lobby.status() == LobbyStatus.IN_RUN) return false;
-        if (lobby.isFull(maxPartySize)) return false;
+        if (lobby.status() == LobbyStatus.IN_RUN || lobby.isFull(maxPartySize)) {
+            invitee.sendSystemMessage(Component.translatableWithFallback("message.arenas_ld.lobby.full_or_started",
+                "That lobby is full or its run has started."));
+            return false;
+        }
         if (!net.ledok.arenas_ld.activity.EntryGates.allow(invitee, this, lobby.selectedTier())) return false;
         if (lobby.isMember(invitee.getUUID())) return false;
         if (!net.ledok.arenas_ld.activity.LobbyMembership.leaveOthers(invitee.server, invitee.getUUID(), lobbyId)) return false;
@@ -1076,6 +1092,16 @@ public class DungeonControllerBlockEntity extends BlockEntity
             ? lobby.withUnready(playerUuid)
             : lobby.withReady(playerUuid);
         replaceLobby(recomputeLobbyReadiness(updated));
+        // No longer ready to start: out of the queue (a dungeon has no "Leave Queue"), so the others move up.
+        if (!updated.allReady() && queuedLobbyIds.remove(lobby.lobbyId())) {
+            if (lobby.lobbyId().equals(priorityFrontLobby)) {
+                priorityFrontLobby = null;
+                priorityFrontSinceTick = -1L;
+            }
+            notifyLobbyMembers(updated, Component.translatableWithFallback("message.arenas_ld.lobby.left_queue",
+                "Your lobby left the queue. The party stays together."), net.ledok.arenas_ld.packet.LobbyNoticePayload.Severity.INFO);
+            setChanged();
+        }
         return true;
     }
 
@@ -1123,6 +1149,12 @@ public class DungeonControllerBlockEntity extends BlockEntity
         if (offline != null) {
             net.ledok.arenas_ld.activity.StartDiagnostics.refuse(this, lobby, lobby.members(), true,
                 net.ledok.arenas_ld.activity.StartDiagnostics.Reason.MEMBER_OFFLINE, offline);
+            return Optional.empty();
+        }
+        net.minecraft.network.chat.Component deadLine = net.ledok.arenas_ld.util.RunPreparation.deadMember(player.server, lobby);
+        if (deadLine != null) {
+            net.ledok.arenas_ld.activity.StartDiagnostics.record(this, deadLine);
+            notifyLobbyMembers(lobby, deadLine, net.ledok.arenas_ld.packet.LobbyNoticePayload.Severity.ERROR);
             return Optional.empty();
         }
         // A member who got busy elsewhere after joining (a duel, the tutorial) would be teleported out of it.
@@ -1312,6 +1344,7 @@ public class DungeonControllerBlockEntity extends BlockEntity
         if (!front.equals(priorityFrontLobby)) {
             priorityFrontLobby = front;
             priorityFrontSinceTick = now;
+            frontReminded = false;
             notifyFrontOfQueue();
             return;
         }
@@ -1332,9 +1365,12 @@ public class DungeonControllerBlockEntity extends BlockEntity
             setChanged();
             broadcastPlayerSnapshots();
         } else {
-            // Only one lobby waiting — just remind it again.
+            // Only one lobby waiting: reminded once, then it keeps its turn in silence.
             priorityFrontSinceTick = now;
-            notifyFrontOfQueue();
+            if (!frontReminded) {
+                frontReminded = true;
+                notifyFrontOfQueue();
+            }
         }
     }
 
@@ -1378,13 +1414,15 @@ public class DungeonControllerBlockEntity extends BlockEntity
         }
     }
 
-    private static String formatDuration(int totalSeconds) {
+    private static Component formatDuration(int totalSeconds) {
         if (totalSeconds <= 0) {
-            return "soon";
+            return Component.translatableWithFallback("message.arenas_ld.duration.soon", "soon");
         }
         int minutes = totalSeconds / 60;
         int seconds = totalSeconds % 60;
-        return minutes > 0 ? (minutes + "m " + seconds + "s") : (seconds + "s");
+        return minutes > 0
+            ? Component.translatableWithFallback("message.arenas_ld.duration.minutes", "%s m %s s", minutes, seconds)
+            : Component.translatableWithFallback("message.arenas_ld.duration.seconds", "%s s", seconds);
     }
 
     public boolean joinLobby(ServerPlayer player, UUID lobbyId) {
@@ -1498,10 +1536,7 @@ public class DungeonControllerBlockEntity extends BlockEntity
         if (withoutOwner.members().isEmpty()) {
             return Optional.empty();
         }
-        UUID newOwner = withoutOwner.members().stream()
-            .sorted((a, b) -> a.toString().compareTo(b.toString()))
-            .findFirst()
-            .orElse(withoutOwner.ownerUuid());
+        UUID newOwner = net.ledok.arenas_ld.activity.LobbyOffline.nextOwner(level instanceof ServerLevel sl ? sl.getServer() : null, lobby, leavingOwner);
         return Optional.of(withoutOwner.withOwner(newOwner));
     }
 
@@ -1745,43 +1780,31 @@ public class DungeonControllerBlockEntity extends BlockEntity
     }
 
     private void tickLobbyTimeouts(ServerLevel serverLevel, long currentTick) {
-        boolean changed = false;
-        Iterator<Lobby> iterator = lobbies.iterator();
-        while (iterator.hasNext()) {
-            Lobby lobby = iterator.next();
-            if (lobby.status() == LobbyStatus.IN_RUN || lobby.status() == LobbyStatus.DISBANDED) {
-                if (lobbyOfflineSinceTicks.remove(lobby.lobbyId()) != null) {
-                    changed = true;
-                }
-                continue;
-            }
-
-            boolean anyOnline = false;
-            for (UUID memberUuid : lobby.members()) {
-                if (serverLevel.getServer().getPlayerList().getPlayer(memberUuid) != null) {
-                    anyOnline = true;
-                    break;
-                }
-            }
-
-            if (anyOnline) {
-                if (lobbyOfflineSinceTicks.remove(lobby.lobbyId()) != null) {
-                    changed = true;
-                }
-                continue;
-            }
-
-            long offlineSince = lobbyOfflineSinceTicks.computeIfAbsent(lobby.lobbyId(), ignored -> currentTick);
-            if (lobbyOfflineTimeoutTicks == 0 || currentTick - offlineSince >= lobbyOfflineTimeoutTicks) {
-                iterator.remove();
-                lobbyOfflineSinceTicks.remove(lobby.lobbyId());
-                pendingInvites.removeIf(invite -> invite.lobbyId().equals(lobby.lobbyId()));
-                pendingJoinRequests.removeIf(req -> req.lobbyId().equals(lobby.lobbyId()));
-                changed = true;
-            }
+        // Kept per member. Entries of players who left, and a save's older ones (one per lobby), go.
+        if (!lobbyOfflineSinceTicks.isEmpty()
+            && lobbyOfflineSinceTicks.keySet().removeIf(id -> lobbies.stream().noneMatch(lobby -> lobby.isMember(id)))) {
+            setChanged();
         }
-
-        if (changed) {
+        for (Lobby lobby : List.copyOf(lobbies)) {
+            if (lobby.status() == LobbyStatus.IN_RUN || lobby.status() == LobbyStatus.DISBANDED) {
+                if (lobbyOfflineSinceTicks.keySet().removeIf(lobby::isMember)) {
+                    setChanged();
+                }
+                continue;
+            }
+            Lobby left = net.ledok.arenas_ld.activity.LobbyOffline.dropTimedOut(serverLevel.getServer(), lobby,
+                lobbyOfflineSinceTicks, currentTick, lobbyOfflineTimeoutTicks);
+            if (left == lobby) {
+                continue;
+            }
+            if (left == null) {
+                removeLobby(lobby.lobbyId());
+                pendingInvites.removeIf(invite -> invite.lobbyId().equals(lobby.lobbyId()));
+            } else {
+                replaceLobby(recomputeLobbyReadiness(left));
+                lobby.members().stream().filter(member -> !left.isMember(member))
+                    .forEach(member -> dropPendingForLobby(member, lobby.lobbyId()));
+            }
             setChanged();
         }
     }

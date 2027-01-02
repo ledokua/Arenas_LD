@@ -108,7 +108,13 @@ public final class RunEvents {
     /** {@code ServerPlayer.hurt} began: opens the hit (nested hurts, e.g. thorns back, stay inside it). */
     public static void hurtStart(ServerPlayer player, DamageSource source, float amount) {
         PlayerCounters c = counters(player);
-        if (c == null || c.hitDepth++ > 0) {
+        if (c == null) {
+            return;
+        }
+        if (c.hitDepth > 0 && c.hitGameTime != player.level().getGameTime()) {
+            c.hitDepth = 0; // left open: another mod canceled that hit, so its end never came here
+        }
+        if (c.hitDepth++ > 0) {
             return;
         }
         c.hitGameTime = player.level().getGameTime();

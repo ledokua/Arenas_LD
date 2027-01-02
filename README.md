@@ -693,6 +693,8 @@ is exactly the pre-objective behavior.
 - **Hardcore**: the first death puts the player out of the fight for good. They stay in the run as a
   spectator watching the party and never respawn. If the party wins they are revived at the end (prior game
   mode, full health) and get the rewards like everyone; when every player is out the run is lost.
+- **A Totem of Undying** in a run (dungeon, raid or arena): on **Fabric** it does nothing and isn't used up, because the run
+  takes the deadly hit before Minecraft looks for a totem. On **NeoForge** it saves the player as usual.
 - **Logging out** marks a participant disconnected and starts a grace countdown (default 5 minutes);
   the party is told how long they have, and a downed player's respawn timer pauses while offline.
   Reconnecting inside the window puts them back at the active room's respawn point, still downed if
@@ -706,7 +708,8 @@ is exactly the pre-objective behavior.
   then the tier's [reward commands](#rewards-and-loot) run (so a command may hand out an effect).
 - Either way a **close timer** runs (default 30 s) with a clickable **[Exit Now]** in chat before
   everyone is teleported back to their captured return point with their original game mode and full
-  health. Players who were offline at that moment are sent home on their next login.
+  health. Players who were offline at that moment are sent home on their next login. The way home stays
+  loaded during the run (4.63.8: the few chunks around each player's spot), so nobody waits for it at the end.
 
 `/exit` during a run that is still going (dungeon, raid or arena) is a **forfeit**: the leaver goes
 home, loses all reward eligibility, the party is told, and the run is lost (as abandoned) if they were
@@ -893,11 +896,27 @@ in the instance’s configured game mode at the closest respawn point (or the en
 mid-wave respawn timer — the admin screen's *Respawn time (ticks)* is stored but never counted down in
 an arena. If everyone is down at once, the run ends as a wipe first.
 
+**Leaving and coming back** within the disconnect grace (5 minutes) never costs the place in the run, and never heals or
+revives (4.63.8):
+
+| You come back | What happens |
+|---|---|
+| between two waves, or while nobody else stands | in at once, with the health you left with |
+| after the whole party was away (the run held still) | the same, for everyone who stood |
+| after a server stop or crash | everyone is in at once, with full health, also who was down |
+| in the middle of a wave others are fighting | you watch, and stand up when the wave is cleared (hardcore: in at once) |
+| and you were down when you left | still down until a wave is cleared |
+
+When the last one standing drops while a friend is down, the run waits for them: the wave goes on with its clock, and the
+next wave doesn't start without them.
+
 ### How an arena ends
 
 **COMPLETED** when *Max wave* (default −1 = endless) is reached, otherwise **WIPED**, **TIMEOUT**,
 **ABANDONED** (nobody online), or **FORCED** (the spawner block was broken mid-run). Every outcome pays
-the same end-of-run summary as long as one wave was started:
+the same end-of-run summary as long as one wave was started. **In hardcore** each player gets it when they fall, once, for
+the waves cleared by then, and their wave goes on the leaderboard (4.63.8; before, the dead got nothing). `/exit`, being
+away too long and no cleared wave pay nothing.
 
 ```
 currency = round(currencyBase × Σ w^currencyExp)   for w = 1..waves completed
@@ -1053,7 +1072,8 @@ Downed players drop to 1 HP as spectators and return in Adventure at the nearest
 spectate the party without respawning, are revived and rewarded if it wins, and the raid is lost when everyone is out.
 
 A player who disconnects in the fight costs the party the death time penalty, waits out a respawn when they are back, and
-is removed with nothing past the usual grace window (5 minutes). **With one life each** (hardcore raids and arenas, and
+is removed with nothing past the usual grace window (5 minutes); for arenas see
+[Waves, timing and the wave-clear bonus](#waves-timing-and-the-wave-clear-bonus). **With one life each** (hardcore raids and arenas, and
 every raid with Prisms_LD) it costs no time, and back in time they stand at the respawn point with the health they left
 with. Until 4.63.4 hardcore players had only 60 seconds.
 
@@ -1132,6 +1152,7 @@ run finalizes."); pressing the button again cancels it.
 (the soonest instance's remaining run time plus its cooldown). Dungeons and raids then **never
 auto-start**: when an instance frees, the front lobby gets a clickable **[Start]** and 20 seconds of
 priority before it rotates to the back with "priority lost" and the next lobby is offered the slot.
+A lobby leaves the queue with **Leave Queue** (raids, arenas) or when a member takes back "ready" (dungeons, 4.63.8).
 **Arenas are the opposite** — the front queued lobby is promoted and launched automatically.
 
 **Runs keep ticking while nobody is nearby.** Each controller force-loads its own chunk, at every
@@ -2043,9 +2064,9 @@ ran them (a player's chat shows the first 25, the console all). It only reports:
 | `run_effect_blacklist` | `[]` | Mob effects stripped from run participants every tick. **Plain ids only** — the `#` tag syntax is not supported here. |
 | `run_breakable_blocks` | `["bosses_of_mass_destruction:void_blossom", "bosses_of_mass_destruction:vine_wall"]` | Blocks dungeon/raid players may break, in difficulties with Block breaking on. Block ids or `#tags`. See [Breakable blocks in runs](#breakable-blocks-in-runs). |
 | `run_blocked_use_blocks` | `["minecraft:respawn_anchor"]` | Blocks raid, dungeon and arena players can't right-click during a run. Block ids or `#tags`. |
-| `run_prepare_seconds` | `10` | The start countdown of dungeon, raid and arena runs: the arena's chunks load while the party waits (title "Preparing… N"), and the run always starts when it ends, never earlier, so everyone can finish what they're doing. A party change, an offline member or (dungeon) an un-ready member cancels it. `0`: start at once. |
+| `run_prepare_seconds` | `10` | The start countdown of dungeon, raid and arena runs: the arena's chunks load while the party waits (title "Preparing… N"), and the run starts when it ends, never earlier, so everyone can finish what they're doing (4.63.8: up to 5 s later when the entrance isn't loaded yet). A party change, an offline member, a member on the death screen (4.63.8) or (dungeon) an un-ready member cancels it. `0`: start at once. |
 | `run_prepare_radius_chunks` | `8` | During the countdown, the square of chunks loaded around the entrance (and the raid spawner), besides the run area. Match it to the run dimension's view distance. Max 16. |
-| `debug_logging` | `false` | Verbose `[debug]` INFO logging of teleports, reconnect decisions and the chunks a run keeps loaded. |
+| `debug_logging` | `false` | Verbose `[debug]` INFO logging of teleports, reconnect decisions and the chunks a run keeps loaded ("home chunks: ... kept" and "... let go" for the way home). |
 | `downed_spectator_radius` | `16` | How far (blocks) a downed run player with no standing teammate to watch may fly from where they went down before being put back. `0` or less pins them to the spot (1 block of slack). See [Downed players watch their party](#lobbies-parties-and-instances). |
 | `dungeon_respawn_min_ticks` | `200` | A downed **dungeon** player waits the controller's respawn time, but at least this (ticks; 20 = 1 s). A protect room adds 50% on top. |
 | `respawn_per_death_ticks` | `100` | Each earlier death of the same player in the same **dungeon or raid** run adds this to their wait (counted per run, kept across restarts). |

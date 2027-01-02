@@ -383,6 +383,11 @@ public final class RewardHooksGameTests {
                     "a chance-0 pool counts a miss each time: " + store.claim(uuid, RewardClaims.key(id, "pity")));
             }
         }
+        // Audit 2027-01-02, L29: a loot table that gives nothing (here: it is gone) doesn't use the first clear up.
+        RewardTable goneTable = table(helper, """
+            {"pools": [{"id": "gone", "first_clear": true, "loot_table": "arenas_ld:gt_no_such_table"}]}""");
+        CompletionPayout.payPools(level, goneTable, DifficultyTier.NORMAL, List.of(), null, origin, null, claimant);
+        helper.assertTrue(store.claim(uuid, RewardClaims.key(id, "gone")).firstClears().isEmpty(), "nothing came out: still a first clear");
         // Read now: the hard-tier payout below rolls the pity pool again and counts a new miss.
         int missesAfterPity = store.claim(uuid, RewardClaims.key(id, "pity")).misses();
         helper.assertTrue(count(paid.get(0).items(), Items.DIAMOND) == 1 && count(paid.get(1).items(), Items.DIAMOND) == 0

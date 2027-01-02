@@ -165,7 +165,14 @@ public final class ActivityFiles<T> {
         // 4.61.0 (audit M1): ids may hold "." and "/" (e.g. "../../ops"); only checked ids inside configDir() are written.
         Path target = configPath(id);
         Files.createDirectories(target.getParent());
-        Files.writeString(target, json);
+        // Next to it first: a crash in the middle of a write leaves the old copy whole.
+        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        Files.writeString(tmp, json);
+        try {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
         Map<ResourceLocation, Entry<T>> next = new TreeMap<>(loaded);
         next.put(id, new Entry<>(id, Source.CONFIG, configWhere(id), file, null));
         loaded = Map.copyOf(next);

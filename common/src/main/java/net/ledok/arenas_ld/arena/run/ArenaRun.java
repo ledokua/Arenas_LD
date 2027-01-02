@@ -54,6 +54,42 @@ public final class ArenaRun {
     private final Set<UUID> readyForNextWave = new LinkedHashSet<>();
     private boolean survivalMode;
     private boolean practice;
+    /** How each absent player comes back; an entry lives as long as their disconnect mark. */
+    private final Map<UUID, Away> away = new java.util.HashMap<>();
+
+    /**
+     * How a player who is away comes back (LeDok's direction chat, 2027-01-02): leaving never costs the place, and never
+     * heals or revives. In the middle of a wave others are fighting, they wait for the next one, unless {@link #atOnce}.
+     */
+    enum Away {
+        /** Stood when they left: with the health they left with. */
+        STANDING(false, false),
+        /** Was down, and a wave was cleared since, which would have revived them: with full health. */
+        REVIVED(true, false),
+        /** Stood, and the whole party was away since, so the run held still. */
+        HELD(false, true),
+        /** The server went from under them (stop, crash): nobody's doing. */
+        RESTART(true, true),
+        /** Was down: still down until a wave is cleared. */
+        DOWN(true, false);
+
+        static final Codec<Away> CODEC = Codec.STRING.xmap(Away::read, Enum::name);
+
+        final boolean fullHealth;
+        final boolean atOnce;
+
+        Away(boolean fullHealth, boolean atOnce) {
+            this.fullHealth = fullHealth;
+            this.atOnce = atOnce;
+        }
+
+        private static Away read(String name) {
+            for (Away value : values()) {
+                if (value.name().equals(name)) return value;
+            }
+            return RESTART;
+        }
+    }
 
     // CLOSING grace.
     private int closeTimerTicks;
@@ -170,6 +206,8 @@ public final class ArenaRun {
         boolean failedWave = (outcome == ArenaOutcome.WIPED || outcome == ArenaOutcome.TIMEOUT) && !betweenWaves();
         return failedWave ? Math.max(0, currentWave - 1) : currentWave;
     }
+    /** The waves cleared so far, while the run goes on: what a hardcore death pays. */
+    int clearedWaves() { return Math.max(0, Math.min(lastClearedWave, currentWave)); }
     boolean markWaveCleared() {
         if (currentWave <= lastClearedWave) return false;
         lastClearedWave = currentWave;
@@ -233,7 +271,44 @@ public final class ArenaRun {
     void setDowned(DownedPlayer dp) { core.setDowned(dp); }
     void clearDowned(UUID uuid) { core.clearDowned(uuid); }
     void markDisconnected(UUID uuid, long tick) { core.markDisconnected(uuid, tick); }
-    void clearDisconnected(UUID uuid) { core.clearDisconnected(uuid); }
+    void clearDisconnected(UUID uuid) { core.clearDisconnected(uuid); away.remove(uuid); }
+
+    /** Call before {@link #markDisconnected}. Gone again before their return was handled: as they first left. */
+    void markAway(UUID uuid, Away how) {
+        if (!core.disconnectedAt().containsKey(uuid)) away.put(uuid, how);
+    }
+    /** How they come back; null when they aren't away. A save from before 4.63.8 doesn't say: as after a restart. */
+    @Nullable Away away(UUID uuid) {
+        return core.disconnectedAt().containsKey(uuid) ? away.getOrDefault(uuid, Away.RESTART) : null;
+    }
+    /** The whole party is away and the run holds still: whoever stood is back in at once, also as the second one. */
+    boolean holdAway() {
+        boolean changed = false;
+        for (UUID uuid : core.disconnectedAt().keySet()) {
+            Away held = switch (away(uuid)) {
+                case STANDING -> Away.HELD;
+                case REVIVED -> Away.RESTART;
+                case null, default -> null;
+            };
+            if (held != null) {
+                away.put(uuid, held);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+    /** A wave was cleared while they were away: it revives who was down. */
+    void waveClearedWhileAway(UUID uuid) {
+        if (away(uuid) == Away.DOWN) away.put(uuid, Away.REVIVED);
+    }
+    /** Nobody stands now, but someone who stood when they left can still come back in time. */
+    boolean someoneComesBackStanding() {
+        for (UUID uuid : core.disconnectedAt().keySet()) {
+            RunParticipant participant = participants().get(uuid);
+            if (participant != null && participant.isEligibleForLoot() && away(uuid) != Away.DOWN) return true;
+        }
+        return false;
+    }
     void markHardcoreAway(UUID uuid) { core.markHardcoreAway(uuid); }
     boolean isHardcoreAway(UUID uuid) { return core.isHardcoreAway(uuid); }
 
@@ -320,10 +395,12 @@ public final class ArenaRun {
         instance.group(
             BASE_CODEC.forGetter(run -> run),
             Codec.BOOL.optionalFieldOf("survivalMode", false).forGetter(ArenaRun::survivalMode),
-            Codec.BOOL.optionalFieldOf("practice", false).forGetter(ArenaRun::practice)
-        ).apply(instance, (run, survivalMode, practice) -> {
+            Codec.BOOL.optionalFieldOf("practice", false).forGetter(ArenaRun::practice),
+            Codec.unboundedMap(UUIDUtil.STRING_CODEC, Away.CODEC).optionalFieldOf("away", Map.of()).forGetter(run -> run.away)
+        ).apply(instance, (run, survivalMode, practice, away) -> {
             run.survivalMode = survivalMode;
             run.practice = practice;
+            run.away.putAll(away);
             return run;
         })
     );

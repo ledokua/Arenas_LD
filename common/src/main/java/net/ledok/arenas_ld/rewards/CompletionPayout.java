@@ -178,86 +178,92 @@ public final class CompletionPayout {
             ? Contribution.of(world.getServer(), win.stats(), winners, world.random) : null;
 
         for (UUID uuid : winners) {
-            statsStore.recordWin(uuid, mode.stats);
+            try {
+                statsStore.recordWin(uuid, mode.stats);
 
-            ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
-            // LuckPerms perks (extra rolls, currency/XP multipliers): live when online, else the
-            // run-start snapshot.
-            EndRewardPerks perks = EndRewardPerks.resolve(win.perkSnapshots(), uuid, player != null, mode.perks);
-            List<RewardModifier> modifiers = RewardPayout.join(
-                RewardPayout.join(perks.modifiers(), RunRentals.rewardModifiers(win.stats(), uuid)), runModifiers);
-            String windowMode = mode == Mode.RAID ? "raid" : "dungeon";
-            int classLevel = player != null && puffishLoaded ? RaidExperiencePacing.classLevel(player) : -1;
-            // 4.49.2: a winner who gets no XP (10+ levels above) keeps their loot and currency: no conversions.
-            modifiers = XpLevelWindow.conversionsFor(modifiers, windowMode, classLevel, rewards.runLevel());
-            // 4.61.0 (audit M15): an offline winner (or no Puffish Skills) gets no XP, so keep their loot and currency.
-            modifiers = RewardPayout.conversionsIfXpPaid(modifiers, player != null && puffishLoaded);
-            RewardPayout payout = RewardPayout.compute(win.baseRolls(), rewards.currency(), rewards.skillXp(),
-                modifiers, true, world.random);
-            // 4.53.3: the currency cap, after every modifier (hardcore, rank, run modifiers, party size).
-            payout = payout.withCurrencyCap(CurrencyCap.forLevel(rewards.runLevel()));
-            // XP last, after every modifier and Prime: the raid pacing cap, then the level window (4.49.0). Both read the
-            // winner's class level, so they apply to online winners (offline winners get no XP anyway).
-            if (player != null && puffishLoaded) {
-                if (mode == Mode.RAID) {
-                    payout = RaidExperiencePacing.limit(payout, player, -1);
+                ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
+                // LuckPerms perks (extra rolls, currency/XP multipliers): live when online, else the
+                // run-start snapshot.
+                EndRewardPerks perks = EndRewardPerks.resolve(win.perkSnapshots(), uuid, player != null, mode.perks);
+                List<RewardModifier> modifiers = RewardPayout.join(
+                    RewardPayout.join(perks.modifiers(), RunRentals.rewardModifiers(win.stats(), uuid)), runModifiers);
+                String windowMode = mode == Mode.RAID ? "raid" : "dungeon";
+                int classLevel = player != null && puffishLoaded ? RaidExperiencePacing.classLevel(player) : -1;
+                // 4.49.2: a winner who gets no XP (10+ levels above) keeps their loot and currency: no conversions.
+                modifiers = XpLevelWindow.conversionsFor(modifiers, windowMode, classLevel, rewards.runLevel());
+                // 4.61.0 (audit M15): an offline winner (or no Puffish Skills) gets no XP, so keep their loot and currency.
+                modifiers = RewardPayout.conversionsIfXpPaid(modifiers, player != null && puffishLoaded);
+                RewardPayout payout = RewardPayout.compute(win.baseRolls(), rewards.currency(), rewards.skillXp(),
+                    modifiers, true, world.random);
+                // 4.53.3: the currency cap, after every modifier (hardcore, rank, run modifiers, party size).
+                payout = payout.withCurrencyCap(CurrencyCap.forLevel(rewards.runLevel()));
+                // XP last, after every modifier and Prime: the raid pacing cap, then the level window (4.49.0). Both read the
+                // winner's class level, so they apply to online winners (offline winners get no XP anyway).
+                if (player != null && puffishLoaded) {
+                    if (mode == Mode.RAID) {
+                        payout = RaidExperiencePacing.limit(payout, player, -1);
+                    }
+                    payout = XpLevelWindow.apply(payout, windowMode, classLevel, rewards.runLevel());
                 }
-                payout = XpLevelWindow.apply(payout, windowMode, classLevel, rewards.runLevel());
-            }
-            Vec3 rollAt = player != null ? player.position() : win.origin();
-            List<ItemStack> loot = new java.util.ArrayList<>(payout.rolls() <= 0 || !withLoot ? List.of()
-                : RewardDelivery.rollLoot(world, tierLoot, player, rollAt, payout.rolls(), runContext));
-            // The table's pools join the same delivery, so they reach the inventory/inbox, the popup and the
-            // run's loot list exactly like the tier's own loot.
-            Claimant claimant = claims == null ? null : new Claimant(claims, uuid, win.activity());
-            TablePayout pools = table == null ? TablePayout.NONE
-                : payPools(world, table, win.tier(), modifiers, player, rollAt, runContext, claimant,
-                    contribution == null ? null : new Contribution.View(contribution, uuid));
-            boolean tookFirstClear = claimant != null && claimant.firstClearTaken;
-            firstClearTaken |= tookFirstClear;
-            firstClearOnline |= tookFirstClear && player != null;
-            // Other mods' completion items (ArenasApi.registerCompletionRewardSource) ride the same delivery and
-            // count as bonus items; modifiers never touch them.
-            // A source that rolls a loot table through RewardDelivery sees this run in the arenas_ld:run condition.
-            CompletionRewards.Context sourceContext = new CompletionRewards.Context(world, uuid, player, win.tier(), runContext);
-            pools = pools.with(RunLootCondition.with(runContext, () -> CompletionRewards.collect(sourceContext)));
-            loot.addAll(pools.items());
-            // Counted before delivery: Inventory.add empties the stacks it takes, and pools.items() holds the same
-            // stack objects, so counting after giveStacks would always show "0 bonus items".
-            int bonusItems = itemCount(pools.items());
-            long currency = payout.currency();
+                Vec3 rollAt = player != null ? player.position() : win.origin();
+                List<ItemStack> loot = new java.util.ArrayList<>(payout.rolls() <= 0 || !withLoot ? List.of()
+                    : RewardDelivery.rollLoot(world, tierLoot, player, rollAt, payout.rolls(), runContext));
+                // The table's pools join the same delivery, so they reach the inventory/inbox, the popup and the
+                // run's loot list exactly like the tier's own loot.
+                Claimant claimant = claims == null ? null : new Claimant(claims, uuid, win.activity());
+                TablePayout pools = table == null ? TablePayout.NONE
+                    : payPools(world, table, win.tier(), modifiers, player, rollAt, runContext, claimant,
+                        contribution == null ? null : new Contribution.View(contribution, uuid));
+                boolean tookFirstClear = claimant != null && claimant.firstClearTaken;
+                firstClearTaken |= tookFirstClear;
+                firstClearOnline |= tookFirstClear && player != null;
+                // Other mods' completion items (ArenasApi.registerCompletionRewardSource) ride the same delivery and
+                // count as bonus items; modifiers never touch them.
+                // A source that rolls a loot table through RewardDelivery sees this run in the arenas_ld:run condition.
+                CompletionRewards.Context sourceContext = new CompletionRewards.Context(world, uuid, player, win.tier(), runContext);
+                pools = pools.with(RunLootCondition.with(runContext, () -> CompletionRewards.collect(sourceContext)));
+                loot.addAll(pools.items());
+                // Counted before delivery: Inventory.add empties the stacks it takes, and pools.items() holds the same
+                // stack objects, so counting after giveStacks would always show "0 bonus items".
+                int bonusItems = itemCount(pools.items());
+                long currency = payout.currency();
 
-            if (player == null) {
-                // Offline but loot-eligible: the reward still lands via the economy inbox.
-                RewardDelivery.giveStacksOffline(win.stats(), uuid, loot, mode.lootReason);
+                if (player == null) {
+                    // Offline but loot-eligible: the reward still lands via the economy inbox.
+                    RewardDelivery.giveStacksOffline(win.stats(), uuid, loot, mode.lootReason);
+                    RewardDelivery.giveCurrency(world.getServer(), uuid, currency, mode.currencyReason, currencyNote);
+                    continue;
+                }
+
+                if (onlineWinner != null) {
+                    net.ledok.arenas_ld.util.Payouts.player(world.getServer(), "The leaderboard entry", uuid,
+                        () -> onlineWinner.accept(player));
+                }
+
+                List<LootRewardPayload.Entry> delivered = RewardDelivery.giveStacks(win.stats(), player, loot, mode.lootReason);
                 RewardDelivery.giveCurrency(world.getServer(), uuid, currency, mode.currencyReason, currencyNote);
-                continue;
-            }
 
-            if (onlineWinner != null) {
-                onlineWinner.accept(player);
-            }
-
-            List<LootRewardPayload.Entry> delivered = RewardDelivery.giveStacks(win.stats(), player, loot, mode.lootReason);
-            RewardDelivery.giveCurrency(world.getServer(), uuid, currency, mode.currencyReason, currencyNote);
-
-            int grantedXp = 0;
-            int scaledXp = payout.xp();
-            if (scaledXp > 0 && puffishLoaded) {
-                PuffishSkillsCompat.addExperience(player, scaledXp);
-                grantedXp = scaledXp;
-            }
-
-            RewardDelivery.notify(player, mode.popup, delivered, RewardDelivery.displayableCurrency(currency), grantedXp);
-            // The breakdown goes to the run details' Rewards tab (D5); chat only when the run keeps no stats.
-            if (RunStats.recordRewards(win.stats(), uuid, summary(payout.summary(withLoot), bonusItems),
-                    payout.lines(withLoot))) {
-                RunStats.appendRewards(win.stats(), uuid, pools.lines());
-            } else {
-                payout.tell(player, withLoot);
-                for (Component line : pools.lines()) {
-                    player.sendSystemMessage(line.copy().withStyle(net.minecraft.ChatFormatting.GRAY));
+                int grantedXp = 0;
+                int scaledXp = payout.xp();
+                if (scaledXp > 0 && puffishLoaded && PuffishSkillsCompat.addExperience(player, scaledXp)) {
+                    grantedXp = scaledXp;
                 }
+
+                RewardDelivery.notify(player, mode.popup, delivered, RewardDelivery.displayableCurrency(currency), grantedXp);
+                // The breakdown goes to the run details' Rewards tab (D5); chat only when the run keeps no stats.
+                if (RunStats.recordRewards(win.stats(), uuid, summary(payout.summary(withLoot), bonusItems),
+                        payout.lines(withLoot))) {
+                    RunStats.appendRewards(win.stats(), uuid, pools.lines());
+                } else {
+                    payout.tell(player, withLoot);
+                    for (Component line : pools.lines()) {
+                        player.sendSystemMessage(line.copy().withStyle(net.minecraft.ChatFormatting.GRAY));
+                    }
+                }
+            } catch (OutOfMemoryError e) {
+                throw e;
+            } catch (Throwable t) {
+                net.ledok.arenas_ld.util.Payouts.failed(world.getServer(), "The completion reward", uuid, t);
             }
         }
         if (firstClearTaken) {
@@ -402,14 +408,6 @@ public final class CompletionPayout {
                 // The guarantee is "something", so a fractional pool that rounded to no draw still pays one.
                 draws = 1;
             }
-            if (claims) {
-                if (draws > 0) {
-                    claimant.store.paid(claimant.player, key, tier, pool.firstClear());
-                    claimant.firstClearTaken |= pool.firstClear();
-                } else {
-                    claimant.store.missed(claimant.player, key);
-                }
-            }
             allDraws += draws;
             int before = items.size();
             for (int d = 0; d < draws; d++) {
@@ -419,6 +417,15 @@ public final class CompletionPayout {
             int count = 0;
             for (int k = before; k < items.size(); k++) {
                 count += items.get(k).getCount();
+            }
+            if (claims) {
+                // Only when something came out: a loot table that is gone or fails doesn't use up a first clear or the week.
+                if (count > 0) {
+                    claimant.store.paid(claimant.player, key, tier, pool.firstClear());
+                    claimant.firstClearTaken |= pool.firstClear();
+                } else {
+                    claimant.store.missed(claimant.player, key);
+                }
             }
             if (draws > 0) {
                 lines.add(Component.translatable(pool.scaled() ? "message.arenas_ld.reward.pool.scaled"

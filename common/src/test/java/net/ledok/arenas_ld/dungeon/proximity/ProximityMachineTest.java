@@ -120,6 +120,19 @@ class ProximityMachineTest {
     }
 
     @Test
+    void asksForNoMoreThanStillStand() {
+        Settings three = new Settings(20, 5, 3, 10, 2);
+        assertEquals(3, three.forStanding(5).minPlayers(), "enough players: as the file says");
+        assertEquals(2, three.forStanding(2).minPlayers());
+        assertEquals(1, three.forStanding(0).minPlayers(), "never none");
+        ProximityMachine machine = new ProximityMachine();
+        Presence presence = new Presence();
+        presence.inside = 2;
+        assertEquals(List.of(), run(machine, three, presence, 20), "two of three");
+        assertEquals(List.of(Action.WARN), run(machine, three.forStanding(2), presence, 5), "the third is out: two are all");
+    }
+
+    @Test
     void spawnTickRechecksPresence() {
         // Checks rarer than the warning: only the spawn tick looks again.
         Settings rare = new Settings(10, 100, 1, 10, 2);

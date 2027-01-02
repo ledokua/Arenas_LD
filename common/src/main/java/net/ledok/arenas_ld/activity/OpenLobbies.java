@@ -86,7 +86,11 @@ public final class OpenLobbies {
         }
         revision++;
         for (Runnable listener : LISTENERS) {
-            listener.run();
+            try {
+                listener.run();
+            } catch (RuntimeException | LinkageError e) { // another mod's: the others still hear of it
+                net.ledok.arenas_ld.ArenasLdMod.LOGGER.error("[Arenas] An open-lobbies listener failed", e);
+            }
         }
     }
 

@@ -778,6 +778,23 @@ public final class SettingsCommands {
         };
     }
 
+    /** Server thread only: {@link #restoring(java.util.function.Supplier)} is running. */
+    private static boolean restoring;
+
+    /**
+     * Runs {@code action} (planning or applying a snapshot restore) with 0 allowed where a typed value starts higher.
+     * The admin screens can save a multiplier of 0 or a raid without a time limit, and such a value must not stop the
+     * restore of everything else. Typed commands and preset imports keep refusing it: there it is a typo.
+     */
+    public static <T> T restoring(java.util.function.Supplier<T> action) {
+        restoring = true;
+        try {
+            return action.get();
+        } finally {
+            restoring = false;
+        }
+    }
+
     /** Range-checks {@code raw} for a field exactly as {@code set}/{@code tier} would, without changing anything. */
     static Object parseField(MinecraftServer server, ArenasApi.ActivityType type, boolean tier, String name, String raw,
                              boolean keepMissingLoot) throws BadValue {
@@ -888,6 +905,9 @@ public final class SettingsCommands {
 
     static Object parse(MinecraftServer server, Kind kind, double min, double max, String raw, boolean keepMissingLoot)
         throws BadValue {
+        if (restoring) {
+            min = Math.min(min, 0);
+        }
         String text = raw == null ? "" : raw.trim();
         switch (kind) {
             case BOOL -> {

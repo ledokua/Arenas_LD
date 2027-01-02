@@ -19,6 +19,8 @@ public final class RunPrompts {
     @Nullable public static volatile ArenasApi.PromptProvider provider;
     private static final Map<String, BiConsumer<ServerPlayer, ResourceLocation>> HANDLERS = new ConcurrentHashMap<>();
 
+    private static final java.util.Set<String> FAILED = ConcurrentHashMap.newKeySet();
+
     private RunPrompts() {
     }
 
@@ -30,13 +32,21 @@ public final class RunPrompts {
     /** Whether the player's client can show prompts. */
     public static boolean supported(ServerPlayer player) {
         ArenasApi.PromptProvider p = provider;
-        return p != null && p.isSupported(player);
+        try {
+            return p != null && p.isSupported(player);
+        } catch (RuntimeException | LinkageError e) {
+            return failed("isSupported", e);
+        }
     }
 
     /** Shows (or updates) a prompt; false when the player can't see it (no provider, or an older client). */
     public static boolean show(ServerPlayer player, ArenasApi.Prompt prompt) {
         ArenasApi.PromptProvider p = provider;
-        return p != null && p.show(player, withFallbacks(prompt));
+        try {
+            return p != null && p.show(player, withFallbacks(prompt));
+        } catch (RuntimeException | LinkageError e) {
+            return failed("show", e);
+        }
     }
 
     /** Audit L20: the prompt's texts with the server's translations as fallbacks (a client older than its keys). */
@@ -48,9 +58,24 @@ public final class RunPrompts {
 
     public static void hide(ServerPlayer player, ResourceLocation id) {
         ArenasApi.PromptProvider p = provider;
-        if (p != null) {
-            p.hide(player, id);
+        try {
+            if (p != null) {
+                p.hide(player, id);
+            }
+        } catch (RuntimeException | LinkageError e) {
+            failed("hide", e);
         }
+    }
+
+    /**
+     * Audit 2027-01-02, M12: the provider is another mod. Its failure counts as "can't show prompts" (the chat line is
+     * sent instead) and never stops a run's tick, start or end. Logged once per call and kind: it may fail every second.
+     */
+    private static boolean failed(String call, Throwable e) {
+        if (FAILED.add(call + " " + e.getClass().getName())) {
+            net.ledok.arenas_ld.ArenasLdMod.LOGGER.error("[Arenas] The prompt provider's {} failed (logged once)", call, e);
+        }
+        return false;
     }
 
     /** A press reported by the provider. Unknown ids are ignored; the handler re-checks everything. */

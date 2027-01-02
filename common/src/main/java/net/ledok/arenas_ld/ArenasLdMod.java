@@ -75,8 +75,10 @@ public class ArenasLdMod {
         // The config's id checks need the registries and the activity index, so they wait for the server.
         ArenasEvents.SERVER_STARTED.add(net.ledok.arenas_ld.config.ConfigCheck::logOnStart);
         ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.util.RunChunkTickets.clear());
+        ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.util.HomeChunks.clear());
         ArenasEvents.SERVER_TICK_END.add(net.ledok.arenas_ld.util.RunMinions::endTick);
         ArenasEvents.SERVER_TICK_END.add(net.ledok.arenas_ld.util.RunPreparation::tick);
+        ArenasEvents.SERVER_TICK_END.add(net.ledok.arenas_ld.util.HomeChunks::endTick);
         ArenasEvents.SERVER_TICK_END.add(net.ledok.arenas_ld.activity.OpenLobbies::tick);
         ArenasEvents.SERVER_TICK_END.add(net.ledok.arenas_ld.util.AllyHealthSync::tick);
         ArenasEvents.SERVER_STOPPED.add(server -> net.ledok.arenas_ld.util.AllyHealthSync.clear());

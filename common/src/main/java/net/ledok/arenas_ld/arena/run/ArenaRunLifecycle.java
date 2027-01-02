@@ -91,12 +91,19 @@ public final class ArenaRunLifecycle {
             // Run mates share a no-friendly-fire team, so AOE and sweeps never hit each other (the
             // lobby may be PUBLIC: they need not be partied or guilded). Mobs keep their own team.
             net.ledok.arenas_ld.util.RunPartyTeams.add(world, partyTeamNameFor(run), player);
-            if (entranceWorld != null) {
-                player.teleportTo(entranceWorld, entrance.getX() + 0.5, entrance.getY(), entrance.getZ() + 0.5,
-                    player.getYRot(), player.getXRot());
+            try {
+                if (entranceWorld != null) {
+                    player.teleportTo(entranceWorld, entrance.getX() + 0.5, entrance.getY(), entrance.getZ() + 0.5,
+                        player.getYRot(), player.getXRot());
+                }
+            } catch (RuntimeException | LinkageError e) {
+                // As dungeons do: one failed teleport must not stop the start half-way for the others.
+                ArenasLdMod.LOGGER.error("Failed to teleport {} into the arena at {}; relogging will pull them back into the run",
+                    player.getGameProfile().getName(), run.spawnerPos(), e);
             }
         }
 
+        net.ledok.arenas_ld.util.HomeChunks.keep(world.getServer(), run.returnPoints());
         // Their spell summons left here by an earlier run go; this run's own and real pets stay.
         net.ledok.arenas_ld.util.RunLeftovers.startSweep(net.ledok.arenas_ld.util.RunLeftovers.RunKey.of(run), players);
         if (!run.practice()) {
@@ -171,12 +178,23 @@ public final class ArenaRunLifecycle {
         return chunks;
     }
 
+    /** Where the party of an arena on this instance arrives ({@link net.ledok.arenas_ld.util.RunPreparation.Hooks#arrival}). */
+    public static java.util.Set<net.ledok.arenas_ld.util.RunPreparation.HeldChunk> arrivalChunks(ServerLevel spawnerLevel, BlockPos spawnerPos) {
+        if (!(spawnerLevel.getBlockEntity(spawnerPos) instanceof ArenaSpawnerBlockEntity spawner)) {
+            return java.util.Set.of();
+        }
+        return net.ledok.arenas_ld.util.RunPreparation.arrivalAt(
+            spawner.getEntranceDimension() != null ? spawner.getEntranceDimension() : spawnerLevel.dimension(),
+            spawner.getAbsoluteEntrancePos());
+    }
+
     public static void tick(ServerLevel world, ArenaControllerBlockEntity controller, ArenaRun run) {
         if (run.phase() != ArenaPhase.DONE && !net.ledok.arenas_ld.util.RunChunkTickets.isHeld(chunkOwner(run))) {
             // A run restored after a restart (or started before this version): tickets aren't saved.
             holdChunks(world, run, spawnerFor(world, run));
             net.ledok.arenas_ld.util.RunChunkTickets.markRestored(world.getServer(), chunkOwner(run));
         }
+        net.ledok.arenas_ld.util.HomeChunks.tick(world.getServer(), run.returnPoints());
         switch (run.phase()) {
             case STARTING -> run.setPhase(ArenaPhase.RUNNING);
             case RUNNING -> tickRunning(world, controller, run);
@@ -194,6 +212,11 @@ public final class ArenaRunLifecycle {
     // ── RUNNING ──────────────────────────────────────────────────────────────
 
     private static void tickRunning(ServerLevel world, ArenaControllerBlockEntity controller, ArenaRun run) {
+        if (run.outcome() != ArenaOutcome.IN_PROGRESS) {
+            // Over, but its end failed on the way (a save from before 4.63.8): close it, without paying again.
+            startClosing(world, controller, run);
+            return;
+        }
         ArenaSpawnerBlockEntity spawner = spawnerFor(world, run);
         if (spawner == null) {
             handleLoss(world, controller, run, ArenaOutcome.FORCED, "Arena spawner missing.");
@@ -224,13 +247,19 @@ public final class ArenaRunLifecycle {
             // Everyone still in the run is away within disconnect grace (a dropped connection, a
             // server restart): the run holds still — no wave timer, no wipe, no next wave — until
             // someone is back or grace runs out for all of them. It used to be lost on the spot.
+            if (run.holdAway()) controller.setChanged();
             return;
         }
 
         // Wipe: at least one participant, but none are ACTIVE (all downed / removed).
         if (!run.participants().isEmpty() && run.activeParticipantUuids().isEmpty()) {
-            handleLoss(world, controller, run, ArenaOutcome.WIPED, "Party wiped.");
-            return;
+            // 4.63.8: not while someone who stood when they dropped can still come back in time (who is here is down).
+            // The wave goes on, with its clock; the next one waits for them.
+            if (!run.someoneComesBackStanding()) {
+                handleLoss(world, controller, run, ArenaOutcome.WIPED, "Party wiped.");
+                return;
+            }
+            if (run.currentWave() == 0 || run.betweenWaves()) return;
         }
 
         if (run.currentWave() == 0 || run.betweenWaves()) {
@@ -665,8 +694,12 @@ public final class ArenaRunLifecycle {
             null, null, net.minecraft.sounds.SoundEvents.PLAYER_LEVELUP, 0.6f, 1.4f);
         // A failed objective forfeits the wave bonus (loot + heal/repair); downed players still revive.
         if (run.objectiveProgress() == 0) {
-            if (!run.practice()) distributeWaveLoot(world, controller, run, spawner);
-            applyWaveCompletionBonus(world, run);
+            if (!run.practice()) {
+                net.ledok.arenas_ld.util.Payouts.step("The loot of wave " + run.currentWave(),
+                    () -> distributeWaveLoot(world, controller, run, spawner));
+            }
+            net.ledok.arenas_ld.util.Payouts.step("The heal and repair after wave " + run.currentWave(),
+                () -> applyWaveCompletionBonus(world, run));
         }
         reviveDowned(world, run, spawner);
 
@@ -765,10 +798,12 @@ public final class ArenaRunLifecycle {
         for (ServerPlayer player : players) {
             List<ItemStack> stacks = perPlayerLoot.get(player.getUUID());
             if (stacks == null || stacks.isEmpty()) continue;
-            List<net.ledok.arenas_ld.packet.LootRewardPayload.Entry> delivered =
-                RewardDelivery.giveStacks(player, stacks, "ARENA_LOOT");
-            RewardDelivery.notify(player, net.ledok.arenas_ld.packet.LootRewardPayload.Source.ARENA_WAVE,
-                delivered, 0L, 0);
+            net.ledok.arenas_ld.util.Payouts.player(world.getServer(), "The wave loot", player.getUUID(), () -> {
+                List<net.ledok.arenas_ld.packet.LootRewardPayload.Entry> delivered =
+                    RewardDelivery.giveStacks(player, stacks, "ARENA_LOOT");
+                RewardDelivery.notify(player, net.ledok.arenas_ld.packet.LootRewardPayload.Source.ARENA_WAVE,
+                    delivered, 0L, 0);
+            });
         }
     }
 
@@ -815,17 +850,20 @@ public final class ArenaRunLifecycle {
         net.ledok.arenas_ld.util.RescueCompat.standUp(world.getServer(), run.participants().keySet());
         for (UUID uuid : new ArrayList<>(run.downedPlayers().keySet())) {
             ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
+            if (player == null || run.disconnectedAt().containsKey(uuid)) {
+                // Away (or just logging in, see handlePlayerReconnect): still down, so the next wave isn't sized for them.
+                run.waveClearedWhileAway(uuid);
+                continue;
+            }
             run.clearDowned(uuid);
             RunParticipant participant = run.participants().get(uuid);
             if (participant != null && participant.status() != ParticipantStatus.REMOVED) {
                 run.updateParticipant(participant.withStatus(ParticipantStatus.ACTIVE, world.getGameTime()));
             }
-            if (player != null) {
-                net.ledok.arenas_ld.util.DownedSpectators.release(player);
-                player.setGameMode(run.survivalMode() ? GameType.SURVIVAL : GameType.ADVENTURE);
-                player.setHealth(player.getMaxHealth());
-                teleportToRespawn(world, run, spawner, player);
-            }
+            net.ledok.arenas_ld.util.DownedSpectators.release(player);
+            player.setGameMode(run.survivalMode() ? GameType.SURVIVAL : GameType.ADVENTURE);
+            player.setHealth(player.getMaxHealth());
+            teleportToRespawn(world, run, spawner, player);
         }
     }
 
@@ -848,6 +886,7 @@ public final class ArenaRunLifecycle {
     // ── Win / loss / closing ───────────────────────────────────────────────────
 
     private static void handleWin(ServerLevel world, ArenaControllerBlockEntity controller, ArenaRun run) {
+        if (run.outcome() != ArenaOutcome.IN_PROGRESS) return; // won or lost once
         run.setOutcome(ArenaOutcome.COMPLETED);
         for (UUID uuid : run.practice() ? java.util.Set.<UUID>of() : run.lootEligibleUuids()) {
             net.ledok.arenas_ld.util.PlayerStatsStore.get(world.getServer())
@@ -879,6 +918,7 @@ public final class ArenaRunLifecycle {
 
     private static void handleLoss(ServerLevel world, ArenaControllerBlockEntity controller, ArenaRun run,
                                    ArenaOutcome outcome, String reason) {
+        if (run.outcome() != ArenaOutcome.IN_PROGRESS) return; // won or lost once
         run.setOutcome(outcome);
         ArenasLdMod.LOGGER.info("Arena run ended at {} ({}): {}", run.spawnerPos(), outcome, reason);
         broadcast(world, run, outcome == ArenaOutcome.STAFF_ENDED
@@ -892,16 +932,33 @@ public final class ArenaRunLifecycle {
 
     private static void enterClosing(ServerLevel world, ArenaControllerBlockEntity controller, ArenaRun run) {
         if (!run.practice()) {
-            payoutSummary(world, controller, run);
+            // Now, not at the end of the exit timer: [Exit Now] takes players out of the run before that.
+            net.ledok.arenas_ld.util.Payouts.step("The arena's records", () -> recordWaves(world, controller, run));
+            net.ledok.arenas_ld.util.Payouts.step("The arena's reward", () -> payoutSummary(world, controller, run));
             fireRunResult(world, controller, run, apiOutcome(run.outcome()));
         }
+        startClosing(world, controller, run);
+    }
+
+    /** The wave reached, for everyone still in the run: their own best and the leaderboard. Safe to repeat. */
+    private static void recordWaves(ServerLevel world, ArenaControllerBlockEntity controller, ArenaRun run) {
+        List<String> names = new ArrayList<>();
+        for (UUID uuid : run.lootEligibleUuids()) {
+            net.ledok.arenas_ld.util.PlayerStatsStore.get(world.getServer()).recordArenaWave(uuid, run.currentWave());
+            names.add(run.participants().get(uuid).playerName());
+        }
+        controller.recordBoard(run.currentWave(), names);
+    }
+
+    private static void startClosing(ServerLevel world, ArenaControllerBlockEntity controller, ArenaRun run) {
         discardAliveMobs(world, run);
         run.setPhase(ArenaPhase.CLOSING);
         net.ledok.arenas_ld.util.RescueCompat.standUp(world.getServer(), run.participants().keySet());
         int closeTicks = run.practice() ? 0 : Math.max(0, controller.getCloseTimerSeconds() * 20);
         run.setInitialCloseTimerTicks(closeTicks);
         run.setCloseTimerTicks(closeTicks);
-        if (closeTicks <= 0) {
+        boolean anyRemaining = run.participants().values().stream().anyMatch(p -> p.status() != ParticipantStatus.REMOVED);
+        if (closeTicks <= 0 || !anyRemaining) { // nobody left to wait for: no empty exit timer (as in raids)
             finalizeRun(world, controller, run);
             return;
         }
@@ -1089,44 +1146,53 @@ public final class ArenaRunLifecycle {
     private static void payoutSummary(ServerLevel world, ArenaControllerBlockEntity controller, ArenaRun run) {
         int waves = run.paidWaves(); // audit L15: a wave the party failed isn't paid
         if (waves <= 0) return;
-        long currency = controller.computeCurrencyReward(waves);
-        int xp = controller.computeXpReward(waves);
-        List<net.ledok.arenas_ld.rewards.RewardModifier> runModifiers = net.ledok.arenas_ld.rewards.RewardModifiers.forRun(
+        List<net.ledok.arenas_ld.rewards.RewardModifier> runModifiers = runModifiers(controller, run);
+        for (UUID uuid : run.lootEligibleUuids()) {
+            net.ledok.arenas_ld.util.Payouts.player(world.getServer(), "The arena reward", uuid,
+                () -> paySummary(world, controller, run, uuid, waves, runModifiers));
+        }
+    }
+
+    private static List<net.ledok.arenas_ld.rewards.RewardModifier> runModifiers(ArenaControllerBlockEntity controller, ArenaRun run) {
+        return net.ledok.arenas_ld.rewards.RewardModifiers.forRun(
             net.ledok.arenas_ld.rewards.RunRewardContext.of(controller.activityId(), null,
                 net.ledok.arenas_ld.rewards.RewardModifiers.Mode.ARENA, run.hardcoreEnabled(), run.runModifiers(),
                 run.startPartySize(), run.finishPartySize()));
-        boolean skillsLoaded = ArenasPlatform.INSTANCE.isModLoaded("puffish_skills");
+    }
 
-        for (UUID uuid : run.lootEligibleUuids()) {
-            ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
-            // The run's modifiers plus the player's LuckPerms bonuses: live when online, else the
-            // run-start snapshot.
-            net.ledok.arenas_ld.util.EndRewardPerks perks = net.ledok.arenas_ld.util.EndRewardPerks.resolve(
-                run.perkSnapshots(), uuid, player != null, net.ledok.arenas_ld.util.EndRewardPerks.Mode.ARENA);
-            net.ledok.arenas_ld.rewards.RewardPayout payout = net.ledok.arenas_ld.rewards.RewardPayout.compute(0, currency, xp,
-                // 4.61.0 (audit M15): no conversions for a winner who can't be paid XP (offline, no Puffish Skills).
-                net.ledok.arenas_ld.rewards.RewardPayout.conversionsIfXpPaid(
-                    net.ledok.arenas_ld.rewards.RewardPayout.join(perks.modifiers(), runModifiers), player != null && skillsLoaded),
-                true, world.random)
-                // 4.53.3: arenas have no run level, so only currency_cap_unleveled applies (0 = none).
-                .withCurrencyCap(net.ledok.arenas_ld.rewards.CurrencyCap.forLevel(-1));
-            long playerCurrency = payout.currency();
-            int playerXp = payout.xp();
-            RewardDelivery.giveCurrency(world.getServer(), uuid, playerCurrency, "ARENA_REWARD",
-                RewardDelivery.rewardNote(controller.activityId(), null, -1, "wave " + waves));
-            if (player == null) {
-                continue;
-            }
-            int grantedXp = 0;
-            if (playerXp > 0 && skillsLoaded) {
-                PuffishSkillsCompat.addExperience(player, playerXp);
-                grantedXp = playerXp;
-            }
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.arena.summary", waves, playerCurrency, playerXp));
-            payout.tell(player, false);
-            RewardDelivery.notify(player, net.ledok.arenas_ld.packet.LootRewardPayload.Source.ARENA_SUMMARY,
-                java.util.List.of(), RewardDelivery.displayableCurrency(playerCurrency), grantedXp);
+    /** One player's share of the end-of-run summary for {@code waves} waves. */
+    private static void paySummary(ServerLevel world, ArenaControllerBlockEntity controller, ArenaRun run, UUID uuid, int waves,
+                                   List<net.ledok.arenas_ld.rewards.RewardModifier> runModifiers) {
+        long currency = controller.computeCurrencyReward(waves);
+        int xp = controller.computeXpReward(waves);
+        boolean skillsLoaded = ArenasPlatform.INSTANCE.isModLoaded("puffish_skills");
+        ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
+        // The run's modifiers plus the player's LuckPerms bonuses: live when online, else the
+        // run-start snapshot.
+        net.ledok.arenas_ld.util.EndRewardPerks perks = net.ledok.arenas_ld.util.EndRewardPerks.resolve(
+            run.perkSnapshots(), uuid, player != null, net.ledok.arenas_ld.util.EndRewardPerks.Mode.ARENA);
+        net.ledok.arenas_ld.rewards.RewardPayout payout = net.ledok.arenas_ld.rewards.RewardPayout.compute(0, currency, xp,
+            // 4.61.0 (audit M15): no conversions for a winner who can't be paid XP (offline, no Puffish Skills).
+            net.ledok.arenas_ld.rewards.RewardPayout.conversionsIfXpPaid(
+                net.ledok.arenas_ld.rewards.RewardPayout.join(perks.modifiers(), runModifiers), player != null && skillsLoaded),
+            true, world.random)
+            // 4.53.3: arenas have no run level, so only currency_cap_unleveled applies (0 = none).
+            .withCurrencyCap(net.ledok.arenas_ld.rewards.CurrencyCap.forLevel(-1));
+        long playerCurrency = payout.currency();
+        int playerXp = payout.xp();
+        RewardDelivery.giveCurrency(world.getServer(), uuid, playerCurrency, "ARENA_REWARD",
+            RewardDelivery.rewardNote(controller.activityId(), null, -1, "wave " + waves));
+        if (player == null) {
+            return;
         }
+        int grantedXp = 0;
+        if (playerXp > 0 && skillsLoaded && PuffishSkillsCompat.addExperience(player, playerXp)) {
+            grantedXp = playerXp;
+        }
+        player.sendSystemMessage(Component.translatable("message.arenas_ld.arena.summary", waves, playerCurrency, playerXp));
+        payout.tell(player, false);
+        RewardDelivery.notify(player, net.ledok.arenas_ld.packet.LootRewardPayload.Source.ARENA_SUMMARY,
+            java.util.List.of(), RewardDelivery.displayableCurrency(playerCurrency), grantedXp);
     }
 
     private static void finalizeRun(ServerLevel world, ArenaControllerBlockEntity controller, ArenaRun run) {
@@ -1230,16 +1296,32 @@ public final class ArenaRunLifecycle {
         if (player == null || run == null) return;
         RunParticipant participant = run.participants().get(player.getUUID());
         if (participant == null || participant.status() == ParticipantStatus.REMOVED) return;
+        // 4.63.8: paid now, once, for the waves cleared by then: nobody of a hardcore party is left at the run's end. What
+        // the party-size rewards look at is read before they are out; the payment comes after, so it can't come twice.
+        int waves = run.practice() || controller == null ? 0 : run.clearedWaves();
+        List<net.ledok.arenas_ld.rewards.RewardModifier> runModifiers = waves > 0 ? runModifiers(controller, run) : List.of();
         // Not a forfeit; the shared sequence also hides their timer HUD, which this path used to leave up.
         // 4.61.0 (audit M10): with the controller, so the knocked-out player also leaves the running lobby.
         net.ledok.arenas_ld.util.RunExit.knockOut(world.getServer(), player, exitAdapter(world, controller, run),
             Component.translatable("message.arenas_ld.arena.hardcore_death").withStyle(net.minecraft.ChatFormatting.RED));
+        if (waves > 0) {
+            net.ledok.arenas_ld.util.Payouts.player(world.getServer(), "The arena record", player.getUUID(), () -> {
+                net.ledok.arenas_ld.util.PlayerStatsStore.get(world.getServer()).recordArenaWave(player.getUUID(), run.currentWave());
+                controller.recordBoard(run.currentWave(), List.of(participant.playerName()));
+            });
+            net.ledok.arenas_ld.util.Payouts.player(world.getServer(), "The arena reward", player.getUUID(),
+                () -> paySummary(world, controller, run, player.getUUID(), waves, runModifiers));
+        }
     }
 
     public static void handlePlayerDisconnect(ServerLevel world, ArenaControllerBlockEntity controller, ArenaRun run, ServerPlayer player) {
         if (player == null || run == null) return;
         RunParticipant participant = run.participants().get(player.getUUID());
         if (participant == null || participant.status() == ParticipantStatus.REMOVED) return;
+        boolean down = run.downedPlayers().containsKey(player.getUUID())
+            || !run.hardcoreEnabled() && net.ledok.arenas_ld.util.RescueCompat.isDown(player); // on the ground: not standing
+        run.markAway(player.getUUID(), !world.getServer().isRunning() ? ArenaRun.Away.RESTART // everyone, also who was down
+            : down ? ArenaRun.Away.DOWN : ArenaRun.Away.STANDING);
         run.markDisconnected(player.getUUID(), world.getGameTime());
         // Hardcore (4.62.2): held like anyone who drops, and out of the run once they are away too long
         // (tickDisconnectedPlayers). The disconnect every player gets when the server stops is no rage-quit.
@@ -1257,7 +1339,8 @@ public final class ArenaRunLifecycle {
         if (player == null || run == null) return;
         RunParticipant participant = run.participants().get(player.getUUID());
         if (participant == null) return;
-        boolean wasAway = run.disconnectedAt().containsKey(player.getUUID());
+        ArenaRun.Away away = run.away(player.getUUID());
+        boolean wasAway = away != null;
         boolean hardcoreAway = run.isHardcoreAway(player.getUUID());
         run.clearDisconnected(player.getUUID());
         if (participant.status() == ParticipantStatus.REMOVED) {
@@ -1284,12 +1367,15 @@ public final class ArenaRunLifecycle {
             .filter(p -> p.status() != ParticipantStatus.REMOVED && !p.playerUuid().equals(player.getUUID()))
             .noneMatch(p -> world.getServer().getPlayerList().getPlayer(p.playerUuid()) != null);
         ArenaSpawnerBlockEntity spawner = spawnerFor(world, run);
-        if (wasAway && (partyAway || hardcoreAway) && spawner != null) {
-            // The whole party was away and the run held still. Nobody is standing to be revived
-            // with, and coming back downed as the only one here would read as a wipe: back in now.
-            // Hardcore, back in time: in now too, with the health they left with (as in dungeons), so a relog at low
-            // health can't replace a death by a revive.
-            float health = hardcoreAway ? Math.clamp(player.getHealth(), 1.0F, player.getMaxHealth()) : player.getMaxHealth();
+        // 4.63.8: leaving never costs the place. Back in now when no wave is being fought without them: between two waves,
+        // after the whole party was away or the server stopped, and when nobody else stands. Hardcore always (one life).
+        boolean fightGoesOn = run.currentWave() > 0 && !run.betweenWaves() && !run.activeParticipantUuids().isEmpty();
+        if (wasAway && spawner != null
+                && (hardcoreAway || away != ArenaRun.Away.DOWN && (away.atOnce || partyAway || !fightGoesOn))) {
+            // It never heals or revives either: with the health they left with (as in dungeons), so a relog at low health
+            // can't replace a death by a revive. Full only when a restart, or a wave cleared since they fell, gives it.
+            float health = away.fullHealth && !hardcoreAway ? player.getMaxHealth()
+                : Math.clamp(player.getHealth(), 1.0F, player.getMaxHealth());
             run.clearDowned(player.getUUID());
             run.updateParticipant(participant.withStatus(ParticipantStatus.ACTIVE, world.getGameTime()));
             net.ledok.arenas_ld.util.DownedSpectators.release(player);
@@ -1298,9 +1384,8 @@ public final class ArenaRunLifecycle {
             teleportToRespawn(world, run, spawner, player);
             return;
         }
-        // Still part of the run — they wait out the wave as a spectator and are revived next wave.
-        // Downed again if a wave cleared while they were away (it revived them offline), or they
-        // would stay a spectator to the end: reviveDowned only brings back the downed.
+        // Still part of the run: down when they left, or the others are in the middle of a wave. They wait it out as a
+        // spectator and stand up when it is cleared (reviveDowned only brings back the downed).
         if (!downed) {
             run.setDowned(new DownedPlayer(player.getUUID(), resolveRespawnTicks(controller)));
         }
@@ -1324,6 +1409,7 @@ public final class ArenaRunLifecycle {
                     || world.getServer().getPlayerList().getPlayer(uuid) != null) {
                 continue;
             }
+            run.markAway(uuid, ArenaRun.Away.RESTART);
             run.markDisconnected(uuid, now);
             if (!run.downedPlayers().containsKey(uuid)) {
                 run.updateParticipant(participant.withStatus(ParticipantStatus.DOWNED, now));

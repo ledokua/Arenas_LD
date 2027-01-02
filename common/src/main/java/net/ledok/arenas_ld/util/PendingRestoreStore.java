@@ -44,6 +44,29 @@ public class PendingRestoreStore extends SavedData {
         setDirty();
     }
 
+    /** {@link #put} and on disk at once: the run that held this way home is saved without it right after. */
+    public static void keep(MinecraftServer server, UUID uuid, PlayerReturnPoint returnPoint) {
+        PendingRestoreStore store = get(server);
+        store.put(uuid, returnPoint);
+        store.saveNow(server);
+    }
+
+    /** Writes the list now instead of with the next world save. Skipped while saving is off. */
+    public void saveNow(MinecraftServer server) {
+        if (!isDirty() || server.overworld().noSave()) {
+            return;
+        }
+        try {
+            // The overworld's data folder, where DimensionDataStorage keeps it.
+            java.io.File file = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                .resolve("data").resolve(DATA_ID + ".dat").toFile();
+            save(file, server.registryAccess());
+        } catch (RuntimeException e) {
+            net.ledok.arenas_ld.ArenasLdMod.LOGGER.warn(
+                "[Arenas] Could not write the pending ways home early; the world save writes them", e);
+        }
+    }
+
     /** Returns and removes the pending eject point for a player, or {@code null} if none. */
     @Nullable
     public PlayerReturnPoint take(UUID uuid) {

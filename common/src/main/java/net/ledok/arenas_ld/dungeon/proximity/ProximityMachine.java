@@ -45,6 +45,12 @@ public final class ProximityMachine {
             retryTicks = Math.max(1, retryTicks);
             maxRetries = Math.max(0, maxRetries);
         }
+
+        /** With a party of fewer left standing, asks for no more than those (at least 1): else the encounter could never start. */
+        public Settings forStanding(int standing) {
+            return minPlayers <= Math.max(1, standing) ? this
+                : new Settings(warningTicks, checkInterval, standing, retryTicks, maxRetries);
+        }
     }
 
     public enum State {

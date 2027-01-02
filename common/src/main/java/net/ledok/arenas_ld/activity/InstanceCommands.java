@@ -371,10 +371,13 @@ public final class InstanceCommands {
             return 0;
         }
         String error = holder.brokenSave().error();
+        if (be instanceof ActivityHost) {
+            AdminLog.touchFromCommand(source.getTextName(), be); // before the clear, so what is dropped is in the log
+        }
         holder.brokenSave().clear();
         if (be instanceof ActivityHost host) {
-            AdminLog.touchFromCommand(source.getTextName(), be); // the settings it holds now become its saved ones
             host.clearSettingsLoadFailed(); // settings snapshots resume from what it holds now
+            SettingsSnapshots.changed(be);
             ActivityRegistry.refresh(host);
         }
         be.setChanged();

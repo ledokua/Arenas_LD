@@ -883,6 +883,146 @@ public final class ArenasLdGametests implements FabricGameTest {
         net.ledok.arenas_ld.gametest.RaidFileGameTests.startWaitRunsOut(helper);
     }
 
+    // 4.63.8: nobody teleports into a chunk that is still loading (HomeChunksGameTests).
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 450)
+    public void homeChunksRaid(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HomeChunksGameTests.raid(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 150)
+    public void homeChunksArena(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HomeChunksGameTests.arena(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 150)
+    public void homeChunksDungeon(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HomeChunksGameTests.dungeon(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 450)
+    public void homeChunksRunOut(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HomeChunksGameTests.ticketsRunOut(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void startWaitsForEntrance(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.HomeChunksGameTests.startWaitsForTheEntrance(helper);
+    }
+
+    // 4.63.8: a payout that fails on the way pays nobody twice (PayoutFailureGameTests).
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutFailureDungeon(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PayoutFailureGameTests.dungeonWin(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutFailureRoom(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PayoutFailureGameTests.roomReward(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutFailureRaid(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PayoutFailureGameTests.raidWin(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void payoutFailureArena(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.PayoutFailureGameTests.arenaEnd(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    // 4.63.8: ways home, dead members at the start, ends of arenas and raids (RunEndGameTests).
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void runEndHomeSaved(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunEndGameTests.homeIsSaved(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void runEndOneStuck(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunEndGameTests.oneStuckPlayer(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void runEndHomeGone(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunEndGameTests.homeDimensionGone(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void runEndDeadMember(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunEndGameTests.deadMember(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void runEndArenaRecords(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunEndGameTests.arenaRecords(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void runEndArenaRevive(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunEndGameTests.arenaRevive(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void runEndRaidDowned(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.RunEndGameTests.raidDowned(helper, ArenasLdGametests::acceptModPayloads);
+    }
+
+    // 4.63.8: lobbies with offline members, the dungeon queue, two guards (LobbyOfflineGameTests).
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void lobbyOfflineOwner(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyOfflineGameTests.offlineOwner(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void lobbyLeaveDungeonQueue(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyOfflineGameTests.leaveDungeonQueue(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void settingsScreenValues(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyOfflineGameTests.screenValuesAllowed(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void configNullEntries(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyOfflineGameTests.configNullEntries(helper);
+    }
+
+    // 4.63.8: coming back to an arena, and the pay of a hardcore arena (ArenaReturnGameTests).
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void arenaReturnBetweenWaves(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ArenaReturnGameTests.betweenWaves(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void arenaReturnLeftWhileDown(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ArenaReturnGameTests.leftWhileDown(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void arenaReturnWholePartyAway(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ArenaReturnGameTests.wholePartyAway(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void arenaReturnLastOneStanding(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ArenaReturnGameTests.lastOneStanding(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void arenaReturnAfterRestart(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ArenaReturnGameTests.afterRestart(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void arenaHardcorePaid(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.ArenaReturnGameTests.hardcorePaid(helper);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void promptProviderFails(GameTestHelper helper) {
+        net.ledok.arenas_ld.gametest.LobbyOfflineGameTests.failingPromptProvider(helper);
+    }
+
     // 4.62.3: Prisms_LD's rescue module in runs (RescueHookGameTests).
     @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 100)
     public void rescueHookRaid(GameTestHelper helper) {

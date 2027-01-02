@@ -597,6 +597,21 @@ public final class RunRentals {
         }
     }
 
+    /** The provider's kits, none when it fails: this is asked every second, for every lobby member. */
+    private static List<String> presets(ArenasApi.RentalProvider p, int level) {
+        try {
+            return List.copyOf(p.presets(level));
+        } catch (RuntimeException | LinkageError e) {
+            if (!presetsFailed) {
+                presetsFailed = true;
+                ArenasLdMod.LOGGER.error("The rental provider can't list its kits (logged once)", e);
+            }
+            return List.of();
+        }
+    }
+
+    private static boolean presetsFailed;
+
     /** Each member of a waiting dungeon/raid lobby gets its picks when they change; picks for other lobbies go. */
     private static void syncLobbies(MinecraftServer server) {
         ArenasApi.RentalProvider p = provider;
@@ -611,7 +626,7 @@ public final class RunRentals {
             LobbyMembership.Membership m = all.get(player.getUUID());
             RentalLobbyPayload payload = null;
             List<String> presets = any && m != null && rentalHost(m.host()) && waiting(m.lobby())
-                ? List.copyOf(p.presets(capped(player, m.host(), m.lobby()))) : List.of();
+                ? presets(p, capped(player, m.host(), m.lobby())) : List.of();
             Choice held = CHOICES.get(player.getUUID());
             if (held != null && m != null && held.lobbyId().equals(m.lobby().lobbyId()) && !presets.isEmpty()
                 && !presets.contains(held.kitId())) {

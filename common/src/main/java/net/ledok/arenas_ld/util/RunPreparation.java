@@ -34,7 +34,8 @@ import java.util.UUID;
  *       at the "loaded, not ticking" level, so they load from disk in the background (C2ME loads async) while the
  *       party waits, instead of all at once when everyone arrives. Nothing ticks in them.</li>
  *   <li><b>Countdown</b>: a title to the party every second ("Preparing… 10"). The run always starts when it ends,
- *       never earlier, so everyone has time to finish what they're doing (LeDok).</li>
+ *       never earlier, so everyone has time to finish what they're doing (LeDok). Only if the chunks they arrive in
+ *       still aren't loaded then, it waits for them, at most {@value #ARRIVAL_WAIT_TICKS} ticks.</li>
  *   <li><b>Cancel</b>: the controller's check fails (the party changed, someone went offline or unready); its
  *       reservation is let go and the party is told why.</li>
  *   <li><b>Release</b>: {@value #RELEASE_DELAY_TICKS} ticks after the start (by then the players and the run hold
@@ -45,6 +46,8 @@ import java.util.UUID;
  */
 public final class RunPreparation {
     private static final int RELEASE_DELAY_TICKS = 200;
+    /** How much longer than the countdown a start waits for the chunks at the entrance ({@link Hooks#arrival}). */
+    static final int ARRIVAL_WAIT_TICKS = 100;
     /** Bound on the entrance square, so a mistyped radius can't load thousands of chunks. */
     private static final int MAX_RADIUS = 16;
 
@@ -57,6 +60,16 @@ public final class RunPreparation {
 
         /** Null while the start can still go ahead; otherwise why not (the preparation is then cancelled). */
         @Nullable Component problem(MinecraftServer server);
+
+        /** Where the party arrives: these chunks must be there, or the teleport stops the server ({@link HomeChunks}). */
+        default Set<HeldChunk> arrival() {
+            return Set.of();
+        }
+
+        /** What is being started, for the log (the activity's id). */
+        default String activity() {
+            return "a run";
+        }
 
         /** The countdown is over: start the run (checking again whatever it must). */
         void launch(MinecraftServer server);
@@ -112,6 +125,15 @@ public final class RunPreparation {
                 into.add(new HeldChunk(level, new ChunkPos(center.x + dx, center.z + dz)));
             }
         }
+    }
+
+    /** The chunks a player arriving at {@code entrance} touches, for {@link Hooks#arrival}. */
+    public static Set<HeldChunk> arrivalAt(ResourceKey<Level> level, BlockPos entrance) {
+        Set<HeldChunk> chunks = new HashSet<>();
+        for (ChunkPos chunk : HomeChunks.around(entrance.getBottomCenter())) {
+            chunks.add(new HeldChunk(level, chunk));
+        }
+        return chunks;
     }
 
     /**
@@ -201,6 +223,20 @@ public final class RunPreparation {
             }
             long elapsed = now - prep.startTick();
             if (elapsed >= prep.maxTicks()) {
+                if (elapsed < prep.maxTicks() + ARRIVAL_WAIT_TICKS && !loaded(server, prep.hooks().arrival())) {
+                    if (elapsed % 20 == 0) countdown(server, prep, 1);
+                    continue;
+                }
+                long waited = elapsed - prep.maxTicks();
+                if (waited > 0) { // rare; so a freeze at a start can be matched with it
+                    if (waited >= ARRIVAL_WAIT_TICKS && !loaded(server, prep.hooks().arrival())) {
+                        net.ledok.arenas_ld.ArenasLdMod.LOGGER.warn("[Arenas] {} starts although its entrance still isn't loaded,"
+                            + " {} ticks after the countdown; the teleport may stop the server for a moment", prep.hooks().activity(), waited);
+                    } else {
+                        net.ledok.arenas_ld.ArenasLdMod.LOGGER.info("[Arenas] {} waited {} ticks longer than the countdown for its"
+                            + " entrance to load", prep.hooks().activity(), waited);
+                    }
+                }
                 ACTIVE.remove(lobbyId);
                 RELEASING.put(lobbyId, Map.entry(prep.chunks(), now + RELEASE_DELAY_TICKS));
                 DebugLog.log("prepare: lobby {} starts after {} ticks, area loaded: {}", lobbyId, elapsed,
@@ -232,6 +268,10 @@ public final class RunPreparation {
             if (server.getPlayerList().getPlayer(member) == null) {
                 return Component.translatableWithFallback("message.arenas_ld.run.prepare.offline", "%s went offline", name);
             }
+            // On the death screen they can't be moved: they would respawn at home as an active member of the run.
+            if (server.getPlayerList().getPlayer(member).isDeadOrDying()) {
+                return Component.translatableWithFallback("message.arenas_ld.run.prepare.dead", "%s is on the death screen", name);
+            }
             if (needReady && !lobby.readyMembers().contains(member)) {
                 return Component.translatableWithFallback("message.arenas_ld.run.prepare.unready", "%s isn't ready", name);
             }
@@ -258,11 +298,23 @@ public final class RunPreparation {
         return null;
     }
 
+    /** Why a start is refused while a member is on the death screen ("Can't start: ..."), or null. */
+    public static @Nullable Component deadMember(MinecraftServer server, net.ledok.arenas_ld.dungeon.lobby.Lobby lobby) {
+        for (UUID member : lobby.members()) {
+            ServerPlayer player = server.getPlayerList().getPlayer(member);
+            if (player != null && player.isDeadOrDying()) {
+                return Component.translatableWithFallback("message.arenas_ld.lobby.member_dead",
+                    "Can't start: %s is on the death screen.", lobby.memberNames().getOrDefault(member, player.getScoreboardName()));
+            }
+        }
+        return null;
+    }
+
     /** Whether every chunk is loaded in full. */
     static boolean loaded(MinecraftServer server, Set<HeldChunk> chunks) {
         for (HeldChunk chunk : chunks) {
             ServerLevel level = server.getLevel(chunk.level());
-            if (level != null && !level.getChunkSource().hasChunk(chunk.chunk().x, chunk.chunk().z)) {
+            if (level != null && !HomeChunks.loaded(level, chunk.chunk())) {
                 return false;
             }
         }

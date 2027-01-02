@@ -731,7 +731,7 @@ public class ArenaControllerBlockEntity extends BlockEntity
             if (lobby.members().size() <= 1) {
                 disbandLobby(lobby);
             } else {
-                UUID newOwner = lobby.members().stream().filter(m -> !m.equals(uuid)).findFirst().orElse(uuid);
+                UUID newOwner = net.ledok.arenas_ld.activity.LobbyOffline.nextOwner(level instanceof ServerLevel sl ? sl.getServer() : null, lobby, uuid);
                 Lobby updated = withReadiness(lobby.withMemberRemoved(uuid).withOwner(newOwner));
                 replaceLobby(updated);
                 if (notify) notifyLobbyMembers(updated, Component.translatable("message.arenas_ld.lobby_owner_transferred"));
@@ -951,6 +951,12 @@ public class ArenaControllerBlockEntity extends BlockEntity
         }
         if (lobby.status() == LobbyStatus.IN_RUN || !(level instanceof ServerLevel serverLevel)) return false;
         if (net.ledok.arenas_ld.util.RunPreparation.isPreparing(lobby.lobbyId())) return false;
+        net.minecraft.network.chat.Component deadLine = net.ledok.arenas_ld.util.RunPreparation.deadMember(serverLevel.getServer(), lobby);
+        if (deadLine != null) {
+            net.ledok.arenas_ld.activity.StartDiagnostics.record(this, deadLine);
+            notifyLobbyMembers(lobby, deadLine, net.ledok.arenas_ld.packet.LobbyNoticePayload.Severity.ERROR);
+            return false;
+        }
         // A member who got busy elsewhere after joining (a duel, the tutorial) would be teleported out of it.
         String busy = net.ledok.arenas_ld.util.RunPreparation.busyMember(lobby);
         if (busy != null) {
@@ -979,8 +985,8 @@ public class ArenaControllerBlockEntity extends BlockEntity
         return prepareOrLaunch(serverLevel, lobby, freeInst);
     }
 
-    // ── Run end notification (called by ArenaRunLifecycle) ─────────────────────
-    public void onArenaEnded(net.ledok.arenas_ld.activity.InstanceKey key, int wavesReached, List<String> playerNames) {
+    /** Puts the players on the leaderboard with the wave they reached; only their best counts. */
+    public void recordBoard(int wavesReached, List<String> playerNames) {
         if (playerNames != null && wavesReached > 0) {
             long now = System.currentTimeMillis();
             for (String name : playerNames) {
@@ -995,6 +1001,12 @@ public class ArenaControllerBlockEntity extends BlockEntity
                 leaderboard.subList(MAX_LEADERBOARD_ENTRIES, leaderboard.size()).clear();
             }
         }
+        setChanged();
+    }
+
+    // ── Run end notification (called by ArenaRunLifecycle) ─────────────────────
+    public void onArenaEnded(net.ledok.arenas_ld.activity.InstanceKey key, int wavesReached, List<String> playerNames) {
+        recordBoard(wavesReached, playerNames);
 
         ArenaRun endingRun = activeRuns.get(key);
         UUID lobbyId = endingRun != null ? endingRun.lobbyId() : null;
@@ -1080,29 +1092,18 @@ public class ArenaControllerBlockEntity extends BlockEntity
         changed |= pendingJoinRequests.removeIf(req -> now > req.expiresAtTick());
 
         List<UUID> toDisband = new ArrayList<>();
-        for (Lobby lobby : lobbies) {
+        for (Lobby lobby : List.copyOf(lobbies)) {
             if (lobby.status() == LobbyStatus.IN_RUN) {
                 offlineSinceTick.keySet().removeIf(lobby::isMember);
                 continue;
             }
-            for (UUID memberUuid : new ArrayList<>(lobby.members())) {
-                boolean online = serverLevel.getServer().getPlayerList().getPlayer(memberUuid) != null;
-                if (online) { offlineSinceTick.remove(memberUuid); continue; }
-                long since = offlineSinceTick.computeIfAbsent(memberUuid, id -> now);
-                if (now - since >= lobbyOfflineTimeoutTicks) {
-                    if (lobby.isOwner(memberUuid)) {
-                        if (lobby.members().size() <= 1) {
-                            toDisband.add(lobby.lobbyId());
-                        } else {
-                            UUID newOwner = lobby.members().stream().filter(m -> !m.equals(memberUuid)).findFirst().orElse(memberUuid);
-                            replaceLobby(lobby.withMemberRemoved(memberUuid).withOwner(newOwner));
-                        }
-                    } else {
-                        replaceLobby(lobby.withMemberRemoved(memberUuid));
-                    }
-                    offlineSinceTick.remove(memberUuid);
-                    changed = true;
-                }
+            Lobby left = net.ledok.arenas_ld.activity.LobbyOffline.dropTimedOut(serverLevel.getServer(), lobby,
+                offlineSinceTick, now, lobbyOfflineTimeoutTicks);
+            if (left == null) {
+                toDisband.add(lobby.lobbyId());
+            } else if (left != lobby) {
+                replaceLobby(withReadiness(left));
+                changed = true;
             }
         }
         for (UUID lobbyId : toDisband) {
@@ -1185,6 +1186,16 @@ public class ArenaControllerBlockEntity extends BlockEntity
                 @Override
                 public java.util.Collection<UUID> members() {
                     return party;
+                }
+
+                @Override
+                public String activity() {
+                    return String.valueOf(ArenaControllerBlockEntity.this.activityId());
+                }
+
+                @Override
+                public java.util.Set<net.ledok.arenas_ld.util.RunPreparation.HeldChunk> arrival() {
+                    return net.ledok.arenas_ld.arena.run.ArenaRunLifecycle.arrivalChunks(spawnerLevel, reserved.spawnerPos());
                 }
 
                 @Override

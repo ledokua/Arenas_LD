@@ -494,6 +494,9 @@ public final class RoomState {
                 markCleared();
                 return List.of();
             }
+            if (surviveTicksRemaining % 200 == 0) {
+                host.changed(); // saved now and then, so a restart goes on close to where it was
+            }
             int elapsed = Math.max(1, objective.surviveSeconds()) * 20 - surviveTicksRemaining;
             return tickSurviveSchedule(world, tier, partyHealthMultiplier, elapsed);
         }

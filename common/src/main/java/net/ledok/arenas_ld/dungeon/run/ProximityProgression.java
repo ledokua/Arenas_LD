@@ -191,7 +191,8 @@ final class ProximityProgression {
         ProximityMachine machine = progress.machine();
         String before = state(progress);
         List<ServerPlayer> inside = new ArrayList<>();
-        ProximityMachine.Action action = machine.tick(settings, () -> {
+        ProximityMachine.Settings asked = settings.minPlayers() > 1 ? settings.forStanding(standing(world, run).size()) : settings;
+        ProximityMachine.Action action = machine.tick(asked, () -> {
             inside.clear();
             inside.addAll(eligibleInside(world, run, dungeon.anchor(), room.fileRoom()));
             return inside.size();
@@ -294,11 +295,11 @@ final class ProximityProgression {
             }
             log(run, dungeon.anchor(), world.getGameTime(), room.key(), "active", "cleared", "boss_died", 0, "-", 0,
                 progress.peakSummons());
-            if (!run.testNoPayout()) {
-                DungeonRunLifecycle.grantRoomReward(world, controller, run, room);
-            }
             progress.machine().cleared();
             progress.advance("");
+            if (!run.testNoPayout()) {
+                DungeonRunLifecycle.payRoom(world, controller, run, room); // after the encounter counts as done
+            }
             if (run.testNoPayout()) {
                 ArenasLdMod.LOGGER.info("[proximity] WIN (testNoPayout, nothing paid) run={} anchor={} tick={} "
                     + "encounters={} players={}", runId(run), short3(dungeon.anchor()), world.getGameTime(),
@@ -309,14 +310,14 @@ final class ProximityProgression {
             DungeonRunLifecycle.handleWin(world, controller, run);
             return;
         }
-        if (!run.testNoPayout()) {
-            DungeonRunLifecycle.grantRoomReward(world, controller, run, room);
-        }
         progress.machine().cleared();
         String next = next(dungeon.file(), progress, room.key());
         log(run, dungeon.anchor(), world.getGameTime(), room.key(), "active", "cleared",
             next.isEmpty() ? "pack_cleared_no_next" : "pack_cleared next=" + next, 0, "-", 0, progress.peakSummons());
         progress.advance(next);
+        if (!run.testNoPayout()) {
+            DungeonRunLifecycle.payRoom(world, controller, run, room); // after the encounter counts as done
+        }
         if (next.isEmpty()) {
             // The final encounter is last in a checked file; a file changed mid-run could leave none.
             fail(world, controller, run, dungeon, room, progress, "no_next_encounter");
@@ -381,7 +382,14 @@ final class ProximityProgression {
      * world.
      */
     static List<ServerPlayer> eligibleInside(ServerLevel world, DungeonRun run, BlockPos anchor, DungeonFile.Room room) {
-        List<ServerPlayer> inside = new ArrayList<>();
+        List<ServerPlayer> inside = standing(world, run);
+        inside.removeIf(player -> !room.triggered(player.blockPosition().subtract(anchor)));
+        return inside;
+    }
+
+    /** The run's players who can fight now, wherever in the dungeon's world they stand. */
+    private static List<ServerPlayer> standing(ServerLevel world, DungeonRun run) {
+        List<ServerPlayer> standing = new ArrayList<>();
         for (UUID uuid : run.activeParticipantUuids()) {
             ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
             if (player == null || player.level() != world || !player.isAlive() || run.isDowned(uuid)
@@ -389,11 +397,9 @@ final class ProximityProgression {
                     || net.ledok.arenas_ld.util.RescueCompat.isDown(player)) {
                 continue;
             }
-            if (room.triggered(player.blockPosition().subtract(anchor))) {
-                inside.add(player);
-            }
+            standing.add(player);
         }
-        return inside;
+        return standing;
     }
 
     /** The pack's known summons (by their top summoner). */

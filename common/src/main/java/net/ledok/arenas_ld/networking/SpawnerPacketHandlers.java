@@ -1111,6 +1111,16 @@ public final class SpawnerPacketHandlers {
                 }
 
                 @Override
+                public String activity() {
+                    return String.valueOf(controller.activityId());
+                }
+
+                @Override
+                public java.util.Set<net.ledok.arenas_ld.util.RunPreparation.HeldChunk> arrival() {
+                    return DungeonRunLifecycle.arrivalChunks(dbsLevel, instancePos);
+                }
+
+                @Override
                 public @org.jetbrains.annotations.Nullable Component problem(net.minecraft.server.MinecraftServer server) {
                     if (controller.isRemoved()) {
                         return Component.translatableWithFallback("message.arenas_ld.run.prepare.gone", "the lobby is gone");

@@ -66,6 +66,7 @@ public final class DungeonRunLifecycle {
             holdChunksForRun(world, run.dbsPos());
             RunChunkTickets.markRestored(world.getServer(), RunChunkTickets.owner(run.dbsDimension(), run.dbsPos()));
         }
+        net.ledok.arenas_ld.util.HomeChunks.tick(world.getServer(), run.returnPoints());
         switch (run.phase()) {
             case STARTING -> tickStarting(world, controller, run);
             case RUNNING -> tickRunning(world, controller, run);
@@ -296,6 +297,7 @@ public final class DungeonRunLifecycle {
             }
         }
 
+        net.ledok.arenas_ld.util.HomeChunks.keep(world.getServer(), run.returnPoints());
         // Their spell summons left here by an earlier run go; this run's own and real pets stay.
         net.ledok.arenas_ld.util.RunLeftovers.startSweep(net.ledok.arenas_ld.util.RunLeftovers.RunKey.of(run), arrived);
         if (practiceRoom != null && !arrived.isEmpty()) beginRoomEntry(world, run, practiceRoom, arrived.getFirst());
@@ -377,7 +379,7 @@ public final class DungeonRunLifecycle {
             handleLoss(world, controller, run, DungeonOutcome.LOSS_ABANDONED);
             return;
         }
-        if (run.oneLife() && allOut(run)) {
+        if (allOut(run)) { // only one-life runs put players out; that may have been switched off since (Prisms_LD failing)
             handleLoss(world, controller, run, DungeonOutcome.LOSS_WIPED);
             return;
         }
@@ -496,13 +498,13 @@ public final class DungeonRunLifecycle {
                 ArenasLdMod.DUNGEON_MANAGER.registerMob(uuid, run);
             }
             if (room.isCleared()) {
-                grantRoomReward(world, controller, run, room);
-                room.openDoor(world);
+                room.openDoor(world); // before the reward: if it fails, this tick runs again
                 int next = run.currentRoomIndex() + 1;
+                if (next < rooms.size()) run.setCurrentRoomIndex(next); // the room counts as done before it pays
+                payRoom(world, controller, run, room);
                 if (next >= rooms.size()) {
                     handleWin(world, controller, run);
                 } else {
-                    run.setCurrentRoomIndex(next);
                     if (next == rooms.size() - 1) bossRoomReached(world, run);
                     run.setCurrentRoomDoors(List.of()); // the next room's are remembered when it first ticks
                     net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(),
@@ -910,7 +912,6 @@ public final class DungeonRunLifecycle {
             return;
         }
         if (room != null) {
-            grantRoomReward(world, controller, run, room);
             openClearedRoomDoors(world, dbs, roomPos, room);
         } else {
             openLostRoomDoors(world, run, dbs, roomPos);
@@ -919,6 +920,7 @@ public final class DungeonRunLifecycle {
         run.setCurrentRoomPos(null);
         run.setPendingGraceTicks(-1);
         run.invalidateEntranceDetectionCache();
+        if (room != null) payRoom(world, controller, run, room); // after the room counts as done
         if (roomPos.equals(RoomSource.of(world, dbs).finalRoom())) {
             if (room == null) logLastRoomMissing(controller, run, roomPos);
             handleWin(world, controller, run);
@@ -1283,34 +1285,39 @@ public final class DungeonRunLifecycle {
         int runDurationSeconds = (int) (runDurationTicks / 20);
         // The shared completion payout (also the raid's); the leaderboard is the dungeon's own step,
         // for each online winner before their delivery.
+        // Every step on its own (audit 2027-01-02, H1): whatever fails, the run reaches its exit timer below.
         net.ledok.arenas_ld.rewards.CompletionPayout.Win win = completionWin(world, controller, run);
         // Each online winner's place on this tier's board, appended to their own win line below.
         java.util.Map<UUID, net.ledok.arenas_ld.dungeon.run.LeaderboardPlacement> placements = new java.util.HashMap<>();
-        net.ledok.arenas_ld.rewards.CompletionPayout.payWinners(win, run.lootEligibleUuids(), player ->
-            placements.put(player.getUUID(), controller.addLeaderboardEntry(
-                run.tier(),
-                new LeaderboardEntry(player.getGameProfile().getName(), runDurationSeconds, System.currentTimeMillis())
-            )));
+        net.ledok.arenas_ld.util.Payouts.step("The dungeon's completion reward", () ->
+            net.ledok.arenas_ld.rewards.CompletionPayout.payWinners(win, run.lootEligibleUuids(), player ->
+                placements.put(player.getUUID(), controller.addLeaderboardEntry(
+                    run.tier(),
+                    new LeaderboardEntry(player.getGameProfile().getName(), runDurationSeconds, System.currentTimeMillis())
+                ))));
 
-        clearRunEffects(world, run);
+        net.ledok.arenas_ld.util.Payouts.step("Clearing the dungeon's effects", () -> clearRunEffects(world, run));
         // After the effect wipe, so a command may hand out a buff. Offline winners get their
         // per-player commands on their next join.
-        net.ledok.arenas_ld.rewards.CompletionPayout.runCommands(win, run.lootEligibleUuids());
+        net.ledok.arenas_ld.util.Payouts.step("The dungeon's reward commands", () ->
+            net.ledok.arenas_ld.rewards.CompletionPayout.runCommands(win, run.lootEligibleUuids()));
 
-        for (UUID uuid : run.participants().keySet()) {
-            ServerPlayer participant = world.getServer().getPlayerList().getPlayer(uuid);
-            if (participant != null) {
-                net.minecraft.network.chat.MutableComponent line =
-                    Component.translatable("message.arenas_ld.dungeon.win", runDurationSeconds);
-                net.ledok.arenas_ld.dungeon.run.LeaderboardPlacement placement = placements.get(uuid);
-                net.minecraft.network.chat.MutableComponent rank = placement == null ? null : controller.finalPlacement(
-                    run.tier(), participant.getGameProfile().getName(), placement).describe(run.tier());
-                if (rank != null) {
-                    line.append(" ").append(rank);
+        net.ledok.arenas_ld.util.Payouts.step("The dungeon's win message", () -> {
+            for (UUID uuid : run.participants().keySet()) {
+                ServerPlayer participant = world.getServer().getPlayerList().getPlayer(uuid);
+                if (participant != null) {
+                    net.minecraft.network.chat.MutableComponent line =
+                        Component.translatable("message.arenas_ld.dungeon.win", runDurationSeconds);
+                    net.ledok.arenas_ld.dungeon.run.LeaderboardPlacement placement = placements.get(uuid);
+                    net.minecraft.network.chat.MutableComponent rank = placement == null ? null : controller.finalPlacement(
+                        run.tier(), participant.getGameProfile().getName(), placement).describe(run.tier());
+                    if (rank != null) {
+                        line.append(" ").append(rank);
+                    }
+                    participant.sendSystemMessage(line);
                 }
-                participant.sendSystemMessage(line);
             }
-        }
+        });
         net.ledok.arenas_ld.util.RunFeedback.toAll(world, run.participants().keySet(),
             Component.translatable("title.arenas_ld.victory").withStyle(ChatFormatting.GREEN), null,
             net.minecraft.sounds.SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
@@ -1555,7 +1562,7 @@ public final class DungeonRunLifecycle {
             ServerPlayer player = world.getServer().getPlayerList().getPlayer(entry.getKey());
             if (player == null) {
                 // Offline at run end — persist the eject so they're sent home on next login.
-                PendingRestoreStore.get(world.getServer()).put(entry.getKey(), entry.getValue());
+                PendingRestoreStore.keep(world.getServer(), entry.getKey(), entry.getValue());
                 continue;
             }
             applyReturnPoint(world.getServer(), player, entry.getValue());
@@ -1915,9 +1922,15 @@ public final class DungeonRunLifecycle {
     /**
      * Grants the room's configured clear reward to every loot-eligible player. No-op when the
      * room has no reward configured (the default). Loot and currency reach offline players via
-     * the economy inbox when available; effects and skill XP require the player to be online.
+     * the economy inbox when available; effects and skill XP require the player to be online. A failure is logged;
+     * call it after the room counts as done, so nothing is paid twice.
      */
-    static void grantRoomReward(ServerLevel world, DungeonControllerBlockEntity controller,
+    static void payRoom(ServerLevel world, DungeonControllerBlockEntity controller, DungeonRun run, RunRoom room) {
+        net.ledok.arenas_ld.util.Payouts.step("The reward of room " + room.roomPos().toShortString(),
+            () -> grantRoomReward(world, controller, run, room));
+    }
+
+    private static void grantRoomReward(ServerLevel world, DungeonControllerBlockEntity controller,
                                         DungeonRun run, RunRoom room) {
         RoomRewardConfig reward = room.getRoomReward();
         if (reward.isEmpty() || run.testNoPayout()) { // 4.63.0: a testNoPayout run pays no room reward either
@@ -1939,50 +1952,56 @@ public final class DungeonRunLifecycle {
             net.ledok.arenas_ld.activity.ActivityHost.difficultyId(run.tier()), runLevel,
             "room " + (room.getRoomName().isBlank() ? room.roomPos().toShortString() : room.getRoomName()));
         for (UUID uuid : run.lootEligibleUuids()) {
-            ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
-            net.ledok.arenas_ld.util.EndRewardPerks perks = net.ledok.arenas_ld.util.EndRewardPerks.resolve(
-                run.perkSnapshots(), uuid, player != null, net.ledok.arenas_ld.util.EndRewardPerks.Mode.DUNGEON);
-            boolean xpPaid = player != null && puffishLoaded;
-            // Audit L16: the XP level window as a completion applies it (CompletionPayout): the player's class level
-            // against the tier's run level; no conversions when it leaves them no XP, and it cuts their XP last.
-            int classLevel = xpPaid ? net.ledok.arenas_ld.rewards.RaidExperiencePacing.classLevel(player) : -1;
-            List<net.ledok.arenas_ld.rewards.RewardModifier> modifiers = net.ledok.arenas_ld.rewards.XpLevelWindow.conversionsFor(
-                net.ledok.arenas_ld.rewards.RewardPayout.join(net.ledok.arenas_ld.rewards.RewardPayout.join(
-                    perks.modifiers(), net.ledok.arenas_ld.util.RunRentals.rewardModifiers(run.runStatsOrNull(), uuid)), runModifiers),
-                "dungeon", classLevel, runLevel);
-            net.ledok.arenas_ld.rewards.RewardPayout payout = net.ledok.arenas_ld.rewards.RewardPayout.compute(1,
-                reward.currency(), reward.skillXp(), net.ledok.arenas_ld.rewards.RewardPayout.conversionsIfXpPaid(
-                    modifiers, xpPaid), // 4.61.0 (audit M15)
-                false, world.random).withCurrencyCap(net.ledok.arenas_ld.rewards.CurrencyCap.forLevel(runLevel));
-            if (xpPaid) {
-                payout = net.ledok.arenas_ld.rewards.XpLevelWindow.apply(payout, "dungeon", classLevel, runLevel);
-            }
-            long currency = payout.currency();
-            int skillXp = payout.xp();
-            List<ItemStack> loot = payout.rolls() <= 0 ? List.of() : RewardDelivery.rollLoot(world, reward.lootTableId(), player,
-                player != null ? player.position() : Vec3.atCenterOf(room.roomPos()), payout.rolls(), runContext);
+            try {
+                ServerPlayer player = world.getServer().getPlayerList().getPlayer(uuid);
+                net.ledok.arenas_ld.util.EndRewardPerks perks = net.ledok.arenas_ld.util.EndRewardPerks.resolve(
+                    run.perkSnapshots(), uuid, player != null, net.ledok.arenas_ld.util.EndRewardPerks.Mode.DUNGEON);
+                boolean xpPaid = player != null && puffishLoaded;
+                // Audit L16: the XP level window as a completion applies it (CompletionPayout): the player's class level
+                // against the tier's run level; no conversions when it leaves them no XP, and it cuts their XP last.
+                int classLevel = xpPaid ? net.ledok.arenas_ld.rewards.RaidExperiencePacing.classLevel(player) : -1;
+                List<net.ledok.arenas_ld.rewards.RewardModifier> modifiers = net.ledok.arenas_ld.rewards.XpLevelWindow.conversionsFor(
+                    net.ledok.arenas_ld.rewards.RewardPayout.join(net.ledok.arenas_ld.rewards.RewardPayout.join(
+                        perks.modifiers(), net.ledok.arenas_ld.util.RunRentals.rewardModifiers(run.runStatsOrNull(), uuid)), runModifiers),
+                    "dungeon", classLevel, runLevel);
+                net.ledok.arenas_ld.rewards.RewardPayout payout = net.ledok.arenas_ld.rewards.RewardPayout.compute(1,
+                    reward.currency(), reward.skillXp(), net.ledok.arenas_ld.rewards.RewardPayout.conversionsIfXpPaid(
+                        modifiers, xpPaid), // 4.61.0 (audit M15)
+                    false, world.random).withCurrencyCap(net.ledok.arenas_ld.rewards.CurrencyCap.forLevel(runLevel));
+                if (xpPaid) {
+                    payout = net.ledok.arenas_ld.rewards.XpLevelWindow.apply(payout, "dungeon", classLevel, runLevel);
+                }
+                long currency = payout.currency();
+                int skillXp = payout.xp();
+                List<ItemStack> loot = payout.rolls() <= 0 ? List.of() : RewardDelivery.rollLoot(world, reward.lootTableId(), player,
+                    player != null ? player.position() : Vec3.atCenterOf(room.roomPos()), payout.rolls(), runContext);
 
-            if (player == null) {
-                RewardDelivery.giveStacksOffline(run.runStatsOrNull(), uuid, loot, "DUNGEON_LOOT");
+                if (player == null) {
+                    RewardDelivery.giveStacksOffline(run.runStatsOrNull(), uuid, loot, "DUNGEON_LOOT");
+                    RewardDelivery.giveCurrency(world.getServer(), uuid, currency, "DUNGEON_REWARD", currencyNote);
+                    continue;
+                }
+
+                List<net.ledok.arenas_ld.packet.LootRewardPayload.Entry> delivered =
+                    RewardDelivery.giveStacks(run.runStatsOrNull(), player, loot, "DUNGEON_LOOT");
                 RewardDelivery.giveCurrency(world.getServer(), uuid, currency, "DUNGEON_REWARD", currencyNote);
-                continue;
-            }
 
-            List<net.ledok.arenas_ld.packet.LootRewardPayload.Entry> delivered =
-                RewardDelivery.giveStacks(run.runStatsOrNull(), player, loot, "DUNGEON_LOOT");
-            RewardDelivery.giveCurrency(world.getServer(), uuid, currency, "DUNGEON_REWARD", currencyNote);
+                int grantedXp = 0;
+                if (skillXp > 0 && puffishLoaded
+                        && net.ledok.arenas_ld.compat.PuffishSkillsCompat.addExperience(player, skillXp)) {
+                    grantedXp = skillXp;
+                }
+                for (MobEffectInstance instance : effectInstances) {
+                    player.addEffect(new MobEffectInstance(instance));
+                }
 
-            int grantedXp = 0;
-            if (skillXp > 0 && puffishLoaded) {
-                net.ledok.arenas_ld.compat.PuffishSkillsCompat.addExperience(player, skillXp);
-                grantedXp = skillXp;
+                RewardDelivery.notify(player, net.ledok.arenas_ld.packet.LootRewardPayload.Source.ROOM_CLEAR,
+                    delivered, effectInstances, RewardDelivery.displayableCurrency(currency), grantedXp);
+            } catch (OutOfMemoryError e) {
+                throw e;
+            } catch (Throwable t) {
+                net.ledok.arenas_ld.util.Payouts.failed(world.getServer(), "The room reward", uuid, t);
             }
-            for (MobEffectInstance instance : effectInstances) {
-                player.addEffect(new MobEffectInstance(instance));
-            }
-
-            RewardDelivery.notify(player, net.ledok.arenas_ld.packet.LootRewardPayload.Source.ROOM_CLEAR,
-                delivered, effectInstances, RewardDelivery.displayableCurrency(currency), grantedXp);
         }
 
         // Online winners only: a room clears mid-run, and an offline player there is out of the run.
@@ -2264,13 +2283,8 @@ public final class DungeonRunLifecycle {
         UUID uuid = player.getUUID();
         DebugLog.log("reconnect: {}", DebugLog.describe(player));
 
-        PlayerReturnPoint pending = PendingRestoreStore.get(server).take(uuid);
-        if (pending != null) {
-            DebugLog.log("reconnect: pending restore -> {} in {}", pending.pos(), pending.dimension().location());
-            applyReturnPoint(server, player, pending);
-            // The store is shared by every mode (an arena player past grace lands here too), so the line is neutral.
-            player.sendSystemMessage(Component.translatable("message.arenas_ld.sent_home_while_away")
-                .withStyle(ChatFormatting.YELLOW));
+        // The store is shared by every mode (an arena player past grace lands here too).
+        if (net.ledok.arenas_ld.util.ReturnPoints.applyPending(server, player)) {
             return;
         }
 
@@ -2386,6 +2400,16 @@ public final class DungeonRunLifecycle {
                 entranceLevel != null ? entranceLevel.dimension() : world.dimension(), dbs.getAbsoluteEntrancePos(), radius);
         }
         return chunks;
+    }
+
+    /** Where the party of a dungeon on this instance arrives ({@link net.ledok.arenas_ld.util.RunPreparation.Hooks#arrival}). */
+    public static Set<net.ledok.arenas_ld.util.RunPreparation.HeldChunk> arrivalChunks(ServerLevel world, BlockPos dbsPos) {
+        if (!(world.getBlockEntity(dbsPos) instanceof DungeonBossSpawnerBlockEntity dbs) || dbs.getAbsoluteEntrancePos() == null) {
+            return Set.of();
+        }
+        ServerLevel entranceLevel = world.getServer().getLevel(dbs.getEntranceDimension());
+        return net.ledok.arenas_ld.util.RunPreparation.arrivalAt(
+            entranceLevel != null ? entranceLevel.dimension() : world.dimension(), dbs.getAbsoluteEntrancePos());
     }
 
     /**
