@@ -14,16 +14,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -34,14 +34,14 @@ jobs:
 
       - name: Cache VectorLib
         id: vectorlib-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.m2/repository/net/ledok
           key: vectorlib-${{ env.VECTORLIB_REF }}
 
       - name: Checkout VectorLib
         if: steps.vectorlib-cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ledokua/VectorLib
           ref: ${{ env.VECTORLIB_REF }}
@@ -60,6 +60,25 @@ jobs:
       - name: Build & test
         run: ./gradlew build test --no-daemon --stacktrace
 
+      # The built mods, to download from the run's page ("Artifacts"), one per loader, without the sources jars.
+      - name: Upload the Fabric jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: arenas_ld-fabric
+          path: |
+            fabric/build/libs/*.jar
+            !fabric/build/libs/*-sources.jar
+          if-no-files-found: error
+
+      - name: Upload the NeoForge jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: arenas_ld-neoforge
+          path: |
+            neoforge/build/libs/*.jar
+            !neoforge/build/libs/*-sources.jar
+          if-no-files-found: error
+
       # Game tests on a headless Fabric server. Non-blocking for now: a gametest server in CI can be flaky or slow,
       # so a failure shows in the log and the report without failing the build. The long boss minion tests are
       # skipped here (gametestSkipSlow); Economy_LD is optional and no test needs it.
@@ -70,7 +89,7 @@ jobs:
 
       - name: Upload gametest report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gametest-report
           path: fabric/build/gametest-report.xml
